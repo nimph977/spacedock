@@ -33,7 +33,9 @@ PanelWindow {
   readonly property int iconInset: Style.spacing.md
   readonly property int slotSize: iconSize + iconInset * 2
   readonly property int dockHeight: slotSize + gap * 2
-  readonly property int popupRoom: Style.spacing.popupRowHeight * 5 + Style.spacing.sm * 4
+  readonly property int previewHeight: Math.round(200 * Style.fontScale)
+  readonly property int popupRoom: Math.max(Style.spacing.popupRowHeight * 5 + Style.spacing.sm * 4,
+                                            previewHeight + Style.spacing.md * 2 + gap)
 
   color: "transparent"
   WlrLayershell.namespace: "spacedock"
@@ -47,6 +49,7 @@ PanelWindow {
   mask: Region {
     item: window.fullscreen ? null : body
     Region { item: menu.visible ? menu : null }
+    Region { item: preview.visible ? preview : null }
     Region { item: window.dragging ? window.contentItem : null }
   }
 
@@ -85,6 +88,41 @@ PanelWindow {
     else if (window.hovered) window.hovered = null
   }
 
+  // ---- workspace preview -------------------------------------------------
+
+  // The Section whose workspace is shown above it. It opens once the pointer
+  // has rested on a section not in front, and stays while the pointer is on
+  // the section or the picture. Never while the monitor is gone: asking for
+  // frames then has crashed Hyprland.
+  property Item previewSection: null
+  readonly property bool canPreview: dock.config.previews && !!monitor && monitor.name !== "FALLBACK"
+
+  function showPreview(section) {
+    if (!window.canPreview || window.dragging || menu.visible || !section || section.active) return
+    previewClose.stop()
+    window.previewSection = section
+  }
+
+  function leavePreview() {
+    previewClose.restart()
+  }
+
+  function previewHovered(hovered) {
+    if (hovered) previewClose.stop()
+    else previewClose.restart()
+  }
+
+  function closePreview() {
+    previewClose.stop()
+    window.previewSection = null
+  }
+
+  Timer {
+    id: previewClose
+    interval: 250
+    onTriggered: window.previewSection = null
+  }
+
   // ---- drag ---------------------------------------------------------------
 
   property bool dragging: false
@@ -96,6 +134,7 @@ PanelWindow {
 
   function startDrag(key, fromWs, at) {
     window.closeMenu()
+    window.closePreview()
     window.hovered = null
     window.dragKey = key
     window.dragFromWs = fromWs
@@ -158,6 +197,7 @@ PanelWindow {
     if (item.windows.length)
       out.push({ text: item.windows.length > 1 ? d.t("menu.closeAll", item.windows.length) : d.t("menu.close"), run: function() { d.quit(item) } })
     window.hovered = null
+    window.closePreview()
     window.menuEntries = out
     window.menuAnchor = anchor
   }
@@ -330,7 +370,7 @@ PanelWindow {
   Rectangle {
     id: nameTip
     readonly property point at: window.hovered ? window.hovered.mapToItem(window.contentItem, window.hovered.width / 2, 0) : Qt.point(0, 0)
-    visible: !!window.hovered && !menu.visible && !window.dragging
+    visible: !!window.hovered && !menu.visible && !window.dragging && !preview.visible
     x: Math.round(at.x - width / 2)
     y: body.y - height - window.gap
     width: tipText.implicitWidth + Style.spacing.lg * 2
@@ -346,6 +386,16 @@ PanelWindow {
       color: Commons.Color.tooltip.text
       font.pixelSize: Math.round(window.iconSize * 0.34)
     }
+  }
+
+  Preview {
+    id: preview
+    dockWindow: window
+    section: window.previewSection
+    readonly property point at: section ? section.mapToItem(window.contentItem, section.width / 2, 0) : Qt.point(0, 0)
+    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - width / 2)))
+    y: body.y - height - window.gap
+    z: 5
   }
 
   Rectangle {

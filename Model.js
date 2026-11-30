@@ -50,6 +50,7 @@ function normalizeConfig(raw) {
   return {
     shelf: c.shelf !== false,
     collapse: c.collapse !== false,
+    previews: c.previews !== false,
     pins: pins,
     labels: labels,
     folders: folders
@@ -127,6 +128,37 @@ function nextWindow(list) {
   return list[0]
 }
 
+// ---- previews ---------------------------------------------------------------
+
+// The monitor's area in layout coordinates (logical pixels), turned with it.
+function monitorArea(monitor) {
+  var scale = monitor.scale > 0 ? monitor.scale : 1
+  var turned = monitor.transform % 2 === 1
+  var w = (turned ? monitor.height : monitor.width) / scale
+  var h = (turned ? monitor.width : monitor.height) / scale
+  return { x: monitor.x, y: monitor.y, width: w, height: h }
+}
+
+// Windows of a workspace placed in a box of boxW x boxH that stands for the
+// monitor: [{ address, x, y, width, height, z }], the most recently focused
+// on top. Windows without a known place are left out.
+function previewLayout(windows, area, boxW, boxH) {
+  var sx = boxW / area.width
+  var sy = boxH / area.height
+  return windows.filter(function(w) {
+    return w.at && w.size && w.size[0] > 0 && w.size[1] > 0
+  }).map(function(w) {
+    return {
+      address: w.address,
+      x: Math.round((w.at[0] - area.x) * sx),
+      y: Math.round((w.at[1] - area.y) * sy),
+      width: Math.max(1, Math.round(w.size[0] * sx)),
+      height: Math.max(1, Math.round(w.size[1] * sy)),
+      z: -(w.focusHistory >= 0 ? w.focusHistory : 99)
+    }
+  })
+}
+
 // ---- agents -----------------------------------------------------------------
 
 // Coding agents report "working", "waiting" or "done" with their process and
@@ -176,6 +208,6 @@ function parseAgentReport(session, state, pids) {
 if (typeof module !== "undefined") module.exports = {
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
-  agentWindows: agentWindows,
+  monitorArea: monitorArea, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }

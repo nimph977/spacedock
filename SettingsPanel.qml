@@ -111,6 +111,13 @@ PanelWindow {
         onToggled: panel.dock.setOption("collapse", !panel.config.collapse)
       }
 
+      SwitchRow {
+        label: panel.t("settings.previews")
+        hint: panel.t("settings.previewsHint")
+        checked: panel.config.previews
+        onToggled: panel.dock.setOption("previews", !panel.config.previews)
+      }
+
       // ---- workspace labels
       Heading { text: panel.t("settings.workspaces") }
       Hint { text: panel.t("settings.labelsHint") }

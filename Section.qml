@@ -15,7 +15,7 @@ Item {
   readonly property var section: dockWindow.sectionsById[key] || null
   readonly property int ws: Number(key)
   readonly property bool active: !!section && section.active
-  readonly property bool collapsed: dock.config.collapse && !active && !hovering
+  readonly property bool collapsed: dock.config.collapse && !active && !hovering && dockWindow.previewSection !== sec
   readonly property bool dropTarget: dockWindow.dropTarget === key
   readonly property var items: section ? section.items : []
   // The strongest agent state on the workspace, shown while it is folded.
@@ -49,13 +49,20 @@ Item {
   HoverHandler {
     onHoveredChanged: {
       if (hovered) openTimer.restart()
-      else { openTimer.stop(); sec.hovering = false }
+      else {
+        openTimer.stop()
+        sec.hovering = false
+        if (sec.dockWindow.previewSection === sec) sec.dockWindow.leavePreview()
+      }
     }
   }
   Timer {
     id: openTimer
     interval: 450
-    onTriggered: sec.hovering = !sec.dockWindow.dragging
+    onTriggered: {
+      sec.hovering = !sec.dockWindow.dragging
+      sec.dockWindow.showPreview(sec)
+    }
   }
 
   Item {

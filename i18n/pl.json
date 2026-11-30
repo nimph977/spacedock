@@ -22,5 +22,9 @@
   "settings.version": "Wersja %1",
   "settings.license": "Licencja MIT, © 2026 Lukasz (priard)",
   "settings.repo": "Kod źródłowy",
-  "settings.close": "Zamknij"
+  "settings.close": "Zamknij",
+  "settings.previews": "Podgląd pulpitów",
+  "settings.previewsHint": "Zatrzymaj wskaźnik na pulpicie, by zobaczyć go na żywo.",
+  "preview.startSet": "Kliknij, aby uruchomić tu te aplikacje",
+  "preview.empty": "Na razie pusto"
 }

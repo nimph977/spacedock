@@ -66,6 +66,26 @@ test("nextWindow cycles from the focused window", () => {
   assert.equal(M.nextWindow([]), null)
 })
 
+test("monitorArea is logical and follows rotation", () => {
+  assert.deepEqual(M.monitorArea({ x: 0, y: 0, width: 7680, height: 2160, scale: 1.5, transform: 0 }),
+    { x: 0, y: 0, width: 5120, height: 1440 })
+  assert.deepEqual(M.monitorArea({ x: 10, y: 0, width: 1920, height: 1080, scale: 1, transform: 1 }),
+    { x: 10, y: 0, width: 1080, height: 1920 })
+})
+
+test("previewLayout scales windows into the box, latest focus on top", () => {
+  const area = { x: 100, y: 0, width: 1000, height: 500 }
+  const out = M.previewLayout([
+    { address: "a", at: [100, 0], size: [500, 500], focusHistory: 1 },
+    { address: "b", at: [600, 250], size: [500, 250], focusHistory: 0 },
+    { address: "c", at: null, size: [1, 1] }
+  ], area, 200, 100)
+  assert.deepEqual(out, [
+    { address: "a", x: 0, y: 0, width: 100, height: 100, z: -1 },
+    { address: "b", x: 100, y: 50, width: 100, height: 50, z: -0 }
+  ])
+})
+
 test("agents land on the nearest window up their process tree", () => {
   const windows = [{ address: "term", pid: 50 }, { address: "outer", pid: 10 }]
   const agents = {

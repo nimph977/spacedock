@@ -22,5 +22,9 @@
   "settings.version": "Version %1",
   "settings.license": "MIT License, © 2026 Lukasz (priard)",
   "settings.repo": "Source code",
-  "settings.close": "Close"
+  "settings.close": "Close",
+  "settings.previews": "Workspace previews",
+  "settings.previewsHint": "Rest the pointer on a workspace to see it live.",
+  "preview.startSet": "Click to start these apps here",
+  "preview.empty": "Nothing here yet"
 }
