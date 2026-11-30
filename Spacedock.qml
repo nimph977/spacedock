@@ -166,13 +166,69 @@ Item {
 
   // ---- config -------------------------------------------------------------
 
+  // Every change goes through here: read the file, change it, write it, and
+  // show the result at once rather than when the watcher catches up.
+  // The file as last read or written: FileView.text() lags behind setText(),
+  // so back-to-back changes would undo each other. null while the file on
+  // disk is not valid JSON: a file the user broke by hand is not overwritten.
+  property var raw: ({})
+
+  function writeConfig(change) {
+    if (!root.raw) return
+    var raw = JSON.parse(JSON.stringify(root.raw))
+    change(raw)
+    root.raw = raw
+    configFile.setText(JSON.stringify(raw, null, 2) + "\n")
+    root.config = Model.normalizeConfig(raw)
+    root.pins = root.config.pins
+  }
+
   function setPins(pins) {
     root.pins = pins
-    var raw
-    // A file the user broke by hand is not overwritten.
-    try { raw = JSON.parse(configFile.text() || "{}") || {} } catch (e) { return }
-    raw.pins = pins
-    configFile.setText(JSON.stringify(raw, null, 2) + "\n")
+    root.writeConfig(function(raw) { raw.pins = pins })
+  }
+
+  function setOption(name, value) {
+    root.writeConfig(function(raw) { raw[name] = value })
+  }
+
+  function setLabel(id, text) {
+    root.writeConfig(function(raw) {
+      var labels = raw.labels && typeof raw.labels === "object" ? raw.labels : {}
+      if (text) labels[String(id)] = text
+      else delete labels[String(id)]
+      raw.labels = labels
+    })
+  }
+
+  function addFolder(path) {
+    path = String(path || "").trim()
+    if (!path) return
+    root.writeConfig(function(raw) {
+      raw.folders = root.config.folders.concat([{ path: path }])
+    })
+  }
+
+  function removeFolder(index) {
+    root.writeConfig(function(raw) {
+      raw.folders = root.config.folders.filter(function(f, i) { return i !== index })
+    })
+  }
+
+  // ---- strings and settings -----------------------------------------------
+
+  Strings { id: strings }
+  function t(key, a1, a2) { return strings.t(key, a1, a2) }
+
+  property bool settingsOpen: false
+
+  IpcHandler {
+    target: "spacedock"
+    function settings(): void { root.settingsOpen = !root.settingsOpen }
+  }
+
+  SettingsPanel {
+    dock: root
   }
 
   FileView {
@@ -182,8 +238,9 @@ Item {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
-      var raw = {}
-      try { raw = JSON.parse(text() || "{}") } catch (e) { console.warn("[spacedock] spacedock.json is not valid JSON:", e); return }
+      var raw
+      try { raw = JSON.parse(text() || "{}") || {} } catch (e) { console.warn("[spacedock] spacedock.json is not valid JSON:", e); root.raw = null; return }
+      root.raw = raw
       root.config = Model.normalizeConfig(raw)
       root.pins = root.config.pins
     }
