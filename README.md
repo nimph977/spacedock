@@ -31,10 +31,17 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   and open out when you rest the pointer on them or go to the workspace.
 - The **menu** button opens the Omarchy menu; **folders** open in the file
   manager.
+- **Settings** (right-click the menu button, or
+  `omarchy-shell spacedock settings`): the switches, workspace labels,
+  folders and About.
+- **Your language**: follows Omarchy's display language (English, Polish).
+
+![The settings panel in Polish](docs/screenshots/settings-pl.png)
 
 ## Config
 
-`~/.config/omarchy/spacedock.json`, reloaded on save:
+`~/.config/omarchy/spacedock.json`, reloaded on save; the settings panel
+writes the same file:
 
 ```json
 {
@@ -61,6 +68,12 @@ omarchy plugin enable priard.spacedock
 ```sh
 node --test tests/
 ```
+
+## Translations
+
+Copy `i18n/en.json` to `i18n/<code>.json` (the code Omarchy uses in
+`~/.config/omarchy/language`) and translate the values; keep `%1` holes.
+`node --test tests/` checks the keys.
 
 ## License
 

@@ -4,7 +4,6 @@ Not promised, roughly in order of value.
 
 ## Next
 
-- **Settings page** with the switches, labels and folders, and an About page.
 - **Workspace preview on hover** of a collapsed section: a live picture of the
   workspace, clicking a window jumps to it (inspired by the Spaces bar widget).
 - **Agent badges**: a terminal running a coding agent shows working / waiting /
@@ -12,7 +11,7 @@ Not promised, roughly in order of value.
 - **Launch on the right workspace without switching** (an exec rule for apps
   that start their own process), so starting a set does not depend on what is
   in front when each window maps.
-- **Translations** (Polish first) through Omarchy's i18n.
+- **Pins in settings**: see and move every pin without dragging.
 
 ## Later
 

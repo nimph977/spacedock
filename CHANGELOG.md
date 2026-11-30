@@ -4,6 +4,21 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- Settings panel: the shelf and folding switches, workspace labels, folders
+  (add and remove), and an About section with the version and the licence.
+  Open it from the menu button's right-click menu or with
+  `omarchy-shell spacedock settings`.
+- Translations: the dock follows Omarchy's display language. Polish is the
+  first one; strings live in `i18n/<code>.json` and fall back to English.
+
+### Fixed
+
+- Several config changes in a row no longer undo each other.
+
 ## [0.1.0] - 2026-11-30
 
 First version, written from scratch.
