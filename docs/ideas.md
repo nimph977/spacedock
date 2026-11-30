@@ -4,10 +4,8 @@ Not promised, roughly in order of value.
 
 ## Next
 
-- **Workspace preview on hover** of a collapsed section: a live picture of the
-  workspace, clicking a window jumps to it (inspired by the Spaces bar widget).
-- **Agent badges**: a terminal running a coding agent shows working / waiting /
-  done, and a section with an agent waiting on you pulses.
+- **Reporters for more agents** (OpenCode, Codex) next to `hooks/agent-hook`.
+- **Drag onto a preview** to move a window to that workspace.
 - **Launch on the right workspace without switching** (an exec rule for apps
   that start their own process), so starting a set does not depend on what is
   in front when each window maps.

@@ -4,6 +4,27 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- Workspace previews: rest the pointer on a workspace that is not in front
+  and a live picture of it opens above its section, windows where they are
+  on screen. Click a window to focus it, or around them to go to the
+  workspace. An empty workspace shows the apps its label would start.
+  Switch in settings (`"previews"`).
+- Agent badges: a terminal running a coding agent shows a spinning arc while
+  it works, a pulsing "!" when it waits for you and a check when it is done
+  (gone once you look at it). A folded workspace carries the badge too, and
+  its label turns to the warning colour while an agent there waits.
+  `hooks/agent-hook` reports from Claude Code; other agents can call
+  `omarchy-shell spacedock agent <session> <state> <pids>`.
+
+### Fixed
+
+- Moving windows to another workspace by drag did nothing: window addresses
+  came without their `0x` prefix.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

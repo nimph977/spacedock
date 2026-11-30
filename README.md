@@ -31,12 +31,20 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   and open out when you rest the pointer on them or go to the workspace.
 - The **menu** button opens the Omarchy menu; **folders** open in the file
   manager.
+- **Previews.** Rest the pointer on another workspace to see it live; click
+  a window to jump to it.
+- **Agent badges.** A terminal running a coding agent shows whether it works,
+  waits for you, or is done (see [Agent badges](#agent-badges)).
 - **Settings** (right-click the menu button, or
   `omarchy-shell spacedock settings`): the switches, workspace labels,
   folders and About.
 - **Your language**: follows Omarchy's display language (English, Polish).
 
 ![The settings panel in Polish](docs/screenshots/settings-pl.png)
+
+![A live preview of workspace 5 above its section](docs/screenshots/preview.png)
+
+![Agent badges: waiting on workspace 2, working in Thunderbird](docs/screenshots/agent-badges.png)
 
 ## Config
 
@@ -68,6 +76,30 @@ omarchy plugin enable priard.spacedock
 ```sh
 node --test tests/
 ```
+
+## Agent badges
+
+Add the reporter to Claude Code's hooks in `~/.claude/settings.json` (merge
+with the hooks you have):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook working", "async": true }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook working", "async": true }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook waiting", "async": true }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook waiting", "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook done", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.config/omarchy/plugins/priard.spacedock/hooks/agent-hook end", "async": true }] }]
+  }
+}
+```
+
+Any other agent can report the same way:
+`omarchy-shell spacedock agent <session> <working|waiting|done|end> <pid,pid,...>`,
+where the pids are the agent's process and its ancestors, nearest first. The
+badge goes on the nearest one that owns a window. An agent whose first pid
+dies is dropped within 20 seconds.
 
 ## Translations
 
