@@ -44,7 +44,10 @@ function normalizeConfig(raw) {
     return {
       path: f.path,
       name: typeof f.name === "string" && f.name ? f.name : f.path.replace(/\/+$/, "").split("/").pop(),
-      icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
+      icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder",
+      sort: FOLDER_SORTS.indexOf(f.sort) >= 0 ? f.sort : FOLDER_SORTS[0],
+      view: FOLDER_VIEWS.indexOf(f.view) >= 0 ? f.view : FOLDER_VIEWS[0],
+      display: FOLDER_DISPLAYS.indexOf(f.display) >= 0 ? f.display : FOLDER_DISPLAYS[0]
     }
   }) : [{ path: "~/Downloads", name: "Downloads", icon: "folder-download" }]
   function choice(v, list) { return list.indexOf(v) >= 0 ? v : list[0] }
@@ -145,6 +148,86 @@ function nextWindow(list) {
   return list[0]
 }
 
+// ---- folders ----------------------------------------------------------------
+
+// The first of each is the default.
+var FOLDER_SORTS = ["added", "modified", "created", "name", "kind"]
+var FOLDER_VIEWS = ["auto", "fan", "grid", "list"]
+var FOLDER_DISPLAYS = ["folder", "stack"]
+// The fan shows at most this many; "auto" fans a folder that fits.
+var FAN_MAX = 10
+
+// A folder's entries from `find -printf "%y\t%T@\t%C@\t%B@\t%s\t%f\n"`.
+// The change time stands for "added": moving a file in sets it.
+// shortcut: a name with a newline in it is cut in two; list with \0 if that matters.
+function parseListing(text, dir) {
+  var base = String(dir).replace(/\/+$/, "")
+  return String(text || "").split("\n").map(function(line) {
+    var f = line.split("\t")
+    if (f.length < 6) return null
+    var name = f.slice(5).join("\t")
+    if (!name) return null
+    var modified = Number(f[1]) || 0
+    var created = Number(f[3]) > 0 ? Number(f[3]) : modified
+    var dot = name.lastIndexOf(".")
+    return {
+      name: name,
+      path: base + "/" + name,
+      dir: f[0] === "d",
+      modified: modified,
+      added: Number(f[2]) || modified,
+      created: created,
+      size: Number(f[4]) || 0,
+      ext: f[0] !== "d" && dot > 0 ? name.slice(dot + 1).toLowerCase() : ""
+    }
+  }).filter(function(e) { return e !== null })
+}
+
+function byName(a, b) {
+  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+}
+
+// Dates newest first; kind puts folders first, then by extension.
+function sortEntries(list, sort) {
+  var out = list.slice()
+  if (sort === "name") return out.sort(byName)
+  if (sort === "kind") return out.sort(function(a, b) {
+    if (a.dir !== b.dir) return a.dir ? -1 : 1
+    return a.ext < b.ext ? -1 : a.ext > b.ext ? 1 : byName(a, b)
+  })
+  var key = FOLDER_SORTS.indexOf(sort) >= 0 ? sort : "added"
+  return out.sort(function(a, b) { return b[key] - a[key] || byName(a, b) })
+}
+
+function folderView(view, count) {
+  if (view !== "auto") return view
+  return count <= FAN_MAX ? "fan" : "grid"
+}
+
+var PICTURES = ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp"]
+
+// Whether the file itself can stand as its icon (small enough to decode).
+function isPicture(entry) {
+  return !entry.dir && PICTURES.indexOf(entry.ext) >= 0 && entry.size < 30000000
+}
+
+// A freedesktop icon name for an entry.
+function fileIcon(entry) {
+  if (entry.dir) return "folder"
+  var e = entry.ext
+  if (PICTURES.indexOf(e) >= 0 || ["heic", "avif", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"].indexOf(e) >= 0) return "image-x-generic"
+  if (["mp4", "mkv", "webm", "mov", "avi"].indexOf(e) >= 0) return "video-x-generic"
+  if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio-x-generic"
+  if (e === "pdf") return "application-pdf"
+  if (["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"].indexOf(e) >= 0) return "package-x-generic"
+  if (["deb", "rpm", "appimage", "exe", "msi"].indexOf(e) >= 0) return "application-x-executable"
+  if (["html", "htm"].indexOf(e) >= 0) return "text-html"
+  if (["doc", "docx", "odt", "rtf"].indexOf(e) >= 0) return "x-office-document"
+  if (["xls", "xlsx", "ods", "csv"].indexOf(e) >= 0) return "x-office-spreadsheet"
+  if (["ppt", "pptx", "odp"].indexOf(e) >= 0) return "x-office-presentation"
+  return "text-x-generic"
+}
+
 // Whether a window covers the strip of height h along the bottom of area.
 // windows: [{ at, size }] in layout coordinates.
 function coversBottom(windows, area, h) {
@@ -236,6 +319,7 @@ function parseAgentReport(session, state, pids) {
 if (typeof module !== "undefined") module.exports = {
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
-  monitorArea: monitorArea, coversBottom: coversBottom, previewLayout: previewLayout, agentWindows: agentWindows,
+  monitorArea: monitorArea, coversBottom: coversBottom,
+  parseListing: parseListing, sortEntries: sortEntries, folderView: folderView, fileIcon: fileIcon, isPicture: isPicture, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }

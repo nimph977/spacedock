@@ -1,0 +1,103 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import "Model.js" as Model
+
+// A folder on the dock: its icon, or with "stack" its newest files piled up.
+// It lists the folder when it loads, when its popup opens and, as a stack,
+// every half minute. Left click shows the contents, right click the menu.
+Item {
+  id: folderIcon
+
+  required property var dockWindow
+  required property var modelData
+  required property int index
+  readonly property var folder: modelData
+  readonly property var dock: dockWindow.dock
+  readonly property string path: dock.expandPath(folder.path)
+
+  property var listing: []
+  readonly property var entries: Model.sortEntries(listing, folder.sort)
+  readonly property bool stack: folder.display === "stack" && entries.length > 0
+
+  width: dockWindow.slotSize
+  height: dockWindow.slotSize
+
+  readonly property bool hovered: mouse.containsMouse
+  onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
+
+  function refresh() {
+    lister.running = false
+    lister.running = true
+  }
+  Component.onCompleted: refresh()
+  onPathChanged: refresh()
+
+  // shortcut: polls a stack every 30 s instead of watching the directory; use inotifywait if it lags.
+  Timer {
+    interval: 30000
+    repeat: true
+    running: folderIcon.folder.display === "stack"
+    onTriggered: folderIcon.refresh()
+  }
+
+  Process {
+    id: lister
+    command: ["find", "-L", folderIcon.path, "-mindepth", "1", "-maxdepth", "1", "-not", "-name", ".*",
+      "-printf", "%y\t%T@\t%C@\t%B@\t%s\t%f\n"]
+    stdout: StdioCollector {
+      id: listOut
+      onStreamFinished: folderIcon.listing = Model.parseListing(listOut.text, folderIcon.path)
+    }
+  }
+
+  Item {
+    id: art
+    anchors.centerIn: parent
+    width: folderIcon.dockWindow.iconSize
+    height: width
+    scale: folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
+    transformOrigin: Item.Bottom
+    Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+    Image {
+      anchors.fill: parent
+      visible: !folderIcon.stack
+      sourceSize.width: width * 2
+      sourceSize.height: height * 2
+      source: "file:///usr/share/icons/Adwaita/scalable/places/" + folderIcon.folder.icon + ".svg"
+    }
+
+    // The newest three, the first on top, each turned a little.
+    Repeater {
+      model: folderIcon.stack ? Math.min(3, folderIcon.entries.length) : 0
+      delegate: Image {
+        required property int index
+        readonly property var entry: folderIcon.entries[index]
+        anchors.centerIn: parent
+        width: parent.width * 0.86
+        height: width
+        z: 3 - index
+        rotation: [0, -8, 7][index]
+        sourceSize.width: 128
+        sourceSize.height: 128
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        source: entry ? folderIcon.dock.fileIconSource(entry) : ""
+      }
+    }
+  }
+
+  MouseArea {
+    id: mouse
+    anchors.fill: parent
+    hoverEnabled: true
+    cursorShape: Qt.PointingHandCursor
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: function(event) {
+      if (event.button === Qt.RightButton) folderIcon.dockWindow.openFolderMenu(folderIcon)
+      else folderIcon.dockWindow.toggleFolder(folderIcon)
+    }
+  }
+}

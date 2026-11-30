@@ -297,9 +297,33 @@ Item {
     Quickshell.execDetached(["omarchy-menu", "toggle", "root"])
   }
 
+  function expandPath(path) {
+    return String(path).replace(/^~(?=\/|$)/, Quickshell.env("HOME"))
+  }
+
   function openFolder(folder) {
-    var path = folder.path.replace(/^~(?=\/|$)/, Quickshell.env("HOME"))
+    Quickshell.execDetached(["xdg-open", root.expandPath(folder.path)])
+  }
+
+  // The picture itself for small images, else the icon for its kind.
+  function fileIconSource(entry) {
+    if (Model.isPicture(entry)) return "file://" + entry.path.split("/").map(encodeURIComponent).join("/")
+    return Quickshell.iconPath(Model.fileIcon(entry), "text-x-generic")
+  }
+
+  function openPath(path) {
     Quickshell.execDetached(["xdg-open", path])
+  }
+
+  // name: "sort", "view" or "display".
+  function setFolderOption(index, name, value) {
+    root.writeConfig(function(raw) {
+      raw.folders = root.config.folders.map(function(f, i) {
+        var copy = Object.assign({}, f)
+        if (i === index) copy[name] = value
+        return copy
+      })
+    })
   }
 
   // ---- config -------------------------------------------------------------

@@ -25,8 +25,8 @@ test("normalizeConfig reads switches, labels and folders", () => {
   assert.equal(c.collapse, false)
   assert.deepEqual(c.labels, { "3": "mail" })
   assert.deepEqual(c.folders, [
-    { path: "~/omazen/", name: "omazen", icon: "folder" },
-    { path: "~/Videos", name: "Videos", icon: "folder" }
+    { path: "~/omazen/", name: "omazen", icon: "folder", sort: "added", view: "auto", display: "folder" },
+    { path: "~/Videos", name: "Videos", icon: "folder", sort: "added", view: "auto", display: "folder" }
   ])
 })
 
@@ -133,4 +133,30 @@ test("coversBottom sees only windows that reach the strip", () => {
   assert.equal(M.coversBottom([{ at: [100, 0], size: [500, 760] }], area, 80), true)
   assert.equal(M.coversBottom([{ at: [1200, 0], size: [500, 800] }], area, 80), false)
   assert.equal(M.coversBottom([{ at: null, size: null }], area, 80), false)
+})
+
+test("folder listings parse, sort and pick a view", () => {
+  const text = [
+    "f\t300.5\t400\t0\t10\tb.PDF",
+    "d\t100\t500\t90\t0\tdocs",
+    "f\t200\t100\t50\t20\ta 10.txt",
+    "f\t250\t150\t60\t20\ta 9.txt",
+    "garbage"
+  ].join("\n")
+  const list = M.parseListing(text, "/home/x/Downloads/")
+  assert.equal(list.length, 4)
+  assert.deepEqual(list[0], { name: "b.PDF", path: "/home/x/Downloads/b.PDF", dir: false,
+    modified: 300.5, added: 400, created: 300.5, size: 10, ext: "pdf" })
+  const names = sort => M.sortEntries(list, sort).map(e => e.name)
+  assert.deepEqual(names("added"), ["docs", "b.PDF", "a 9.txt", "a 10.txt"])
+  assert.deepEqual(names("modified"), ["b.PDF", "a 9.txt", "a 10.txt", "docs"])
+  assert.deepEqual(names("name"), ["a 9.txt", "a 10.txt", "b.PDF", "docs"])
+  assert.deepEqual(names("kind"), ["docs", "b.PDF", "a 9.txt", "a 10.txt"])
+  assert.equal(M.folderView("auto", 10), "fan")
+  assert.equal(M.folderView("auto", 11), "grid")
+  assert.equal(M.folderView("list", 3), "list")
+  assert.equal(M.fileIcon(list[0]), "application-pdf")
+  assert.equal(M.fileIcon(list[1]), "folder")
+  assert.equal(M.isPicture({ dir: false, ext: "png", size: 10 }), true)
+  assert.equal(M.isPicture({ dir: false, ext: "png", size: 4e7 }), false)
 })

@@ -35,8 +35,9 @@ PanelWindow {
   readonly property int slotSize: iconSize + iconInset * 2
   readonly property int dockHeight: slotSize + gap * 2
   readonly property int previewHeight: Math.round(200 * Style.fontScale)
-  readonly property int popupRoom: Math.max(Style.spacing.popupRowHeight * 5 + Style.spacing.sm * 4,
-                                            previewHeight + Style.spacing.md * 2 + gap)
+  // Room above the dock for the menu, the preview and a folder's contents.
+  readonly property int popupRoom: Math.max(Style.spacing.popupRowHeight * 16, previewHeight + Style.spacing.md * 2 + gap,
+                                            Math.round((screen ? screen.height : 1080) * 0.62))
 
   color: "transparent"
   WlrLayershell.namespace: "spacedock"
@@ -51,6 +52,7 @@ PanelWindow {
     item: window.fullscreen ? null : window.shown ? body : revealStrip
     Region { item: menu.visible ? menu : null }
     Region { item: preview.visible ? preview : null }
+    Region { item: folderPopup.visible ? folderPopup : null }
     Region { item: window.dragging ? window.contentItem : null }
   }
 
@@ -66,7 +68,7 @@ PanelWindow {
   readonly property bool covered: autohide === "always" || (autohide === "smart" && !!area
     && Model.coversBottom(dock.windows.filter(function(w) { return w.ws === window.monitorWs }), area, dockHeight + gap * 2))
   property bool revealed: false
-  readonly property bool busy: menu.visible || preview.visible || window.dragging || bodyHover.hovered
+  readonly property bool busy: menu.visible || preview.visible || folderPopup.visible || window.dragging || bodyHover.hovered
   readonly property bool shown: !window.fullscreen && (!window.covered || window.revealed || window.busy)
 
   function updateHide() {
@@ -139,7 +141,7 @@ PanelWindow {
   readonly property bool canPreview: dock.config.previews && !!monitor && monitor.name !== "FALLBACK"
 
   function showPreview(section) {
-    if (!window.canPreview || window.dragging || menu.visible || !section || section.active) return
+    if (!window.canPreview || window.dragging || menu.visible || folderPopup.visible || !section || section.active) return
     previewClose.stop()
     window.previewSection = section
   }
@@ -175,6 +177,7 @@ PanelWindow {
 
   function startDrag(key, fromWs, at) {
     window.closeMenu()
+    window.closeFolder()
     window.closePreview()
     window.hovered = null
     window.dragKey = key
@@ -247,10 +250,51 @@ PanelWindow {
     window.menuAnchor = null
   }
 
+  // ---- folders ------------------------------------------------------------
+
+  property Item openFolderItem: null
+
+  function toggleFolder(item) {
+    var opening = window.openFolderItem !== item
+    window.closeMenu()
+    window.closePreview()
+    window.hovered = null
+    window.openFolderItem = opening ? item : null
+    if (opening) item.refresh()
+  }
+
+  function closeFolder() {
+    window.openFolderItem = null
+  }
+
+  // Sort, how the icon shows, how the contents show, as macOS's dock does.
+  function openFolderMenu(item) {
+    var d = window.dock
+    var f = item.folder
+    var i = item.index
+    function pick(name, values) {
+      return values.map(function(v) {
+        return { text: d.t("folder." + name + "." + v), checked: f[name] === v,
+                 run: function() { d.setFolderOption(i, name, v) } }
+      })
+    }
+    window.closeFolder()
+    window.closePreview()
+    window.hovered = null
+    window.menuEntries = [].concat(
+      [{ header: d.t("folder.sortBy") }], pick("sort", Model.FOLDER_SORTS),
+      [{ header: d.t("folder.displayAs") }], pick("display", Model.FOLDER_DISPLAYS),
+      [{ header: d.t("folder.viewAs") }], pick("view", Model.FOLDER_VIEWS),
+      [{ header: "" },
+       { text: d.t("folder.openInFiles"), run: function() { d.openFolder(f) } },
+       { text: d.t("folder.remove"), run: function() { d.removeFolder(i) } }])
+    window.menuAnchor = item
+  }
+
   HyprlandFocusGrab {
-    active: menu.visible
+    active: menu.visible || folderPopup.visible
     windows: [window]
-    onCleared: window.closeMenu()
+    onCleared: { window.closeMenu(); window.closeFolder() }
   }
 
   // ---- the dock -----------------------------------------------------------
@@ -370,30 +414,8 @@ PanelWindow {
       Repeater {
         id: folderRepeater
         model: window.dock.config.folders
-        delegate: Item {
-          required property var modelData
-          width: window.slotSize
-          height: window.slotSize
-          readonly property bool hovered: folderMouse.containsMouse
-          onHoveredChanged: window.hoverIcon(hovered ? this : null, modelData.name)
-          Image {
-            anchors.centerIn: parent
-            width: window.iconSize
-            height: window.iconSize
-            sourceSize.width: window.iconSize * 2
-            sourceSize.height: window.iconSize * 2
-            source: "file:///usr/share/icons/Adwaita/scalable/places/" + modelData.icon + ".svg"
-            scale: parent.hovered ? 1.15 : 1
-            transformOrigin: Item.Bottom
-            Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-          }
-          MouseArea {
-            id: folderMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: window.dock.openFolder(modelData)
-          }
+        delegate: FolderIcon {
+          dockWindow: window
         }
       }
     }
@@ -424,7 +446,7 @@ PanelWindow {
   Rectangle {
     id: nameTip
     readonly property point at: window.hovered ? window.hovered.mapToItem(window.contentItem, window.hovered.width / 2, 0) : Qt.point(0, 0)
-    visible: !!window.hovered && !menu.visible && !window.dragging && !preview.visible
+    visible: !!window.hovered && !menu.visible && !window.dragging && !preview.visible && !folderPopup.visible
     x: Math.round(at.x - width / 2)
     y: body.y - height - window.gap
     width: tipText.implicitWidth + Style.spacing.lg * 2
@@ -452,13 +474,30 @@ PanelWindow {
     z: 5
   }
 
+  FolderPopup {
+    id: folderPopup
+    dockWindow: window
+    folderItem: window.openFolderItem
+    maxHeight: body.y - window.gap * 2
+    readonly property point at: folderItem ? folderItem.mapToItem(window.contentItem, folderItem.width / 2, 0) : Qt.point(0, 0)
+    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - anchorX)))
+    y: body.y - height - window.gap
+    z: 6
+  }
+
   Rectangle {
     id: menu
     readonly property point at: window.menuAnchor ? window.menuAnchor.mapToItem(window.contentItem, window.menuAnchor.width / 2, 0) : Qt.point(0, 0)
     visible: !!window.menuAnchor && window.menuEntries.length > 0
     x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - width / 2)))
     y: body.y - height - window.gap
-    width: Math.max(Style.spacing.dropdownWidth * 0.75, menuColumn.implicitWidth) + Style.spacing.sm * 2
+    // From the widest text, never from the rows (they take the menu's width).
+    readonly property real widest: {
+      var w = 0
+      for (var i = 0; i < menuColumn.children.length; i++) w = Math.max(w, menuColumn.children[i].textWidth || 0)
+      return w
+    }
+    width: Math.max(Style.spacing.dropdownWidth * 0.75, widest + Style.spacing.rowPaddingX * 2) + Style.spacing.sm * 2
     height: menuColumn.implicitHeight + Style.spacing.sm * 2
     radius: Math.max(Style.cornerRadius, 8)
     color: Commons.Color.menu.background
@@ -472,22 +511,39 @@ PanelWindow {
       width: menu.width - Style.spacing.sm * 2
       Repeater {
         model: window.menuEntries
+        // A header names the group below it (an empty one is a gap); a
+        // checked entry is the current choice.
         delegate: Rectangle {
           required property var modelData
+          readonly property bool header: modelData.header !== undefined
+          readonly property bool checks: window.menuEntries.some(function(e) { return e.checked !== undefined })
           width: menuColumn.width
-          height: Style.spacing.popupRowHeight
+          height: header ? (modelData.header ? Math.round(Style.spacing.popupRowHeight * 0.8) : Style.spacing.sm) : Style.spacing.popupRowHeight
           radius: Math.max(Style.cornerRadius, 4)
-          color: rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
+          color: !header && rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
           Text {
             anchors.verticalCenter: parent.verticalCenter
             x: Style.spacing.rowPaddingX
-            text: modelData.text
-            color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.menu.text
+            visible: !parent.header && modelData.checked === true
+            text: "✓"
+            color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.accent
             font.pixelSize: Math.round(window.iconSize * 0.36)
+          }
+          readonly property real textWidth: rowLabel.x + rowLabel.implicitWidth - Style.spacing.rowPaddingX
+          Text {
+            id: rowLabel
+            anchors.verticalCenter: parent.verticalCenter
+            x: Style.spacing.rowPaddingX + (parent.checks && !parent.header ? Math.round(window.iconSize * 0.55) : 0)
+            text: parent.header ? modelData.header : modelData.text
+            color: parent.header ? Util.alpha(Commons.Color.menu.text, 0.55)
+              : rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.menu.text
+            font.pixelSize: Math.round(window.iconSize * (parent.header ? 0.3 : 0.36))
+            font.bold: parent.header
           }
           MouseArea {
             id: rowMouse
             anchors.fill: parent
+            enabled: !parent.header
             hoverEnabled: true
             onClicked: { window.closeMenu(); modelData.run() }
           }

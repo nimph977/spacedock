@@ -19,6 +19,11 @@ All notable changes to Spacedock. The format follows
   warning colour.
 - Auto-hide: always, or smart (only while a window reaches under the dock).
   A hidden dock comes back when the pointer rests on the bottom edge.
+- Folder contents, as macOS's dock shows them: right-click a folder to sort
+  it (date added, modified, created, name, kind), show it as a folder or as
+  a stack of its newest files, and view its contents as a fan, a grid, a
+  list or automatically (a fan while it fits, else a grid). A click shows
+  the contents; a click on a file opens it.
 - A line in each workspace section parts its pinned apps from apps that only
   run there.
 
