@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to Spacedock. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-11-30
+
+First version, written from scratch.
+
+### Added
+
+- A dock along the bottom edge split into workspace sections: each one holds
+  the apps pinned to that workspace and the apps running there unpinned.
+- Sections for every workspace with pins or windows, plus the one in front.
+- Clicking an app in a section focuses its window there (again: the next
+  one), or goes to that workspace and starts the app.
+- Clicking the label of an empty workspace starts all of its pinned apps.
+- A shelf of apps that open on the workspace in front (`"shelf": false` hides
+  it and keeps its pins).
+- Sections other than the one in front collapse into a stack of icons and
+  open out on hover (`"collapse": false` keeps them open).
+- Drag an app onto a section to pin it there and move its windows along, onto
+  the shelf to pin it there, or off the dock to unpin it.
+- Right-click menu: pin to this workspace, pin to the shelf, unpin, close.
+- Window dots, with a bar for the focused window; an app name above the
+  hovered icon.
+- The Omarchy menu button and pinned folders.
+- Custom workspace labels (`labels` in the config).
+- `~/.config/omarchy/spacedock.json`, reloaded on save; a file broken by hand
+  is never overwritten.
+- Tests for the dock's model (`node --test tests/`).
