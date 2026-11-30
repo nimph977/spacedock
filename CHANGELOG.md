@@ -4,6 +4,24 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Settings in pages with a sidebar: Appearance, Icons, Behavior, Layout,
+  Workspaces, Folders, About. Choices show as buttons under their title.
+- Appearance: background (theme, bar, black, accent tint, none), opacity,
+  blur of what shows through, border, corner radius.
+- Icons: size, an icon set for the dock alone (Omarchy's sets or the apps'
+  original icons, drawn in the theme's colours), hover effect (grow, lift,
+  glow, none) and attention: an app whose window asks for it bounces or
+  pulses until you look at it, and a folded workspace's label turns to the
+  warning colour.
+- Auto-hide: always, or smart (only while a window reaches under the dock).
+  A hidden dock comes back when the pointer rests on the bottom edge.
+- A line in each workspace section parts its pinned apps from apps that only
+  run there.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

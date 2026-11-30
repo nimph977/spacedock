@@ -81,11 +81,65 @@ Item {
     return DesktopEntries.byId(key)
   }
 
+  IconSet {
+    id: iconSet
+    appLibrary: root.appLibrary
+    iconSet: root.config.iconSet
+  }
+  readonly property var iconSets: iconSet.sets
+
   function iconFor(key) {
     var e = root.entry(key)
-    var icon = e && e.icon ? e.icon : key
-    return root.appLibrary ? root.appLibrary.iconSource(icon) : Quickshell.iconPath(icon, true)
+    return iconSet.iconSource(e && e.icon ? e.icon : key)
   }
+
+  // ---- attention ----------------------------------------------------------
+
+  // { address: true } for windows that asked for attention and have not been
+  // in focus since. Hyprland reports it as a raw "urgent" event.
+  property var urgent: ({})
+
+  function isUrgent(windows) {
+    return (windows || []).some(function(w) { return !!root.urgent[w.address] })
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name === "urgent") {
+        var address = "0x" + String(event.data || "").trim().replace(/^0x/i, "")
+        var focused = root.windows.some(function(w) { return w.focused && w.address === address })
+        if (focused || root.urgent[address]) return
+        var next = Object.assign({}, root.urgent)
+        next[address] = true
+        root.urgent = next
+      } else if (event.name === "configreloaded") {
+        root.applyBlur()
+      }
+      // Smart auto-hide needs window places, which Hyprland's data holds
+      // only as of the last refresh.
+      if (root.config.autohide === "smart" && root.placeEvents.indexOf(event.name) >= 0) placeRefresh.restart()
+    }
+  }
+
+  readonly property var placeEvents: ["openwindow", "closewindow", "movewindowv2", "changefloatingmode",
+    "fullscreen", "workspacev2", "activewindowv2", "moveworkspacev2"]
+  Timer { id: placeRefresh; interval: 120; onTriggered: Hyprland.refreshToplevels() }
+
+  // ---- blur ---------------------------------------------------------------
+
+  // A runtime layer rule for the dock's namespace, kept in a Lua global so a
+  // change replaces it instead of piling up rules.
+  function applyBlur() {
+    var on = root.config.blur ? "true" : "false"
+    Quickshell.execDetached(["hyprctl", "eval",
+      "if _G.spacedock_blur_rule then _G.spacedock_blur_rule:set_enabled(false) end "
+      + "_G.spacedock_blur_rule = hl.layer_rule({ match = { namespace = \"^spacedock$\" }, blur = " + on
+      + ", blur_popups = " + on + ", ignore_alpha = 0.05 })"])
+  }
+  readonly property bool blurWanted: config.blur
+  onBlurWantedChanged: applyBlur()
+  Component.onCompleted: applyBlur()
 
   function nameFor(key) {
     var e = root.entry(key)
@@ -115,6 +169,16 @@ Item {
 
   // "done" has been seen once its window is in focus: the badge goes.
   onWindowsChanged: {
+    // A window seen in focus, or gone, no longer asks for attention.
+    var still = {}
+    var dropped = false
+    for (var address in root.urgent) {
+      var w = root.windows.filter(function(x) { return x.address === address })[0]
+      if (w && !w.focused) still[address] = true
+      else dropped = true
+    }
+    if (dropped) root.urgent = still
+
     var focused = root.windows.filter(function(w) { return w.focused })[0]
     if (!focused || root.agentByWindow[focused.address] !== "done") return
     var next = {}
@@ -299,11 +363,13 @@ Item {
   IpcHandler {
     target: "spacedock"
     function settings(): void { root.settingsOpen = !root.settingsOpen }
+    function settingsPage(page: string): void { settingsPanel.page = page; root.settingsOpen = true }
     // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
     function agent(session: string, state: string, pids: string): void { root.reportAgent(session, state, pids) }
   }
 
   SettingsPanel {
+    id: settingsPanel
     dock: root
   }
 

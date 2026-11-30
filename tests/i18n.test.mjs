@@ -21,5 +21,6 @@ test("every key the QML asks for exists in English", () => {
     .map(f => readFileSync(new URL("../" + f, import.meta.url), "utf8")).join("\n")
   const used = [...qml.matchAll(/\bt\("([a-zA-Z.]+)"/g)].map(m => m[1])
   assert.ok(used.length > 10)
-  for (const key of used) assert.ok(key in en, key)
+  // A key built at run time ("settings.page." + id) needs some key under it.
+  for (const key of used) assert.ok(key.endsWith(".") ? Object.keys(en).some(k => k.startsWith(key)) : key in en, key)
 })

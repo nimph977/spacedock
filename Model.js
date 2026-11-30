@@ -47,7 +47,24 @@ function normalizeConfig(raw) {
       icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
     }
   }) : [{ path: "~/Downloads", name: "Downloads", icon: "folder-download" }]
+  function choice(v, list) { return list.indexOf(v) >= 0 ? v : list[0] }
+  function number(v, lo, hi, def) {
+    return typeof v === "number" && isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def
+  }
   return {
+    // Appearance: the dock's background and corners.
+    background: choice(c.background, ["theme", "bar", "black", "accent", "none"]),
+    opacity: number(c.opacity, 0, 100, 100),
+    blur: c.blur === true,
+    border: c.border !== false,
+    radius: number(c.radius, 0, 32, 12),
+    // Icons.
+    iconSize: number(c.iconSize, 24, 64, 36),
+    iconSet: typeof c.iconSet === "string" && /^[a-z0-9_][a-z0-9._+-]*$/.test(c.iconSet) ? c.iconSet : "",
+    hover: choice(c.hover, ["scale", "lift", "glow", "none"]),
+    attention: choice(c.attention, ["bounce", "pulse", "off"]),
+    // Behaviour: "smart" hides while a window reaches under the dock.
+    autohide: choice(c.autohide, ["off", "smart", "always"]),
     shelf: c.shelf !== false,
     collapse: c.collapse !== false,
     previews: c.previews !== false,
@@ -126,6 +143,17 @@ function nextWindow(list) {
   if (!list.length) return null
   for (var i = 0; i < list.length; i++) if (list[i].focused) return list[(i + 1) % list.length]
   return list[0]
+}
+
+// Whether a window covers the strip of height h along the bottom of area.
+// windows: [{ at, size }] in layout coordinates.
+function coversBottom(windows, area, h) {
+  var top = area.y + area.height - h
+  return windows.some(function(w) {
+    if (!w.at || !w.size) return false
+    return w.at[1] + w.size[1] > top && w.at[1] < area.y + area.height
+      && w.at[0] + w.size[0] > area.x && w.at[0] < area.x + area.width
+  })
 }
 
 // ---- previews ---------------------------------------------------------------
@@ -208,6 +236,6 @@ function parseAgentReport(session, state, pids) {
 if (typeof module !== "undefined") module.exports = {
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
-  monitorArea: monitorArea, previewLayout: previewLayout, agentWindows: agentWindows,
+  monitorArea: monitorArea, coversBottom: coversBottom, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }

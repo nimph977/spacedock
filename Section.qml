@@ -18,8 +18,11 @@ Item {
   readonly property bool collapsed: dock.config.collapse && !active && !hovering && dockWindow.previewSection !== sec
   readonly property bool dropTarget: dockWindow.dropTarget === key
   readonly property var items: section ? section.items : []
+  // Pins come first; a line parts them from apps that only run here.
+  readonly property int pinnedCount: items.filter(function(i) { return i.pinned }).length
   // The strongest agent state on the workspace, shown while it is folded.
   readonly property string agentState: dock.agentState([].concat.apply([], sec.items.map(function(i) { return i.windows })))
+  readonly property bool urgent: dock.config.attention !== "off" && dock.isUrgent([].concat.apply([], sec.items.map(function(i) { return i.windows })))
   // A collapsed section opens while the pointer rests on it.
   property bool hovering: false
 
@@ -77,7 +80,7 @@ Item {
       text: sec.dock.label(sec.ws)
       font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
       font.bold: sec.active
-      color: sec.agentState === "waiting" ? Commons.Color.warning : sec.active ? Commons.Color.accent : Commons.Color.bar.text
+      color: sec.agentState === "waiting" || sec.urgent ? Commons.Color.warning : sec.active ? Commons.Color.accent : Commons.Color.bar.text
       opacity: sec.active || (sec.section && sec.section.running) ? 1 : 0.5
     }
 
@@ -102,12 +105,28 @@ Item {
       Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
       Repeater {
         model: keys
-        delegate: AppIcon {
-          dockWindow: sec.dockWindow
-          item: sec.itemsByKey[key] || null
-          ws: sec.ws
-          onActivated: if (item) sec.dock.activateInSection(item, sec.ws)
-          onMenuRequested: if (item) sec.dockWindow.openMenu(this, item, sec.ws)
+        delegate: Row {
+          id: cell
+          required property string key
+          required property int index
+          readonly property bool split: index > 0 && index === sec.pinnedCount
+          Rectangle {
+            visible: cell.split
+            width: 1
+            height: Math.round(sec.dockWindow.slotSize * 0.45)
+            anchors.verticalCenter: parent.verticalCenter
+            color: Commons.Color.bar.text
+            opacity: 0.18
+          }
+          Item { visible: cell.split; width: Style.spacing.xs; height: 1 }
+          AppIcon {
+            dockWindow: sec.dockWindow
+            key: cell.key
+            item: sec.itemsByKey[cell.key] || null
+            ws: sec.ws
+            onActivated: if (item) sec.dock.activateInSection(item, sec.ws)
+            onMenuRequested: if (item) sec.dockWindow.openMenu(this, item, sec.ws)
+          }
         }
       }
     }

@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // One screen's dock along the bottom edge: the menu button, the shelf, a
 // section per workspace, then the folders. The window is taller than the
@@ -29,7 +30,7 @@ PanelWindow {
   }
 
   readonly property int gap: Style.spacing.sm
-  readonly property int iconSize: Math.round(36 * Style.fontScale)
+  readonly property int iconSize: Math.round(dock.config.iconSize * Style.fontScale)
   readonly property int iconInset: Style.spacing.md
   readonly property int slotSize: iconSize + iconInset * 2
   readonly property int dockHeight: slotSize + gap * 2
@@ -44,13 +45,53 @@ PanelWindow {
   anchors { bottom: true; left: true; right: true }
   implicitHeight: dockHeight + gap + popupRoom
   exclusionMode: ExclusionMode.Normal
-  exclusiveZone: window.fullscreen ? 0 : dockHeight + gap
+  exclusiveZone: window.fullscreen || dock.config.autohide !== "off" ? 0 : dockHeight + gap
 
   mask: Region {
-    item: window.fullscreen ? null : body
+    item: window.fullscreen ? null : window.shown ? body : revealStrip
     Region { item: menu.visible ? menu : null }
     Region { item: preview.visible ? preview : null }
     Region { item: window.dragging ? window.contentItem : null }
+  }
+
+  // ---- auto-hide ----------------------------------------------------------
+
+  // "always" hides the dock until the pointer rests on the screen's bottom
+  // edge; "smart" only while a window on this screen reaches under it.
+  readonly property string autohide: dock.config.autohide
+  readonly property var area: monitor ? Model.monitorArea({
+    x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, scale: monitor.scale,
+    transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform || 0 : 0
+  }) : null
+  readonly property bool covered: autohide === "always" || (autohide === "smart" && !!area
+    && Model.coversBottom(dock.windows.filter(function(w) { return w.ws === window.monitorWs }), area, dockHeight + gap * 2))
+  property bool revealed: false
+  readonly property bool busy: menu.visible || preview.visible || window.dragging || bodyHover.hovered
+  readonly property bool shown: !window.fullscreen && (!window.covered || window.revealed || window.busy)
+
+  function updateHide() {
+    if (window.revealed && !window.busy) hideTimer.restart()
+    else hideTimer.stop()
+  }
+  onBusyChanged: updateHide()
+  onRevealedChanged: updateHide()
+
+  // Windows grow into a zone the dock gives up without an event that says so.
+  onExclusiveZoneChanged: zoneSettle.restart()
+  Timer { id: zoneSettle; interval: 400; onTriggered: Hyprland.refreshToplevels() }
+
+  Timer { id: hideTimer; interval: 600; onTriggered: window.revealed = false }
+  // A short rest on the edge, so a pointer passing on its way to a window's
+  // bottom does not pull the dock up.
+  Timer { id: revealTimer; interval: 150; onTriggered: window.revealed = true }
+
+  Item {
+    id: revealStrip
+    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+    height: 3
+    HoverHandler {
+      onHoveredChanged: if (hovered) revealTimer.restart(); else revealTimer.stop()
+    }
   }
 
   // ---- model --------------------------------------------------------------
@@ -214,19 +255,32 @@ PanelWindow {
 
   // ---- the dock -----------------------------------------------------------
 
+  readonly property color fill: {
+    var c = dock.config
+    var base = c.background === "bar" ? Commons.Color.bar.background
+      : c.background === "black" ? Qt.rgba(0, 0, 0, 1)
+      : c.background === "accent" ? Qt.tint(Commons.Color.popups.background, Util.alpha(Commons.Color.accent, 0.22))
+      : c.background === "none" ? Qt.rgba(0, 0, 0, 0)
+      : Commons.Color.popups.background
+    return Qt.rgba(base.r, base.g, base.b, base.a * c.opacity / 100)
+  }
+
   Rectangle {
     id: body
     anchors.horizontalCenter: parent.horizontalCenter
-    y: window.height - height - window.gap
+    y: window.shown ? window.height - height - window.gap : window.height + 2
     width: strip.width + window.gap * 2
     height: window.slotSize + window.gap * 2
-    radius: Math.max(Style.cornerRadius, 12)
-    color: Commons.Color.popups.background
-    border.width: Style.normalBorderWidth
+    radius: dock.config.radius
+    color: window.fill
+    border.width: dock.config.border && dock.config.background !== "none" ? Style.normalBorderWidth : 0
     border.color: Style.normalBorderColor
     opacity: window.fullscreen ? 0 : 1
 
+    HoverHandler { id: bodyHover }
+
     Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
     Row {
       id: strip

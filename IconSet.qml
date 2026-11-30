@@ -1,0 +1,89 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// The dock's own app icon set (Settings > Icons). Names the chosen set draws
+// (or, for "original", the packaged icons the desktop set covers) come from
+// scripts/icon-set.sh; everything else from the shell's app library. An empty
+// set follows whatever `omarchy icons set` put on the desktop.
+QtObject {
+  id: lib
+
+  property var appLibrary: null
+  property string iconSet: ""
+  // Set names for the settings page, "original" included.
+  property var sets: []
+  property var overrides: ({})
+  // Redraws reuse the same paths; a new query string reloads the image.
+  property int revision: 0
+
+  readonly property string script: decodeURIComponent(Qt.resolvedUrl("scripts/icon-set.sh").toString().replace(/^file:\/\//, ""))
+  // Where Omarchy links the icons it redraws in place on a theme switch.
+  readonly property string userIcons: "file://" + (Quickshell.env("XDG_DATA_HOME") || Quickshell.env("HOME") + "/.local/share") + "/icons/"
+
+  function iconSource(icon) {
+    var rev = lib.revision
+    var file = lib.overrides[String(icon || "")]
+    if (file) return "file://" + file + "?set=" + rev
+    var src = lib.appLibrary ? String(lib.appLibrary.iconSource(icon) || "") : String(Quickshell.iconPath(icon, true) || "")
+    return src.indexOf(lib.userIcons) === 0 && src.indexOf("?") < 0 ? src + "?set=" + rev : src
+  }
+
+  // The set the running draw is for, and whether another is due after it.
+  property string drawing: ""
+  property bool drawAgain: false
+  property var drawn: ({})
+
+  function redraw() {
+    if (!lib.iconSet) { lib.overrides = ({}); return }
+    if (drawProc.running) { lib.drawAgain = true; return }
+    lib.drawing = lib.iconSet
+    drawProc.running = true
+  }
+
+  onIconSetChanged: redraw()
+  Component.onCompleted: listProc.running = true
+
+  property Process drawProc: Process {
+    command: ["timeout", "20", "bash", lib.script, lib.drawing]
+    onStarted: lib.drawn = ({})
+    stdout: StdioCollector {
+      id: drawOut
+      onStreamFinished: {
+        var next = {}
+        String(drawOut.text || "").split("\n").forEach(function(line) {
+          var tab = line.indexOf("\t")
+          if (tab > 0) next[line.slice(0, tab)] = line.slice(tab + 1)
+        })
+        lib.drawn = next
+      }
+    }
+    onExited: function(code) {
+      if (lib.drawAgain) { lib.drawAgain = false; lib.redraw(); return }
+      if (code !== 0 || lib.drawing !== lib.iconSet) return
+      lib.revision++
+      lib.overrides = lib.drawn
+    }
+  }
+
+  property Process listProc: Process {
+    command: ["bash", lib.script, "list"]
+    stdout: StdioCollector {
+      id: listOut
+      onStreamFinished: lib.sets = String(listOut.text || "").split("\n").filter(function(s) { return s.length > 0 })
+    }
+  }
+
+  // Omarchy rewrites this after a theme or desktop-set switch. The library
+  // rescans its icons on the same change, so the redraw waits for it to settle.
+  property FileView revisionFile: FileView {
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/icons.revision"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: { reload(); settle.restart() }
+  }
+  property Timer settle: Timer {
+    interval: 1500
+    onTriggered: { lib.revision++; lib.redraw(); listProc.running = true }
+  }
+}

@@ -50,10 +50,14 @@ PanelWindow {
   readonly property color text: Commons.Color.popups.text
   readonly property color muted: Util.alpha(Commons.Color.popups.text, 0.6)
 
+  // The page shown on the right; the sidebar picks it.
+  property string page: "appearance"
+  readonly property var pages: ["appearance", "icons", "behavior", "layout", "workspaces", "folders", "about"]
+
   Rectangle {
     id: card
-    width: Math.round(560 * Style.fontScale)
-    height: column.implicitHeight + panel.pad * 2
+    width: Math.round(820 * Style.fontScale)
+    height: Math.round(580 * Style.fontScale)
     radius: Math.max(Style.cornerRadius, 12)
     color: Commons.Color.popups.background
     border.width: Style.normalBorderWidth
@@ -61,177 +65,315 @@ PanelWindow {
     focus: true
     Keys.onEscapePressed: panel.close()
 
-    Column {
-      id: column
-      x: panel.pad
-      y: panel.pad
-      width: card.width - panel.pad * 2
-      spacing: Style.spacing.xxl
-
-      // ---- header
-      Item {
-        width: parent.width
-        height: title.implicitHeight
+    // ---- sidebar
+    Rectangle {
+      id: sidebar
+      width: Math.round(200 * Style.fontScale)
+      height: parent.height
+      radius: card.radius
+      color: Util.alpha(panel.text, 0.04)
+      Column {
+        x: Style.spacing.lg
+        y: panel.pad
+        width: sidebar.width - Style.spacing.lg * 2
+        spacing: Style.spacing.xs
         Text {
-          id: title
           text: panel.t("settings.title")
           color: panel.text
-          font.pixelSize: Math.round(panel.fontSize * 1.5)
+          font.pixelSize: Math.round(panel.fontSize * 1.4)
+          font.bold: true
+          bottomPadding: Style.spacing.lg
+          leftPadding: Style.spacing.md
+        }
+        Repeater {
+          model: panel.pages
+          delegate: Rectangle {
+            required property string modelData
+            readonly property bool current: panel.page === modelData
+            width: parent.width
+            height: Math.round(panel.fontSize * 2.3)
+            radius: Math.max(Style.cornerRadius, 6)
+            color: current ? Style.selectedAccentFill : navMouse.containsMouse ? Style.hoverFill : "transparent"
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              x: Style.spacing.md
+              text: panel.t("settings.page." + modelData)
+              color: parent.current ? Commons.Color.accent : panel.text
+              font.pixelSize: panel.fontSize
+              font.bold: parent.current
+            }
+            MouseArea {
+              id: navMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: { panel.page = modelData; scroller.contentY = 0 }
+            }
+          }
+        }
+      }
+    }
+
+    Text {
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: panel.pad
+      z: 2
+      text: "✕"
+      color: closeMouse.containsMouse ? Commons.Color.accent : panel.muted
+      font.pixelSize: panel.fontSize * 1.2
+      MouseArea {
+        id: closeMouse
+        anchors.fill: parent
+        anchors.margins: -6
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: panel.close()
+      }
+    }
+
+    Flickable {
+      id: scroller
+      x: sidebar.width + panel.pad
+      y: panel.pad
+      width: card.width - sidebar.width - panel.pad * 2
+      height: card.height - panel.pad * 2
+      contentHeight: column.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+
+      Column {
+        id: column
+        width: scroller.width - Style.spacing.lg
+        spacing: Style.spacing.xxl
+
+        Text {
+          text: panel.t("settings.page." + panel.page)
+          color: panel.text
+          font.pixelSize: Math.round(panel.fontSize * 1.4)
           font.bold: true
         }
-        Text {
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          text: "✕"
-          color: closeMouse.containsMouse ? Commons.Color.accent : panel.muted
-          font.pixelSize: panel.fontSize * 1.2
-          MouseArea {
-            id: closeMouse
-            anchors.fill: parent
-            anchors.margins: -6
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: panel.close()
+
+        // ---- appearance
+        Page {
+          name: "appearance"
+          ChoiceRow {
+            label: panel.t("settings.background")
+            hint: panel.t("settings.backgroundHint")
+            value: panel.config.background
+            options: ["theme", "bar", "black", "accent", "none"]
+            onPicked: function(v) { panel.dock.setOption("background", v) }
+          }
+          SliderRow {
+            label: panel.t("settings.opacity")
+            value: panel.config.opacity
+            from: 0; to: 100; unit: "%"
+            onMoved: function(v) { panel.dock.setOption("opacity", v) }
+          }
+          SwitchRow {
+            label: panel.t("settings.blur")
+            hint: panel.t("settings.blurHint")
+            checked: panel.config.blur
+            onToggled: panel.dock.setOption("blur", !panel.config.blur)
+          }
+          SwitchRow {
+            label: panel.t("settings.border")
+            checked: panel.config.border
+            onToggled: panel.dock.setOption("border", !panel.config.border)
+          }
+          SliderRow {
+            label: panel.t("settings.radius")
+            value: panel.config.radius
+            from: 0; to: 32; unit: " px"
+            onMoved: function(v) { panel.dock.setOption("radius", v) }
           }
         }
-      }
 
-      // ---- layout
-      Heading { text: panel.t("settings.layout") }
-      SwitchRow {
-        label: panel.t("settings.shelf")
-        hint: panel.t("settings.shelfHint")
-        checked: panel.config.shelf
-        onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
-      }
-      SwitchRow {
-        label: panel.t("settings.collapse")
-        hint: panel.t("settings.collapseHint")
-        checked: panel.config.collapse
-        onToggled: panel.dock.setOption("collapse", !panel.config.collapse)
-      }
-
-      SwitchRow {
-        label: panel.t("settings.previews")
-        hint: panel.t("settings.previewsHint")
-        checked: panel.config.previews
-        onToggled: panel.dock.setOption("previews", !panel.config.previews)
-      }
-
-      // ---- workspace labels
-      Heading { text: panel.t("settings.workspaces") }
-      Hint { text: panel.t("settings.labelsHint") }
-      Grid {
-        columns: 5
-        columnSpacing: Style.spacing.lg
-        rowSpacing: Style.spacing.md
-        Repeater {
-          model: 10
-          delegate: Row {
-            required property int index
-            readonly property int ws: index + 1
-            spacing: Style.spacing.sm
-            Text {
-              width: panel.fontSize * 1.4
-              anchors.verticalCenter: parent.verticalCenter
-              horizontalAlignment: Text.AlignRight
-              text: parent.ws
-              color: panel.muted
-              font.pixelSize: panel.fontSize
+        // ---- icons
+        Page {
+          name: "icons"
+          SliderRow {
+            label: panel.t("settings.iconSize")
+            value: panel.config.iconSize
+            from: 24; to: 64; unit: " px"
+            onMoved: function(v) { panel.dock.setOption("iconSize", v) }
+          }
+          ChoiceRow {
+            label: panel.t("settings.iconSet")
+            hint: panel.t("settings.iconSetHint")
+            value: panel.config.iconSet
+            options: [""].concat(panel.dock.iconSets)
+            optionText: function(v) {
+              if (v === "") return panel.t("settings.iconSet.omarchy")
+              var key = "settings.iconSet." + v
+              var tr = panel.t(key)
+              return tr !== key ? tr : v.charAt(0).toUpperCase() + v.slice(1)
             }
+            onPicked: function(v) { panel.dock.setOption("iconSet", v) }
+          }
+          ChoiceRow {
+            label: panel.t("settings.hover")
+            value: panel.config.hover
+            options: ["scale", "lift", "glow", "none"]
+            onPicked: function(v) { panel.dock.setOption("hover", v) }
+          }
+          ChoiceRow {
+            label: panel.t("settings.attention")
+            hint: panel.t("settings.attentionHint")
+            value: panel.config.attention
+            options: ["bounce", "pulse", "off"]
+            onPicked: function(v) { panel.dock.setOption("attention", v) }
+          }
+        }
+
+        // ---- behaviour
+        Page {
+          name: "behavior"
+          ChoiceRow {
+            label: panel.t("settings.autohide")
+            hint: panel.t("settings.autohideHint")
+            value: panel.config.autohide
+            options: ["off", "smart", "always"]
+            onPicked: function(v) { panel.dock.setOption("autohide", v) }
+          }
+          SwitchRow {
+            label: panel.t("settings.previews")
+            hint: panel.t("settings.previewsHint")
+            checked: panel.config.previews
+            onToggled: panel.dock.setOption("previews", !panel.config.previews)
+          }
+        }
+
+        // ---- layout
+        Page {
+          name: "layout"
+          SwitchRow {
+            label: panel.t("settings.shelf")
+            hint: panel.t("settings.shelfHint")
+            checked: panel.config.shelf
+            onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
+          }
+          SwitchRow {
+            label: panel.t("settings.collapse")
+            hint: panel.t("settings.collapseHint")
+            checked: panel.config.collapse
+            onToggled: panel.dock.setOption("collapse", !panel.config.collapse)
+          }
+        }
+
+        // ---- workspace labels
+        Page {
+          name: "workspaces"
+          Hint { text: panel.t("settings.labelsHint") }
+          Grid {
+            columns: 5
+            columnSpacing: Style.spacing.lg
+            rowSpacing: Style.spacing.md
+            Repeater {
+              model: 10
+              delegate: Row {
+                required property int index
+                readonly property int ws: index + 1
+                spacing: Style.spacing.sm
+                Text {
+                  width: panel.fontSize * 1.4
+                  anchors.verticalCenter: parent.verticalCenter
+                  horizontalAlignment: Text.AlignRight
+                  text: parent.ws
+                  color: panel.muted
+                  font.pixelSize: panel.fontSize
+                }
+                Field {
+                  width: panel.fontSize * 4
+                  maximumLength: 4
+                  horizontalAlignment: TextInput.AlignHCenter
+                  value: panel.config.labels[String(parent.ws)] || ""
+                  onCommitted: function(text) { panel.dock.setLabel(parent.ws, text.trim()) }
+                }
+              }
+            }
+          }
+        }
+
+        // ---- folders
+        Page {
+          name: "folders"
+          Repeater {
+            model: panel.config.folders
+            delegate: Item {
+              required property var modelData
+              required property int index
+              width: column.width
+              height: Math.round(panel.fontSize * 2)
+              Image {
+                id: folderIcon
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.height
+                height: parent.height
+                sourceSize.width: width * 2
+                sourceSize.height: height * 2
+                source: "file:///usr/share/icons/Adwaita/scalable/places/" + modelData.icon + ".svg"
+              }
+              Text {
+                anchors.left: folderIcon.right
+                anchors.leftMargin: Style.spacing.lg
+                anchors.right: removeButton.left
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideMiddle
+                textFormat: Text.StyledText
+                text: modelData.name + "  <font color=\"" + panel.muted + "\">" + modelData.path + "</font>"
+                color: panel.text
+                font.pixelSize: panel.fontSize
+              }
+              Button {
+                id: removeButton
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                label: panel.t("settings.remove")
+                onClicked: panel.dock.removeFolder(index)
+              }
+            }
+          }
+          Row {
+            spacing: Style.spacing.md
             Field {
-              width: panel.fontSize * 4
-              maximumLength: 4
-              horizontalAlignment: TextInput.AlignHCenter
-              value: panel.config.labels[String(parent.ws)] || ""
-              onCommitted: function(text) { panel.dock.setLabel(parent.ws, text.trim()) }
-            }
-          }
-        }
-      }
-
-      // ---- folders
-      Heading { text: panel.t("settings.folders") }
-      Column {
-        width: parent.width
-        spacing: Style.spacing.sm
-        Repeater {
-          model: panel.config.folders
-          delegate: Item {
-            required property var modelData
-            required property int index
-            width: parent.width
-            height: Math.round(panel.fontSize * 2)
-            Image {
-              id: folderIcon
-              anchors.verticalCenter: parent.verticalCenter
-              width: parent.height
-              height: parent.height
-              sourceSize.width: width * 2
-              sourceSize.height: height * 2
-              source: "file:///usr/share/icons/Adwaita/scalable/places/" + modelData.icon + ".svg"
-            }
-            Text {
-              anchors.left: folderIcon.right
-              anchors.leftMargin: Style.spacing.lg
-              anchors.right: removeButton.left
-              anchors.verticalCenter: parent.verticalCenter
-              elide: Text.ElideMiddle
-              textFormat: Text.StyledText
-              text: modelData.name + "  <font color=\"" + panel.muted + "\">" + modelData.path + "</font>"
-              color: panel.text
-              font.pixelSize: panel.fontSize
+              id: newFolder
+              width: column.width - addButton.width - Style.spacing.md
+              placeholder: panel.t("settings.folderPath")
+              onCommitted: function(text) { if (text.trim()) { panel.dock.addFolder(text); newFolder.clear() } }
             }
             Button {
-              id: removeButton
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              label: panel.t("settings.remove")
-              onClicked: panel.dock.removeFolder(index)
+              id: addButton
+              label: panel.t("settings.folderAdd")
+              onClicked: { panel.dock.addFolder(newFolder.current); newFolder.clear() }
             }
           }
         }
-        Row {
-          spacing: Style.spacing.md
-          Field {
-            id: newFolder
-            width: column.width - addButton.width - Style.spacing.md
-            placeholder: panel.t("settings.folderPath")
-            onCommitted: function(text) { if (text.trim()) { panel.dock.addFolder(text); newFolder.clear() } }
-          }
-          Button {
-            id: addButton
-            label: panel.t("settings.folderAdd")
-            onClicked: { panel.dock.addFolder(newFolder.current); newFolder.clear() }
-          }
-        }
-      }
 
-      // ---- about
-      Heading { text: panel.t("settings.about") }
-      Column {
-        width: parent.width
-        spacing: Style.spacing.sm
-        Text {
-          text: "Spacedock  <font color=\"" + panel.muted + "\">" + panel.t("settings.version", panel.dock.version) + "</font>"
-          textFormat: Text.StyledText
-          color: panel.text
-          font.pixelSize: panel.fontSize
-          font.bold: true
-        }
-        Hint { text: panel.t("settings.aboutText") }
-        Hint { text: panel.t("settings.license") }
-        Text {
-          text: panel.t("settings.repo") + " ↗"
-          color: Commons.Color.accent
-          font.pixelSize: panel.fontSize
-          font.underline: repoMouse.containsMouse
-          MouseArea {
-            id: repoMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: Quickshell.execDetached(["xdg-open", "https://github.com/priard/spacedock"])
+        // ---- about
+        Page {
+          name: "about"
+          Text {
+            text: "Spacedock  <font color=\"" + panel.muted + "\">" + panel.t("settings.version", panel.dock.version) + "</font>"
+            textFormat: Text.StyledText
+            color: panel.text
+            font.pixelSize: panel.fontSize
+            font.bold: true
+          }
+          Hint { text: panel.t("settings.aboutText") }
+          Hint { text: panel.t("settings.license") }
+          Text {
+            text: panel.t("settings.repo") + " ↗"
+            color: Commons.Color.accent
+            font.pixelSize: panel.fontSize
+            font.underline: repoMouse.containsMouse
+            MouseArea {
+              id: repoMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: Quickshell.execDetached(["xdg-open", "https://github.com/priard/spacedock"])
+            }
           }
         }
       }
@@ -240,14 +382,113 @@ PanelWindow {
 
   // ---- building blocks
 
-  component Heading: Text {
-    color: Commons.Color.accent
-    font.pixelSize: panel.fontSize
-    font.bold: true
+  // One settings page: shown while it is the one picked.
+  component Page: Column {
+    property string name
+    visible: panel.page === name
+    width: column.width
+    spacing: Style.spacing.xxl
+  }
+
+  // A title, a hint at full width, then the options as buttons from the left.
+  component ChoiceRow: Column {
+    id: choice
+    property string label
+    property string hint
+    property var value
+    property var options: []
+    property var optionText: null
+    signal picked(var value)
+    width: column.width
+    spacing: Style.spacing.sm
+    Text { text: choice.label; color: panel.text; font.pixelSize: panel.fontSize }
+    Hint { visible: choice.hint !== ""; text: choice.hint }
+    Flow {
+      width: parent.width
+      spacing: Style.spacing.sm
+      topPadding: Style.spacing.xs
+      Repeater {
+        model: choice.options
+        delegate: Button {
+          required property var modelData
+          label: choice.optionText ? choice.optionText(modelData) : panel.t("settings.option." + modelData)
+          selected: choice.value === modelData
+          onClicked: choice.picked(modelData)
+        }
+      }
+    }
+  }
+
+  // A title and its value, a track below; the file is written on release.
+  component SliderRow: Column {
+    id: slider
+    property string label
+    property real value
+    property real from: 0
+    property real to: 100
+    property string unit: ""
+    property real live: value
+    property bool dragging: false
+    signal moved(real value)
+    onValueChanged: if (!dragging) live = value
+    width: column.width
+    spacing: Style.spacing.sm
+    Item {
+      width: parent.width
+      height: sliderTitle.implicitHeight
+      Text { id: sliderTitle; text: slider.label; color: panel.text; font.pixelSize: panel.fontSize }
+      Text {
+        anchors.right: parent.right
+        text: Math.round(slider.live) + slider.unit
+        color: panel.muted
+        font.pixelSize: panel.fontSize
+      }
+    }
+    Item {
+      width: parent.width
+      height: Math.round(panel.fontSize * 1.4)
+      Rectangle {
+        id: track
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width
+        height: 4
+        radius: 2
+        color: Util.alpha(panel.text, 0.15)
+        Rectangle {
+          width: parent.width * (slider.live - slider.from) / (slider.to - slider.from)
+          height: parent.height
+          radius: 2
+          color: Commons.Color.accent
+        }
+      }
+      Rectangle {
+        width: Math.round(panel.fontSize * 1.1)
+        height: width
+        radius: width / 2
+        anchors.verticalCenter: parent.verticalCenter
+        x: (parent.width - width) * (slider.live - slider.from) / (slider.to - slider.from)
+        color: Commons.Color.accent
+        border.width: 2
+        border.color: Commons.Color.popups.background
+      }
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        function at(x) {
+          var f = Math.max(0, Math.min(1, x / width))
+          return Math.round(slider.from + f * (slider.to - slider.from))
+        }
+        onPressed: function(e) { slider.dragging = true; slider.live = at(e.x) }
+        onPositionChanged: function(e) { if (pressed) slider.live = at(e.x) }
+        onReleased: { slider.dragging = false; if (slider.live !== slider.value) slider.moved(slider.live) }
+        onCanceled: { slider.dragging = false; slider.live = slider.value }
+      }
+    }
   }
 
   component Hint: Text {
     width: column.width
+    visible: text !== ""
     wrapMode: Text.WordWrap
     color: panel.muted
     font.pixelSize: Math.round(panel.fontSize * 0.9)
@@ -338,18 +579,19 @@ PanelWindow {
   component Button: Rectangle {
     id: button
     property string label
+    property bool selected: false
     signal clicked()
     width: buttonText.implicitWidth + Style.spacing.xl * 2
     height: Math.round(panel.fontSize * 2)
     radius: Math.max(Style.cornerRadius, 6)
-    color: buttonMouse.containsMouse ? Style.hoverFill : Util.alpha(panel.text, 0.06)
+    color: button.selected ? Style.selectedAccentFill : buttonMouse.containsMouse ? Style.hoverFill : Util.alpha(panel.text, 0.06)
     border.width: 1
-    border.color: Util.alpha(panel.text, 0.15)
+    border.color: button.selected ? Commons.Color.accent : Util.alpha(panel.text, 0.15)
     Text {
       id: buttonText
       anchors.centerIn: parent
       text: button.label
-      color: panel.text
+      color: button.selected ? Commons.Color.accent : panel.text
       font.pixelSize: panel.fontSize
     }
     MouseArea {

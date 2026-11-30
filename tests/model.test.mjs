@@ -107,3 +107,30 @@ test("parseAgentReport validates what the hook sends", () => {
   assert.equal(M.parseAgentReport("abc", "dance", "5"), null)
   assert.equal(M.parseAgentReport("abc", "done", ""), null)
 })
+
+test("normalizeConfig clamps appearance and falls back on unknown choices", () => {
+  const d = M.normalizeConfig({})
+  assert.equal(d.background, "theme")
+  assert.equal(d.opacity, 100)
+  assert.equal(d.autohide, "off")
+  assert.equal(d.iconSet, "")
+  const c = M.normalizeConfig({ background: "pink", opacity: 140, radius: -3, iconSize: 40.4,
+    hover: "glow", attention: "nope", autohide: "smart", iconSet: "../etc", blur: true })
+  assert.equal(c.background, "theme")
+  assert.equal(c.opacity, 100)
+  assert.equal(c.radius, 0)
+  assert.equal(c.iconSize, 40)
+  assert.equal(c.hover, "glow")
+  assert.equal(c.attention, "bounce")
+  assert.equal(c.autohide, "smart")
+  assert.equal(c.iconSet, "")
+  assert.equal(c.blur, true)
+})
+
+test("coversBottom sees only windows that reach the strip", () => {
+  const area = { x: 100, y: 0, width: 1000, height: 800 }
+  assert.equal(M.coversBottom([{ at: [100, 0], size: [500, 700] }], area, 80), false)
+  assert.equal(M.coversBottom([{ at: [100, 0], size: [500, 760] }], area, 80), true)
+  assert.equal(M.coversBottom([{ at: [1200, 0], size: [500, 800] }], area, 80), false)
+  assert.equal(M.coversBottom([{ at: null, size: null }], area, 80), false)
+})

@@ -29,7 +29,47 @@ Item {
   height: dockWindow.slotSize
 
   readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
+  readonly property string hoverStyle: dockWindow.dock.config.hover
+  readonly property string attention: dockWindow.dock.config.attention
+  // A window of this app asked for attention and has not been seen since.
+  readonly property bool urgent: attention !== "off" && dockWindow.dock.isUrgent(item ? item.windows : [])
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, hovered ? dockWindow.dock.nameFor(key) : "")
+
+  // The glow behind a hovered icon, and the ring an urgent one pulses.
+  Rectangle {
+    anchors.centerIn: image
+    width: icon.size * 1.2
+    height: width
+    radius: width / 2
+    color: icon.urgent && icon.attention === "pulse" ? Commons.Color.warning : Commons.Color.accent
+    opacity: icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
+      : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
+    scale: icon.hovered && icon.hoverStyle === "glow" ? 1 : 0.8
+    Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+    Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: Style.duration(160) } }
+  }
+
+  property real pulse: 0
+  SequentialAnimation on pulse {
+    running: icon.urgent && icon.attention === "pulse"
+    loops: Animation.Infinite
+    NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
+    NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
+    onRunningChanged: if (!running) icon.pulse = 0
+  }
+
+  // Bounce while urgent: two hops, then a rest.
+  property real hop: 0
+  SequentialAnimation on hop {
+    running: icon.urgent && icon.attention === "bounce"
+    loops: Animation.Infinite
+    NumberAnimation { to: 1; duration: 180; easing.type: Easing.OutQuad }
+    NumberAnimation { to: 0; duration: 260; easing.type: Easing.OutBounce }
+    NumberAnimation { to: 0.6; duration: 150; easing.type: Easing.OutQuad }
+    NumberAnimation { to: 0; duration: 220; easing.type: Easing.OutBounce }
+    PauseAnimation { duration: 1400 }
+    onRunningChanged: if (!running) icon.hop = 0
+  }
 
   Image {
     id: image
@@ -44,8 +84,11 @@ Item {
     mipmap: true
     opacity: icon.dockWindow.dragKey === icon.key && icon.dockWindow.dragFromWs === icon.ws ? 0.25
       : icon.running ? 1 : 0.5
-    scale: icon.hovered ? 1.15 : 1
+    scale: icon.hovered && icon.hoverStyle === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
+    anchors.verticalCenterOffset: -(icon.hovered && icon.hoverStyle === "lift" ? Math.round(icon.size * 0.18) : 0)
+      - Math.round(icon.size * 0.35 * icon.hop)
+    Behavior on anchors.verticalCenterOffset { enabled: icon.hop === 0; NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
 
     Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
