@@ -150,13 +150,13 @@ PanelWindow {
     var pinned = d.pinnedAt(item.key)
     var out = []
     if (ws >= 1 && pinned !== String(ws))
-      out.push({ text: "Pin to workspace " + d.label(ws), run: function() { d.pin(item.key, String(ws)) } })
+      out.push({ text: d.t("menu.pinHere", d.label(ws)), run: function() { d.pin(item.key, String(ws)) } })
     if (d.config.shelf && pinned !== "shelf")
-      out.push({ text: "Pin to shelf", run: function() { d.pin(item.key, "shelf") } })
+      out.push({ text: d.t("menu.pinShelf"), run: function() { d.pin(item.key, "shelf") } })
     if (pinned)
-      out.push({ text: "Unpin", run: function() { d.pin(item.key, "") } })
+      out.push({ text: d.t("menu.unpin"), run: function() { d.pin(item.key, "") } })
     if (item.windows.length)
-      out.push({ text: item.windows.length > 1 ? "Close " + item.windows.length + " windows" : "Close", run: function() { d.quit(item) } })
+      out.push({ text: item.windows.length > 1 ? d.t("menu.closeAll", item.windows.length) : d.t("menu.close"), run: function() { d.quit(item) } })
     window.hovered = null
     window.menuEntries = out
     window.menuAnchor = anchor
@@ -221,7 +221,13 @@ PanelWindow {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: window.dock.openMenu()
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          onClicked: function(event) {
+            if (event.button === Qt.LeftButton) { window.dock.openMenu(); return }
+            window.hovered = null
+            window.menuEntries = [{ text: window.dock.t("menu.settings"), run: function() { window.dock.settingsOpen = true } }]
+            window.menuAnchor = parent
+          }
         }
       }
 
