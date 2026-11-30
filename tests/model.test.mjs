@@ -1,0 +1,67 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+
+// Model.js is a QML library; drop its pragma and load it as CommonJS.
+const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "")
+const module = { exports: {} }
+new Function("module", src)(module)
+const M = module.exports
+
+const win = (key, ws, extra = {}) => ({ key, ws, address: key + ws, focused: false, ...extra })
+
+test("normalizeConfig keeps one pin per app and drops bad targets", () => {
+  const c = M.normalizeConfig({ pins: { shelf: ["zen", "zen", 3], "3": ["zen", "mail"], "0": ["x"], bad: ["y"] } })
+  assert.deepEqual(c.pins, { shelf: ["zen"], "3": ["mail"] })
+  assert.equal(c.shelf, true)
+  assert.equal(c.collapse, true)
+  assert.equal(c.folders[0].path, "~/Downloads")
+})
+
+test("normalizeConfig reads switches, labels and folders", () => {
+  const c = M.normalizeConfig({ shelf: false, collapse: false, labels: { "3": "mail!", x: "y" },
+    folders: [{ path: "~/omazen/" }, { name: "no path" }, { path: "~/Videos", icon: "../x" }] })
+  assert.equal(c.shelf, false)
+  assert.equal(c.collapse, false)
+  assert.deepEqual(c.labels, { "3": "mail" })
+  assert.deepEqual(c.folders, [
+    { path: "~/omazen/", name: "omazen", icon: "folder" },
+    { path: "~/Videos", name: "Videos", icon: "folder" }
+  ])
+})
+
+test("placePin moves an app to one place and unpins it", () => {
+  const pins = { shelf: ["zen", "folio"], "3": ["mail"] }
+  assert.deepEqual(M.placePin(pins, "zen", "3"), { shelf: ["folio"], "3": ["mail", "zen"] })
+  assert.deepEqual(M.placePin(pins, "mail", ""), { shelf: ["zen", "folio"] })
+  assert.equal(M.pinTarget(pins, "mail"), "3")
+  assert.equal(M.pinTarget(pins, "nope"), "")
+})
+
+test("sections: pinned and running workspaces plus the active one, in order", () => {
+  const pins = { shelf: ["zen"], "9": ["spotify"], "3": ["mail", "chat"] }
+  const windows = [win("zen", 1), win("foot", 1), win("chat", 3), win("foot", 4)]
+  const s = M.buildSections(pins, windows, 2)
+  assert.deepEqual(s.map(x => x.id), [1, 2, 3, 4, 9])
+  assert.equal(s[1].active, true)
+  assert.equal(s[1].items.length, 0)
+  const three = s[2]
+  assert.deepEqual(three.items.map(i => [i.key, i.pinned, i.windows.length]), [["mail", true, 0], ["chat", true, 1]])
+  assert.equal(three.running, true)
+  assert.equal(s[4].running, false)
+  // The shelf's app shows in the section where its window is, unpinned.
+  assert.deepEqual(s[0].items.map(i => [i.key, i.pinned]), [["zen", false], ["foot", false]])
+})
+
+test("shelf items know their windows anywhere and here", () => {
+  const items = M.shelfItems({ shelf: ["zen"] }, [win("zen", 1), win("zen", 4)], 4)
+  assert.equal(items[0].windows.length, 2)
+  assert.deepEqual(items[0].here.map(w => w.ws), [4])
+})
+
+test("nextWindow cycles from the focused window", () => {
+  const list = [win("a", 1), win("a", 1, { focused: true, address: "f" }), win("a", 1, { address: "z" })]
+  assert.equal(M.nextWindow(list).address, "z")
+  assert.equal(M.nextWindow([list[0]]).address, "a1")
+  assert.equal(M.nextWindow([]), null)
+})
