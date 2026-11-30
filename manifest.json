@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "priard.spacedock",
+  "name": "Spacedock",
+  "version": "0.1.0",
+  "author": "priard",
+  "license": "MIT",
+  "description": "A dock split into workspaces: each section holds the apps pinned to that workspace and those running there",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Spacedock.qml"
+  },
+  "tags": [
+    "dock",
+    "workspaces",
+    "hyprland"
+  ]
+}

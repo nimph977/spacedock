@@ -1,0 +1,202 @@
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import qs.Commons
+import "Model.js" as Model
+
+// Entry point: the dock's state and what its clicks and drags do. The dock
+// is split into the workspaces: each section holds the apps pinned to that
+// workspace and those running there. The shelf holds apps that open on
+// whatever workspace is in front.
+Item {
+  id: root
+
+  property var shell: null
+  property string omarchyPath: ""
+  property var manifest: null
+
+  readonly property var appLibrary: shell ? shell.appLibrary : null
+  readonly property string version: manifest && manifest.version ? manifest.version : ""
+
+  readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/spacedock.json"
+  property var config: Model.normalizeConfig({})
+  // A drag shows its result at once; the file catches up.
+  property var pins: config.pins
+
+  readonly property int activeWs: {
+    var m = Hyprland.focusedMonitor
+    return m && m.activeWorkspace ? m.activeWorkspace.id : -1
+  }
+
+  // Every mapped app window on a normal workspace, keyed by desktop id.
+  readonly property var windows: {
+    var appsRevision = DesktopEntries.applications.values.length
+    var out = []
+    var list = Hyprland.toplevels.values
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i]
+      var w = t.wayland
+      if (!w || !w.appId || w.parent || !t.workspace || t.workspace.id < 1) continue
+      var entry = DesktopEntries.heuristicLookup(w.appId)
+      out.push({
+        // shortcut: terminal apps (org.omarchy.nvim) show as their own app id; claim them via Omarchy's TUI entries when that matters.
+        key: entry ? entry.id : w.appId,
+        ws: t.workspace.id,
+        address: String(t.address || ""),
+        focused: !!w.activated,
+        toplevel: w
+      })
+    }
+    return out
+  }
+
+  // A pinned app that is not installed has nothing to launch: it is left out
+  // until it is, and stays in the file.
+  readonly property var shownPins: {
+    var appsRevision = DesktopEntries.applications.values.length
+    var out = {}
+    for (var t in root.pins) {
+      var list = root.pins[t].filter(function(k) { return !!DesktopEntries.byId(k) })
+      if (list.length) out[t] = list
+    }
+    return out
+  }
+
+  readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs)
+  readonly property var shelf: root.config.shelf ? Model.shelfItems(root.shownPins, root.windows, root.activeWs) : []
+
+  function label(id) {
+    return root.config.labels[String(id)] || String(id)
+  }
+
+  function entry(key) {
+    return DesktopEntries.byId(key)
+  }
+
+  function iconFor(key) {
+    var e = root.entry(key)
+    var icon = e && e.icon ? e.icon : key
+    return root.appLibrary ? root.appLibrary.iconSource(icon) : Quickshell.iconPath(icon, true)
+  }
+
+  function nameFor(key) {
+    var e = root.entry(key)
+    return e && e.name ? e.name : key
+  }
+
+  // ---- actions ------------------------------------------------------------
+
+  function goTo(ws) {
+    if (ws >= 1 && ws !== root.activeWs) Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + ws + "\" })")
+  }
+
+  function launch(key) {
+    var e = root.entry(key)
+    if (e && root.appLibrary) root.appLibrary.launch(e.id, e.name)
+    else if (e) e.execute()
+  }
+
+  function focusWindow(w) {
+    if (!w) return
+    if (!/^0x[0-9a-f]+$/i.test(w.address)) { w.toplevel.activate(); return }
+    Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + w.address + "\" })")
+  }
+
+  // An app in a section: its window there, else it starts there.
+  // shortcut: the app opens on whichever workspace is in front when its window maps; launch through an exec rule if slow starters land elsewhere.
+  function activateInSection(item, ws) {
+    if (item.windows.length) { root.focusWindow(Model.nextWindow(item.windows)); return }
+    root.goTo(ws)
+    root.launch(item.key)
+  }
+
+  // An app on the shelf: its window on this workspace, else a new one here.
+  function activateOnShelf(item) {
+    if (item.here.length) root.focusWindow(Model.nextWindow(item.here))
+    else root.launch(item.key)
+  }
+
+  // A workspace's label: an empty one starts all of its apps.
+  function activateSpace(section) {
+    root.goTo(section.id)
+    if (section.running) return
+    section.items.forEach(function(item) { if (item.pinned) root.launch(item.key) })
+  }
+
+  function moveWindows(list, ws) {
+    list.forEach(function(w) {
+      if (/^0x[0-9a-f]+$/i.test(w.address))
+        Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + ws + "\", follow = false, window = \"address:" + w.address + "\" })")
+    })
+  }
+
+  // A drop: target is "shelf", a workspace id, or "" (off the dock: unpin).
+  // Dropped on a section, the app is pinned there and its windows from the
+  // section it came from follow it.
+  function drop(key, fromWs, target) {
+    var current = Model.pinTarget(root.pins, key)
+    if (target === "" && !current) return
+    if (target === String(fromWs) && current === target) return
+    root.setPins(Model.placePin(root.pins, key, target))
+    if (target && target !== Model.SHELF && fromWs >= 1 && String(fromWs) !== target)
+      root.moveWindows(root.windows.filter(function(w) { return w.key === key && w.ws === fromWs }), target)
+  }
+
+  function pinnedAt(key) {
+    return Model.pinTarget(root.pins, key)
+  }
+
+  function pin(key, target) {
+    root.setPins(Model.placePin(root.pins, key, target))
+  }
+
+  function quit(item) {
+    item.windows.forEach(function(w) { w.toplevel.close() })
+  }
+
+  function openMenu() {
+    Quickshell.execDetached(["omarchy-menu", "toggle", "root"])
+  }
+
+  function openFolder(folder) {
+    var path = folder.path.replace(/^~(?=\/|$)/, Quickshell.env("HOME"))
+    Quickshell.execDetached(["xdg-open", path])
+  }
+
+  // ---- config -------------------------------------------------------------
+
+  function setPins(pins) {
+    root.pins = pins
+    var raw
+    // A file the user broke by hand is not overwritten.
+    try { raw = JSON.parse(configFile.text() || "{}") || {} } catch (e) { return }
+    raw.pins = pins
+    configFile.setText(JSON.stringify(raw, null, 2) + "\n")
+  }
+
+  FileView {
+    id: configFile
+    path: root.configPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var raw = {}
+      try { raw = JSON.parse(text() || "{}") } catch (e) { console.warn("[spacedock] spacedock.json is not valid JSON:", e); return }
+      root.config = Model.normalizeConfig(raw)
+      root.pins = root.config.pins
+    }
+  }
+
+  Variants {
+    model: Quickshell.screens
+    delegate: Component {
+      DockWindow {
+        required property var modelData
+        screen: modelData
+        dock: root
+      }
+    }
+  }
+}

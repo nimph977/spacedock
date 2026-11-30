@@ -1,0 +1,388 @@
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
+import qs.Commons
+import qs.Commons as Commons
+
+// One screen's dock along the bottom edge: the menu button, the shelf, a
+// section per workspace, then the folders. The window is taller than the
+// dock to leave room for the menu and the name above it; the mask lets
+// clicks through everywhere else.
+PanelWindow {
+  id: window
+
+  property var dock: null
+
+  readonly property var monitor: Hyprland.monitorFor(screen)
+  readonly property int monitorWs: monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+  // A fullscreen window on this screen hides the dock.
+  readonly property bool fullscreen: {
+    var list = Hyprland.toplevels.values
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i]
+      if (!t.workspace || t.workspace.id !== window.monitorWs) continue
+      var ipc = t.lastIpcObject
+      if (ipc && ipc.fullscreen >= 2) return true
+    }
+    return false
+  }
+
+  readonly property int gap: Style.spacing.sm
+  readonly property int iconSize: Math.round(36 * Style.fontScale)
+  readonly property int iconInset: Style.spacing.md
+  readonly property int slotSize: iconSize + iconInset * 2
+  readonly property int dockHeight: slotSize + gap * 2
+  readonly property int popupRoom: Style.spacing.popupRowHeight * 5 + Style.spacing.sm * 4
+
+  color: "transparent"
+  WlrLayershell.namespace: "spacedock"
+  WlrLayershell.layer: WlrLayer.Top
+  WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+  anchors { bottom: true; left: true; right: true }
+  implicitHeight: dockHeight + gap + popupRoom
+  exclusionMode: ExclusionMode.Normal
+  exclusiveZone: window.fullscreen ? 0 : dockHeight + gap
+
+  mask: Region {
+    item: window.fullscreen ? null : body
+    Region { item: menu.visible ? menu : null }
+    Region { item: window.dragging ? window.contentItem : null }
+  }
+
+  // ---- model --------------------------------------------------------------
+
+  readonly property var sectionsById: {
+    var map = {}
+    dock.sections.forEach(function(s) { map[String(s.id)] = s })
+    return map
+  }
+  readonly property var shelfByKey: {
+    var map = {}
+    dock.shelf.forEach(function(i) { map[i.key] = i })
+    return map
+  }
+
+  KeyedModel { id: sectionKeys }
+  KeyedModel { id: shelfKeys }
+  function syncModels() {
+    sectionKeys.sync(dock.sections.map(function(s) { return String(s.id) }))
+    shelfKeys.sync(dock.shelf.map(function(i) { return i.key }))
+  }
+  Connections {
+    target: window.dock
+    function onSectionsChanged() { window.syncModels() }
+    function onShelfChanged() { window.syncModels() }
+  }
+  Component.onCompleted: syncModels()
+
+  // ---- name above the hovered icon ---------------------------------------
+
+  property Item hovered: null
+  property string hoveredName: ""
+  function hoverIcon(item, name) {
+    if (item) { window.hovered = item; window.hoveredName = name }
+    else if (window.hovered) window.hovered = null
+  }
+
+  // ---- drag ---------------------------------------------------------------
+
+  property bool dragging: false
+  property string dragKey: ""
+  property int dragFromWs: -1
+  property point dragAt
+  // "shelf", a workspace id, "" (off the dock: unpin) or null (no change).
+  property var dropTarget: null
+
+  function startDrag(key, fromWs, at) {
+    window.closeMenu()
+    window.hovered = null
+    window.dragKey = key
+    window.dragFromWs = fromWs
+    window.dragAt = at
+    window.dragging = true
+    window.dropTarget = window.targetAt(at)
+  }
+
+  function moveDrag(at) {
+    window.dragAt = at
+    window.dropTarget = window.targetAt(at)
+  }
+
+  function endDrag() {
+    var target = window.dropTarget
+    var key = window.dragKey
+    var from = window.dragFromWs
+    window.cancelDrag()
+    if (target !== null) window.dock.drop(key, from, target)
+  }
+
+  function cancelDrag() {
+    window.dragging = false
+    window.dragKey = ""
+    window.dropTarget = null
+  }
+
+  function inside(item, at) {
+    if (!item || !item.visible || item.width <= 0) return false
+    var p = item.mapFromItem(window.contentItem, at.x, at.y)
+    return p.x >= 0 && p.x < item.width && p.y >= -window.gap && p.y < item.height + window.gap
+  }
+
+  function targetAt(at) {
+    // Well above the dock: taken off it.
+    if (at.y < body.y - window.slotSize) return ""
+    if (window.inside(shelfBox, at)) return "shelf"
+    for (var i = 0; i < sectionRepeater.count; i++) {
+      var s = sectionRepeater.itemAt(i)
+      if (window.inside(s, at)) return s.key
+    }
+    return null
+  }
+
+  // ---- menu ---------------------------------------------------------------
+
+  property var menuEntries: []
+  property Item menuAnchor: null
+
+  function openMenu(anchor, item, ws) {
+    var d = window.dock
+    var pinned = d.pinnedAt(item.key)
+    var out = []
+    if (ws >= 1 && pinned !== String(ws))
+      out.push({ text: "Pin to workspace " + d.label(ws), run: function() { d.pin(item.key, String(ws)) } })
+    if (d.config.shelf && pinned !== "shelf")
+      out.push({ text: "Pin to shelf", run: function() { d.pin(item.key, "shelf") } })
+    if (pinned)
+      out.push({ text: "Unpin", run: function() { d.pin(item.key, "") } })
+    if (item.windows.length)
+      out.push({ text: item.windows.length > 1 ? "Close " + item.windows.length + " windows" : "Close", run: function() { d.quit(item) } })
+    window.hovered = null
+    window.menuEntries = out
+    window.menuAnchor = anchor
+  }
+
+  function closeMenu() {
+    window.menuAnchor = null
+  }
+
+  HyprlandFocusGrab {
+    active: menu.visible
+    windows: [window]
+    onCleared: window.closeMenu()
+  }
+
+  // ---- the dock -----------------------------------------------------------
+
+  Rectangle {
+    id: body
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: window.height - height - window.gap
+    width: strip.width + window.gap * 2
+    height: window.slotSize + window.gap * 2
+    radius: Math.max(Style.cornerRadius, 12)
+    color: Commons.Color.popups.background
+    border.width: Style.normalBorderWidth
+    border.color: Style.normalBorderColor
+    opacity: window.fullscreen ? 0 : 1
+
+    Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+
+    Row {
+      id: strip
+      x: window.gap
+      y: window.gap
+      spacing: window.gap
+
+      // The Omarchy menu, drawn as Omarchy's dock draws its apps button.
+      Item {
+        width: window.slotSize
+        height: window.slotSize
+        Grid {
+          id: glyph
+          readonly property int square: Math.round(window.iconSize * 0.22)
+          anchors.centerIn: parent
+          columns: 3
+          spacing: Math.round(window.iconSize * 0.1)
+          scale: menuMouse.containsMouse ? 1.15 : 1
+          Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+          Repeater {
+            model: 9
+            delegate: Rectangle {
+              width: glyph.square
+              height: glyph.square
+              radius: Math.max(1, Math.round(glyph.square * 0.2))
+              color: Commons.Color.bar.text
+            }
+          }
+        }
+        MouseArea {
+          id: menuMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: window.dock.openMenu()
+        }
+      }
+
+      Divider { visible: shelfBox.visible }
+
+      // The shelf: apps that open on the workspace in front.
+      Rectangle {
+        id: shelfBox
+        visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.dragging)
+        width: Math.max(shelfRow.implicitWidth, window.slotSize)
+        height: window.slotSize
+        radius: Math.max(Style.cornerRadius, 8)
+        color: window.dropTarget === "shelf" ? Style.hoverFill : "transparent"
+        border.width: window.dropTarget === "shelf" ? 1 : 0
+        border.color: Commons.Color.accent
+        Row {
+          id: shelfRow
+          Repeater {
+            model: shelfKeys
+            delegate: AppIcon {
+              dockWindow: window
+              item: window.shelfByKey[key] || null
+              ws: -1
+              onActivated: if (item) window.dock.activateOnShelf(item)
+              onMenuRequested: if (item) window.openMenu(this, item, -1)
+            }
+          }
+        }
+      }
+
+      Divider {}
+
+      Row {
+        spacing: Style.spacing.xs
+        Repeater {
+          id: sectionRepeater
+          model: sectionKeys
+          delegate: Section {
+            dockWindow: window
+          }
+        }
+      }
+
+      Divider { visible: folderRepeater.count > 0 }
+
+      Repeater {
+        id: folderRepeater
+        model: window.dock.config.folders
+        delegate: Item {
+          required property var modelData
+          width: window.slotSize
+          height: window.slotSize
+          readonly property bool hovered: folderMouse.containsMouse
+          onHoveredChanged: window.hoverIcon(hovered ? this : null, modelData.name)
+          Image {
+            anchors.centerIn: parent
+            width: window.iconSize
+            height: window.iconSize
+            sourceSize.width: window.iconSize * 2
+            sourceSize.height: window.iconSize * 2
+            source: "file:///usr/share/icons/Adwaita/scalable/places/" + modelData.icon + ".svg"
+            scale: parent.hovered ? 1.15 : 1
+            transformOrigin: Item.Bottom
+            Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+          }
+          MouseArea {
+            id: folderMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: window.dock.openFolder(modelData)
+          }
+        }
+      }
+    }
+  }
+
+  component Divider: Rectangle {
+    width: 1
+    height: Math.round(window.slotSize * 0.6)
+    y: Math.round((window.slotSize - height) / 2)
+    color: Commons.Color.bar.text
+    opacity: 0.18
+  }
+
+  // ---- overlays -----------------------------------------------------------
+
+  // The dragged app under the pointer.
+  Image {
+    visible: window.dragging
+    x: window.dragAt.x - width / 2
+    y: window.dragAt.y - height / 2
+    width: window.iconSize
+    height: window.iconSize
+    source: window.dragging ? window.dock.iconFor(window.dragKey) : ""
+    opacity: window.dropTarget === "" ? 0.4 : 0.9
+    z: 10
+  }
+
+  Rectangle {
+    id: nameTip
+    readonly property point at: window.hovered ? window.hovered.mapToItem(window.contentItem, window.hovered.width / 2, 0) : Qt.point(0, 0)
+    visible: !!window.hovered && !menu.visible && !window.dragging
+    x: Math.round(at.x - width / 2)
+    y: body.y - height - window.gap
+    width: tipText.implicitWidth + Style.spacing.lg * 2
+    height: tipText.implicitHeight + Style.spacing.sm * 2
+    radius: Math.max(Style.cornerRadius, 6)
+    color: Commons.Color.tooltip.background
+    border.width: Style.normalBorderWidth
+    border.color: Commons.Color.tooltip.border
+    Text {
+      id: tipText
+      anchors.centerIn: parent
+      text: window.hoveredName
+      color: Commons.Color.tooltip.text
+      font.pixelSize: Math.round(window.iconSize * 0.34)
+    }
+  }
+
+  Rectangle {
+    id: menu
+    readonly property point at: window.menuAnchor ? window.menuAnchor.mapToItem(window.contentItem, window.menuAnchor.width / 2, 0) : Qt.point(0, 0)
+    visible: !!window.menuAnchor && window.menuEntries.length > 0
+    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - width / 2)))
+    y: body.y - height - window.gap
+    width: Math.max(Style.spacing.dropdownWidth * 0.75, menuColumn.implicitWidth) + Style.spacing.sm * 2
+    height: menuColumn.implicitHeight + Style.spacing.sm * 2
+    radius: Math.max(Style.cornerRadius, 8)
+    color: Commons.Color.menu.background
+    border.width: Style.normalBorderWidth
+    border.color: Commons.Color.menu.border
+
+    Column {
+      id: menuColumn
+      x: Style.spacing.sm
+      y: Style.spacing.sm
+      width: menu.width - Style.spacing.sm * 2
+      Repeater {
+        model: window.menuEntries
+        delegate: Rectangle {
+          required property var modelData
+          width: menuColumn.width
+          height: Style.spacing.popupRowHeight
+          radius: Math.max(Style.cornerRadius, 4)
+          color: rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            x: Style.spacing.rowPaddingX
+            text: modelData.text
+            color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.menu.text
+            font.pixelSize: Math.round(window.iconSize * 0.36)
+          }
+          MouseArea {
+            id: rowMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: { window.closeMenu(); modelData.run() }
+          }
+        }
+      }
+    }
+  }
+}
