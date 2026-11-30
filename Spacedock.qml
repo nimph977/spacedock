@@ -39,11 +39,13 @@ Item {
       var w = t.wayland
       if (!w || !w.appId || w.parent || !t.workspace || t.workspace.id < 1) continue
       var entry = DesktopEntries.heuristicLookup(w.appId)
+      var address = String(t.address || "")
+      if (address && address.indexOf("0x") !== 0) address = "0x" + address
       out.push({
         // shortcut: terminal apps (org.omarchy.nvim) show as their own app id; claim them via Omarchy's TUI entries when that matters.
         key: entry ? entry.id : w.appId,
         ws: t.workspace.id,
-        address: String(t.address || ""),
+        address: address,
         focused: !!w.activated,
         toplevel: w
       })
