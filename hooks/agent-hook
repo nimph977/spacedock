@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Tells Spacedock what a coding agent session is doing, so the terminal it runs
+# in gets a badge in the dock.
+#
+# Usage (from Claude Code hooks, JSON with session_id on stdin):
+#   agent-hook <working|waiting|done|end>
+#
+# Sends the agent's process first, then its ancestors: the dock puts the badge
+# on the nearest one that owns a window. The shells a hook runs through are
+# skipped, so the first pid outlives this call and tells the dock whether the
+# agent is still alive.
+
+state="$1"
+session=$(jq -r '.session_id // empty' 2>/dev/null)
+
+pids=""
+pid=$PPID
+while [[ $pid -gt 1 && -r /proc/$pid/stat ]]; do
+  comm=$(</proc/$pid/comm)
+  if [[ -n $pids || ! $comm =~ ^(sh|bash|dash|zsh)$ ]]; then
+    pids+="${pids:+,}$pid"
+  fi
+  stat=$(</proc/$pid/stat)
+  stat=${stat##*) }
+  pid=${stat#* }
+  pid=${pid%% *}
+done
+
+[[ -n $session ]] || session="pid${pids%%,*}"
+omarchy-shell spacedock agent "$session" "$state" "$pids" >/dev/null 2>&1 &
+exit 0

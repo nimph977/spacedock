@@ -51,6 +51,14 @@ Item {
     Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
   }
 
+  AgentBadge {
+    state: icon.dockWindow.dock.agentState(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
+    size: Math.round(icon.size * 0.42)
+    x: image.x + image.width - width * 0.7
+    y: image.y - height * 0.3
+    z: 2
+  }
+
   Row {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom

@@ -18,6 +18,8 @@ Item {
   readonly property bool collapsed: dock.config.collapse && !active && !hovering
   readonly property bool dropTarget: dockWindow.dropTarget === key
   readonly property var items: section ? section.items : []
+  // The strongest agent state on the workspace, shown while it is folded.
+  readonly property string agentState: dock.agentState([].concat.apply([], sec.items.map(function(i) { return i.windows })))
   // A collapsed section opens while the pointer rests on it.
   property bool hovering: false
 
@@ -68,7 +70,7 @@ Item {
       text: sec.dock.label(sec.ws)
       font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
       font.bold: sec.active
-      color: sec.active ? Commons.Color.accent : Commons.Color.bar.text
+      color: sec.agentState === "waiting" ? Commons.Color.warning : sec.active ? Commons.Color.accent : Commons.Color.bar.text
       opacity: sec.active || (sec.section && sec.section.running) ? 1 : 0.5
     }
 
@@ -131,6 +133,14 @@ Item {
           mipmap: true
           opacity: (sec.section && sec.section.running ? 1 : 0.45) * (1 - index * 0.18)
         }
+      }
+
+      AgentBadge {
+        state: sec.collapsed ? sec.agentState : ""
+        size: Math.round(sec.dockWindow.iconSize * 0.36)
+        x: stack.small + stack.step * Math.max(0, stack.shown - 1) - width * 0.6
+        y: Math.round((stack.height - stack.small) / 2) - height * 0.5
+        z: 5
       }
 
       MouseArea {

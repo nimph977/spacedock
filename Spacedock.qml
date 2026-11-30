@@ -39,6 +39,7 @@ Item {
       var w = t.wayland
       if (!w || !w.appId || w.parent || !t.workspace || t.workspace.id < 1) continue
       var entry = DesktopEntries.heuristicLookup(w.appId)
+      var ipc = t.lastIpcObject || {}
       var address = String(t.address || "")
       if (address && address.indexOf("0x") !== 0) address = "0x" + address
       out.push({
@@ -47,6 +48,10 @@ Item {
         ws: t.workspace.id,
         address: address,
         focused: !!w.activated,
+        pid: ipc.pid || 0,
+        at: ipc.at || null,
+        size: ipc.size || null,
+        focusHistory: typeof ipc.focusHistoryID === "number" ? ipc.focusHistoryID : -1,
         toplevel: w
       })
     }
@@ -85,6 +90,73 @@ Item {
   function nameFor(key) {
     var e = root.entry(key)
     return e && e.name ? e.name : key
+  }
+
+  // ---- agents -------------------------------------------------------------
+
+  // { session: { state, pids } } as reported by hooks/agent-hook.
+  property var agents: ({})
+  readonly property var agentByWindow: Model.agentWindows(root.agents, root.windows)
+
+  function agentState(windows) {
+    return Model.agentStateOf(windows || [], root.agentByWindow)
+  }
+
+  function reportAgent(session, state, pids) {
+    var report = Model.parseAgentReport(session, state, pids)
+    if (!report) return
+    var next = Object.assign({}, root.agents)
+    if (report.state === "end") delete next[report.session]
+    else next[report.session] = { state: report.state, pids: report.pids }
+    root.agents = next
+    // A new terminal's pid shows in Hyprland's data only after a refresh.
+    Hyprland.refreshToplevels()
+  }
+
+  // "done" has been seen once its window is in focus: the badge goes.
+  onWindowsChanged: {
+    var focused = root.windows.filter(function(w) { return w.focused })[0]
+    if (!focused || root.agentByWindow[focused.address] !== "done") return
+    var next = {}
+    var changed = false
+    for (var session in root.agents) {
+      var agent = root.agents[session]
+      var seen = agent.state === "done" && Model.agentWindows({ s: agent }, [focused])[focused.address]
+      if (seen) changed = true
+      else next[session] = agent
+    }
+    if (changed) root.agents = next
+  }
+
+  // An agent that died without reporting "end" (a killed terminal) is
+  // dropped: its own process is the first pid it reported.
+  Timer {
+    interval: 20000
+    repeat: true
+    running: Object.keys(root.agents).length > 0
+    onTriggered: {
+      var pids = []
+      for (var session in root.agents) pids.push(String(root.agents[session].pids[0]))
+      aliveProc.command = ["bash", "-c", 'for p in "$@"; do [ -d "/proc/$p" ] && echo "$p"; done; true', "alive"].concat(pids)
+      aliveProc.running = true
+    }
+  }
+
+  Process {
+    id: aliveProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var alive = {}
+        String(this.text || "").split("\n").forEach(function(p) { if (p) alive[p] = true })
+        var next = {}
+        var changed = false
+        for (var session in root.agents) {
+          if (alive[String(root.agents[session].pids[0])]) next[session] = root.agents[session]
+          else changed = true
+        }
+        if (changed) root.agents = next
+      }
+    }
   }
 
   // ---- actions ------------------------------------------------------------
@@ -227,6 +299,8 @@ Item {
   IpcHandler {
     target: "spacedock"
     function settings(): void { root.settingsOpen = !root.settingsOpen }
+    // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
+    function agent(session: string, state: string, pids: string): void { root.reportAgent(session, state, pids) }
   }
 
   SettingsPanel {

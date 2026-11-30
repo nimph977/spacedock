@@ -65,3 +65,25 @@ test("nextWindow cycles from the focused window", () => {
   assert.equal(M.nextWindow([list[0]]).address, "a1")
   assert.equal(M.nextWindow([]), null)
 })
+
+test("agents land on the nearest window up their process tree", () => {
+  const windows = [{ address: "term", pid: 50 }, { address: "outer", pid: 10 }]
+  const agents = {
+    s1: { state: "working", pids: [70, 60, 50, 10] },
+    s2: { state: "waiting", pids: [80, 50] },
+    s3: { state: "done", pids: [90, 10] },
+    s4: { state: "working", pids: [99] }
+  }
+  const byWindow = M.agentWindows(agents, windows)
+  assert.deepEqual(byWindow, { term: "waiting", outer: "done" })
+  assert.equal(M.agentStateOf([{ address: "outer" }, { address: "term" }], byWindow), "waiting")
+  assert.equal(M.agentStateOf([], byWindow), "")
+})
+
+test("parseAgentReport validates what the hook sends", () => {
+  assert.deepEqual(M.parseAgentReport("abc-1", "working", "70,60,x,1"), { session: "abc-1", state: "working", pids: [70, 60] })
+  assert.deepEqual(M.parseAgentReport("abc", "end", ""), { session: "abc", state: "end", pids: [] })
+  assert.equal(M.parseAgentReport("a b", "working", "5"), null)
+  assert.equal(M.parseAgentReport("abc", "dance", "5"), null)
+  assert.equal(M.parseAgentReport("abc", "done", ""), null)
+})

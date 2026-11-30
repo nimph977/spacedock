@@ -127,7 +127,55 @@ function nextWindow(list) {
   return list[0]
 }
 
+// ---- agents -----------------------------------------------------------------
+
+// Coding agents report "working", "waiting" or "done" with their process and
+// its ancestors (nearest first). An agent belongs to the nearest ancestor
+// that owns a window: the terminal it runs in.
+var AGENT_RANK = { done: 1, working: 2, waiting: 3 }
+
+function strongerAgentState(a, b) {
+  return (AGENT_RANK[b] || 0) > (AGENT_RANK[a] || 0) ? b : a
+}
+
+// { address: state } for windows with an agent in them.
+function agentWindows(agents, windows) {
+  var byPid = {}
+  windows.forEach(function(w) { if (w.pid > 0) byPid[w.pid] = w.address })
+  var out = {}
+  for (var session in agents) {
+    var agent = agents[session]
+    for (var i = 0; i < agent.pids.length; i++) {
+      var address = byPid[agent.pids[i]]
+      if (!address) continue
+      out[address] = strongerAgentState(out[address] || "", agent.state)
+      break
+    }
+  }
+  return out
+}
+
+// The strongest state among some windows ("" for none).
+function agentStateOf(windows, byWindow) {
+  var state = ""
+  windows.forEach(function(w) { state = strongerAgentState(state, byWindow[w.address] || "") })
+  return state
+}
+
+// An agent report from the command line: null when it does not parse.
+function parseAgentReport(session, state, pids) {
+  session = String(session || "")
+  state = String(state || "")
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(session)) return null
+  if (["working", "waiting", "done", "end"].indexOf(state) < 0) return null
+  var list = String(pids || "").split(",").map(Number).filter(function(p) { return p > 1 && p === Math.floor(p) })
+  if (!list.length && state !== "end") return null
+  return { session: session, state: state, pids: list.slice(0, 32) }
+}
+
 if (typeof module !== "undefined") module.exports = {
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
-  spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow
+  spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
+  agentWindows: agentWindows,
+  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }
