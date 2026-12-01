@@ -228,6 +228,87 @@ function fileIcon(entry) {
   return "text-x-generic"
 }
 
+// ---- dropping files ----------------------------------------------------------
+
+// { id: [mime, ...] } from scripts/app-mimes.sh.
+function parseAppMimes(text) {
+  var out = {}
+  String(text || "").split("\n").forEach(function(line) {
+    var tab = line.indexOf("\t")
+    if (tab <= 0) return
+    var list = line.slice(tab + 1).split(";").map(function(m) { return m.trim().toLowerCase() }).filter(function(m) { return m.length > 0 })
+    if (list.length) out[line.slice(0, tab)] = list
+  })
+  return out
+}
+
+// Whether an app that opens appMimes takes every one of fileMimes.
+// shortcut: no MIME subclassing (text/x-python is not taken as text/plain); read shared-mime-info if that matters.
+function acceptsAll(appMimes, fileMimes) {
+  if (!appMimes || !appMimes.length || !fileMimes.length) return false
+  return fileMimes.every(function(m) {
+    m = String(m).toLowerCase()
+    var group = m.split("/")[0] + "/*"
+    return appMimes.indexOf(m) >= 0 || appMimes.indexOf(group) >= 0
+  })
+}
+
+// A desktop entry's Exec split into arguments, per the spec's quoting.
+function splitExec(exec) {
+  var args = []
+  var cur = ""
+  var quoted = false
+  var any = false
+  exec = String(exec || "")
+  for (var i = 0; i < exec.length; i++) {
+    var c = exec[i]
+    if (quoted && c === "\\" && i + 1 < exec.length) { cur += exec[++i]; continue }
+    if (c === "\"") { quoted = !quoted; any = true; continue }
+    if (!quoted && (c === " " || c === "\t")) {
+      if (cur.length || any) args.push(cur)
+      cur = ""
+      any = false
+      continue
+    }
+    cur += c
+  }
+  if (cur.length || any) args.push(cur)
+  return args
+}
+
+// The commands that open files with an app: one with all of them for
+// %F / %U, one per file for %f / %u, files appended when Exec names none.
+function execWithFiles(exec, files) {
+  var args = splitExec(exec)
+  var many = args.some(function(a) { return a === "%F" || a === "%U" })
+  var one = !many && args.some(function(a) { return /%[fu]/.test(a) })
+  function build(list) {
+    var out = []
+    args.forEach(function(a) {
+      if (a === "%F" || a === "%U") { out = out.concat(list); return }
+      if (a === "%i" || a === "%c" || a === "%k") return
+      if (/%[fu]/.test(a)) a = a.replace(/%[fu]/g, list[0] || "")
+      a = a.replace(/%[dDnNvm]/g, "").replace(/%%/g, "%")
+      out.push(a)
+    })
+    if (!many && !one) out = out.concat(list)
+    return out
+  }
+  if (one) return files.map(function(f) { return build([f]) })
+  return [build(files)]
+}
+
+// Local paths from dropped URLs; anything not a file: URL is left out.
+function droppedPaths(urls) {
+  var out = []
+  ;(urls || []).forEach(function(u) {
+    u = String(u)
+    if (u.indexOf("file://") !== 0) return
+    out.push(decodeURIComponent(u.slice(7).replace(/^[^/]*/, "")))
+  })
+  return out
+}
+
 // Whether a window covers the strip of height h along the bottom of area.
 // windows: [{ at, size }] in layout coordinates.
 function coversBottom(windows, area, h) {
@@ -320,6 +401,7 @@ if (typeof module !== "undefined") module.exports = {
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
-  parseListing: parseListing, sortEntries: sortEntries, folderView: folderView, fileIcon: fileIcon, isPicture: isPicture, previewLayout: previewLayout, agentWindows: agentWindows,
+  parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
+  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, fileIcon: fileIcon, isPicture: isPicture, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }

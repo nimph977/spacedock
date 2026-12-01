@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
 // A folder on the dock: its icon, or with "stack" its newest files piled up.
@@ -57,7 +58,7 @@ Item {
     anchors.centerIn: parent
     width: folderIcon.dockWindow.iconSize
     height: width
-    scale: folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
+    scale: folderIcon.dropOver ? 1.15 : folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
     Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
@@ -87,6 +88,36 @@ Item {
         source: entry ? folderIcon.dock.fileIconSource(entry) : ""
       }
     }
+  }
+
+  // Files dropped on the folder are copied into it.
+  property var dropPaths: []
+  readonly property bool dropOver: drop.containsDrag
+  DropArea {
+    id: drop
+    anchors.fill: parent
+    onEntered: function(drag) {
+      folderIcon.dropPaths = Model.droppedPaths(drag.urls)
+      folderIcon.dockWindow.dropHover = true
+      if (folderIcon.dropPaths.length) drag.accept(Qt.CopyAction)
+      else drag.accepted = false
+    }
+    onExited: folderIcon.dockWindow.dropHover = false
+    onDropped: function(drop) {
+      folderIcon.dockWindow.dropHover = false
+      if (!folderIcon.dropPaths.length) return
+      drop.accept(Qt.CopyAction)
+      folderIcon.dock.copyInto(folderIcon.folder, folderIcon.dropPaths, folderIcon.refresh)
+    }
+  }
+
+  Rectangle {
+    anchors.fill: parent
+    radius: Math.max(Style.cornerRadius, 8)
+    color: Style.hoverFill
+    border.width: 1
+    border.color: Commons.Color.accent
+    visible: folderIcon.dropOver && folderIcon.dropPaths.length > 0
   }
 
   MouseArea {

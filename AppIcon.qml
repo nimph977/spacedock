@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // One app in a section or on the shelf: its icon, a dot per window (a bar for
 // the focused one), dimmed while a pinned app is not running. A press that
@@ -35,6 +36,30 @@ Item {
   readonly property bool urgent: attention !== "off" && dockWindow.dock.isUrgent(item ? item.windows : [])
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, hovered ? dockWindow.dock.nameFor(key) : "")
 
+  // Files dragged over the icon: taken when the app opens all of their
+  // types, then opened with it (in a section, on its workspace).
+  property var dropPaths: []
+  readonly property bool dropOver: drop.containsDrag
+  readonly property bool dropOk: dropOver && dockWindow.dock.canOpen(key, dropPaths)
+  DropArea {
+    id: drop
+    anchors.fill: parent
+    onEntered: function(drag) {
+      icon.dropPaths = Model.droppedPaths(drag.urls)
+      icon.dockWindow.dropHover = true
+      if (!icon.dropPaths.length) { drag.accepted = false; return }
+      icon.dockWindow.dock.probeDrop(icon.dropPaths)
+      drag.accept(Qt.CopyAction)
+    }
+    onExited: icon.dockWindow.dropHover = false
+    onDropped: function(drop) {
+      icon.dockWindow.dropHover = false
+      if (!icon.dropOk) return
+      drop.accept(Qt.CopyAction)
+      icon.dockWindow.dock.openWith(icon.key, icon.dropPaths, icon.ws)
+    }
+  }
+
   // The glow behind a hovered icon, and the ring an urgent one pulses.
   Rectangle {
     anchors.centerIn: image
@@ -42,9 +67,10 @@ Item {
     height: width
     radius: width / 2
     color: icon.urgent && icon.attention === "pulse" ? Commons.Color.warning : Commons.Color.accent
-    opacity: icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
+    opacity: icon.dropOk ? 0.35
+      : icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
       : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
-    scale: icon.hovered && icon.hoverStyle === "glow" ? 1 : 0.8
+    scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
     Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
     Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: Style.duration(160) } }
   }
@@ -82,9 +108,11 @@ Item {
     asynchronous: true
     smooth: true
     mipmap: true
+    // A drag of files it cannot open dims it.
     opacity: icon.dockWindow.dragKey === icon.key && icon.dockWindow.dragFromWs === icon.ws ? 0.25
+      : icon.dropOver && !icon.dropOk ? 0.3
       : icon.running ? 1 : 0.5
-    scale: icon.hovered && icon.hoverStyle === "scale" ? 1.15 : 1
+    scale: icon.dropOk ? 1.2 : icon.hovered && icon.hoverStyle === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
     anchors.verticalCenterOffset: -(icon.hovered && icon.hoverStyle === "lift" ? Math.round(icon.size * 0.18) : 0)
       - Math.round(icon.size * 0.35 * icon.hop)

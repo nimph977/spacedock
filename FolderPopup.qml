@@ -32,6 +32,35 @@ Item {
   readonly property color text: Commons.Color.popups.text
   readonly property color muted: Util.alpha(Commons.Color.popups.text, 0.6)
 
+  // The file under the pointer, for Quick Look; and the file shown there.
+  property var hoveredEntry: null
+  property var lookEntry: null
+  // While Quick Look is open it follows the pointer to the next file.
+  onHoveredEntryChanged: if (lookEntry && hoveredEntry) lookEntry = hoveredEntry
+  function hover(entry, on) {
+    if (on) pop.hoveredEntry = entry
+    else if (pop.hoveredEntry === entry) pop.hoveredEntry = null
+  }
+
+  // Space shows or hides Quick Look of the file under the pointer; Escape
+  // closes Quick Look, then the popup.
+  Item {
+    id: keys
+    focus: true
+    Keys.onPressed: function(event) {
+      if (event.key === Qt.Key_Space) {
+        pop.lookEntry = pop.lookEntry ? null : pop.hoveredEntry
+        event.accepted = true
+      } else if (event.key === Qt.Key_Escape) {
+        if (pop.lookEntry) pop.lookEntry = null
+        else pop.dockWindow.closeFolder()
+        event.accepted = true
+      }
+    }
+  }
+
+  function fileUrl(path) { return "file://" + String(path).split("/").map(encodeURIComponent).join("/") }
+
   function open(entry) {
     pop.dock.openPath(entry.path)
     pop.dockWindow.closeFolder()
@@ -43,7 +72,25 @@ Item {
 
   // Grows out of the dock each time it opens.
   property real grow: 0
-  onFolderItemChanged: if (folderItem) { grow = 0; growAnim.restart() }
+  onFolderItemChanged: {
+    hoveredEntry = null
+    lookEntry = null
+    if (!folderItem) return
+    grow = 0
+    growAnim.restart()
+    keys.forceActiveFocus()
+  }
+  // A file dragged out goes to whatever takes it: an app's window, a folder,
+  // an icon on the dock. The popup stays until the drag ends.
+  component DragOut: DragHandler {
+    required property var entry
+    target: null
+    onActiveChanged: if (active) pop.dockWindow.draggingOut = true
+  }
+  function dragEnded() {
+    pop.dockWindow.draggingOut = false
+    pop.dockWindow.closeFolder()
+  }
   NumberAnimation { id: growAnim; target: pop; property: "grow"; to: 1; duration: Style.duration(220); easing.type: Easing.OutCubic }
 
   // ---- fan
@@ -132,7 +179,16 @@ Item {
           height: parent.height
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: if (blade.entry) pop.hover(blade.entry, containsMouse)
           onClicked: blade.more ? pop.openFolder() : pop.open(blade.entry)
+          Drag.dragType: Drag.Automatic
+          Drag.supportedActions: Qt.CopyAction
+          Drag.mimeData: blade.entry ? ({ "text/uri-list": pop.fileUrl(blade.entry.path) + "\r\n" }) : ({})
+          Drag.imageSource: blade.entry ? pop.dock.fileIconSource(blade.entry) : ""
+          Drag.imageSourceSize: Qt.size(fan.icon, fan.icon)
+          Drag.active: bladeDrag.active && !!blade.entry
+          Drag.onDragFinished: pop.dragEnded()
+          DragOut { id: bladeDrag; entry: blade.entry; enabled: !blade.more }
         }
       }
     }
@@ -247,7 +303,16 @@ Item {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
+              onContainsMouseChanged: pop.hover(modelData, containsMouse)
               onClicked: pop.open(modelData)
+              Drag.dragType: Drag.Automatic
+              Drag.supportedActions: Qt.CopyAction
+              Drag.mimeData: ({ "text/uri-list": pop.fileUrl(modelData.path) + "\r\n" })
+              Drag.imageSource: pop.dock.fileIconSource(modelData)
+              Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
+              Drag.active: cellMouseDrag.active
+              Drag.onDragFinished: pop.dragEnded()
+              DragOut { id: cellMouseDrag; entry: modelData }
             }
           }
         }
@@ -293,7 +358,16 @@ Item {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
+              onContainsMouseChanged: pop.hover(modelData, containsMouse)
               onClicked: pop.open(modelData)
+              Drag.dragType: Drag.Automatic
+              Drag.supportedActions: Qt.CopyAction
+              Drag.mimeData: ({ "text/uri-list": pop.fileUrl(modelData.path) + "\r\n" })
+              Drag.imageSource: pop.dock.fileIconSource(modelData)
+              Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
+              Drag.active: rowMouseDrag.active
+              Drag.onDragFinished: pop.dragEnded()
+              DragOut { id: rowMouseDrag; entry: modelData }
             }
           }
         }

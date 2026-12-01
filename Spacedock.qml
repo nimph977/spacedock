@@ -311,6 +311,66 @@ Item {
     return Quickshell.iconPath(Model.fileIcon(entry), "text-x-generic")
   }
 
+  // ---- dropping files ----------------------------------------------------
+
+  // { desktop id: [mime, ...] }, read again when apps come and go.
+  property var appMimes: ({})
+  readonly property int appsRevision: DesktopEntries.applications.values.length
+  onAppsRevisionChanged: mimesProc.running = true
+  Process {
+    id: mimesProc
+    running: true
+    command: ["bash", Qt.resolvedUrl("scripts/app-mimes.sh").toString().replace(/^file:\/\//, "")]
+    stdout: StdioCollector { id: mimesOut; onStreamFinished: root.appMimes = Model.parseAppMimes(mimesOut.text) }
+  }
+
+  // The types of the files a drag carries, looked up when it comes over
+  // the dock: { paths: [...], mimes: [...] } of the last lookup.
+  property var dropTypes: ({ key: "", mimes: [] })
+  function probeDrop(paths) {
+    var key = paths.join("\n")
+    if (root.dropTypes.key === key || !paths.length) return
+    root.dropTypes = { key: key, mimes: [] }
+    typesProc.running = false
+    typesProc.command = ["file", "--mime-type", "-b", "-L", "--"].concat(paths)
+    typesProc.running = true
+  }
+  Process {
+    id: typesProc
+    stdout: StdioCollector {
+      id: typesOut
+      onStreamFinished: root.dropTypes = { key: root.dropTypes.key,
+        mimes: String(typesOut.text || "").split("\n").filter(function(m) { return m.indexOf("/") > 0 }) }
+    }
+  }
+
+  // Whether the app opens every file the drag over it carries.
+  function canOpen(key, paths) {
+    return root.dropTypes.key === paths.join("\n") && Model.acceptsAll(root.appMimes[key], root.dropTypes.mimes)
+  }
+
+  // Opens files with an app; in a section, on that section's workspace.
+  function openWith(key, paths, ws) {
+    var e = root.entry(key)
+    if (!e || !paths.length) return
+    if (ws >= 1) root.goTo(ws)
+    Model.execWithFiles(e.execString, paths).forEach(function(argv) {
+      if (argv.length) Quickshell.execDetached({ command: argv, workingDirectory: e.workingDirectory || Quickshell.env("HOME") })
+    })
+  }
+
+  function copyInto(folder, paths, done) {
+    copyProc.command = ["bash", Qt.resolvedUrl("scripts/copy-into.sh").toString().replace(/^file:\/\//, ""),
+      root.expandPath(folder.path)].concat(paths)
+    copyProc.done = done || null
+    copyProc.running = true
+  }
+  Process {
+    id: copyProc
+    property var done: null
+    onExited: if (done) done()
+  }
+
   function openPath(path) {
     Quickshell.execDetached(["xdg-open", path])
   }

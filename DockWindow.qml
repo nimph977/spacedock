@@ -42,7 +42,9 @@ PanelWindow {
   color: "transparent"
   WlrLayershell.namespace: "spacedock"
   WlrLayershell.layer: WlrLayer.Top
-  WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+  // An open folder takes the keyboard for Space (Quick Look) and Escape
+  // through the focus grab. Not Exclusive: switching to it ends the grab.
+  WlrLayershell.keyboardFocus: folderPopup.visible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
   anchors { bottom: true; left: true; right: true }
   implicitHeight: dockHeight + gap + popupRoom
   exclusionMode: ExclusionMode.Normal
@@ -53,6 +55,7 @@ PanelWindow {
     Region { item: menu.visible ? menu : null }
     Region { item: preview.visible ? preview : null }
     Region { item: folderPopup.visible ? folderPopup : null }
+    Region { item: quickLook.visible ? quickLook : null }
     Region { item: window.dragging ? window.contentItem : null }
   }
 
@@ -68,7 +71,9 @@ PanelWindow {
   readonly property bool covered: autohide === "always" || (autohide === "smart" && !!area
     && Model.coversBottom(dock.windows.filter(function(w) { return w.ws === window.monitorWs }), area, dockHeight + gap * 2))
   property bool revealed: false
-  readonly property bool busy: menu.visible || preview.visible || folderPopup.visible || window.dragging || bodyHover.hovered
+  // A drag of files is over one of the dock's drop targets.
+  property bool dropHover: false
+  readonly property bool busy: window.dropHover || menu.visible || preview.visible || folderPopup.visible || window.dragging || bodyHover.hovered
   readonly property bool shown: !window.fullscreen && (!window.covered || window.revealed || window.busy)
 
   function updateHide() {
@@ -93,6 +98,11 @@ PanelWindow {
     height: 3
     HoverHandler {
       onHoveredChanged: if (hovered) revealTimer.restart(); else revealTimer.stop()
+    }
+    // A drag of files brings a hidden dock up too.
+    DropArea {
+      anchors.fill: parent
+      onEntered: function(drag) { window.revealed = true }
     }
   }
 
@@ -253,6 +263,8 @@ PanelWindow {
   // ---- folders ------------------------------------------------------------
 
   property Item openFolderItem: null
+  // A file is being dragged out of the open folder.
+  property bool draggingOut: false
 
   function toggleFolder(item) {
     var opening = window.openFolderItem !== item
@@ -294,7 +306,7 @@ PanelWindow {
   HyprlandFocusGrab {
     active: menu.visible || folderPopup.visible
     windows: [window]
-    onCleared: { window.closeMenu(); window.closeFolder() }
+    onCleared: { window.closeMenu(); if (!window.draggingOut) window.closeFolder() }
   }
 
   // ---- the dock -----------------------------------------------------------
@@ -322,6 +334,13 @@ PanelWindow {
     opacity: window.fullscreen ? 0 : 1
 
     HoverHandler { id: bodyHover }
+    DropArea {
+      anchors.fill: parent
+      // Taken, so it hears the drag leave; the icons above it take drops.
+      onEntered: function(drag) { window.dropHover = true }
+      onExited: window.dropHover = false
+      onDropped: window.dropHover = false
+    }
 
     Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
@@ -483,6 +502,23 @@ PanelWindow {
     x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - anchorX)))
     y: body.y - height - window.gap
     z: 6
+  }
+
+  // Above the popup when there is room, else beside it.
+  QuickLook {
+    id: quickLook
+    dock: window.dock
+    entry: folderPopup.visible ? folderPopup.lookEntry : null
+    readonly property real above: folderPopup.y - window.gap * 2
+    readonly property bool onTop: above >= 260
+    readonly property real sideRoom: Math.max(folderPopup.x, window.width - folderPopup.x - folderPopup.width) - window.gap * 2
+    maxW: onTop ? Math.min(window.width * 0.5, 900) : Math.min(sideRoom, 900)
+    maxH: onTop ? above : body.y - window.gap * 2
+    x: onTop ? Math.max(window.gap, Math.min(window.width - width - window.gap, folderPopup.x + folderPopup.anchorX - width / 2))
+      : folderPopup.x >= window.width - folderPopup.x - folderPopup.width ? folderPopup.x - width - window.gap
+      : folderPopup.x + folderPopup.width + window.gap
+    y: onTop ? folderPopup.y - height - window.gap : body.y - height - window.gap
+    z: 7
   }
 
   Rectangle {

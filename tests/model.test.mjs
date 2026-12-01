@@ -160,3 +160,22 @@ test("folder listings parse, sort and pick a view", () => {
   assert.equal(M.isPicture({ dir: false, ext: "png", size: 10 }), true)
   assert.equal(M.isPicture({ dir: false, ext: "png", size: 4e7 }), false)
 })
+
+test("dropped files go to apps that take their types", () => {
+  const mimes = M.parseAppMimes("imv\timage/png;image/jpeg;\nmpv\tvideo/*;audio/mpeg\nbad line\nnone\t")
+  assert.deepEqual(mimes, { imv: ["image/png", "image/jpeg"], mpv: ["video/*", "audio/mpeg"] })
+  assert.equal(M.acceptsAll(mimes.imv, ["image/png", "image/jpeg"]), true)
+  assert.equal(M.acceptsAll(mimes.imv, ["image/png", "text/plain"]), false)
+  assert.equal(M.acceptsAll(mimes.mpv, ["video/mp4"]), true)
+  assert.equal(M.acceptsAll(undefined, ["video/mp4"]), false)
+  assert.equal(M.acceptsAll(mimes.mpv, []), false)
+})
+
+test("Exec lines open files as the desktop spec says", () => {
+  assert.deepEqual(M.splitExec('env "A B" sh -c "echo \\"hi\\"" %F'), ["env", "A B", "sh", "-c", 'echo "hi"', "%F"])
+  assert.deepEqual(M.execWithFiles("imv %F", ["/a b.png", "/c.png"]), [["imv", "/a b.png", "/c.png"]])
+  assert.deepEqual(M.execWithFiles("loupe %u --x", ["/a", "/b"]), [["loupe", "/a", "--x"], ["loupe", "/b", "--x"]])
+  assert.deepEqual(M.execWithFiles("app --icon %i %c", ["/a"]), [["app", "--icon", "/a"]])
+  assert.deepEqual(M.execWithFiles("t3code %%x", ["/a"]), [["t3code", "%x", "/a"]])
+  assert.deepEqual(M.droppedPaths(["file:///home/x/a%20b.png", "https://x", "file://host/tmp/c"]), ["/home/x/a b.png", "/tmp/c"])
+})

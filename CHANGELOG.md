@@ -24,6 +24,15 @@ All notable changes to Spacedock. The format follows
   a stack of its newest files, and view its contents as a fan, a grid, a
   list or automatically (a fan while it fits, else a grid). A click shows
   the contents; a click on a file opens it.
+- Drop files on an app's icon to open them with it: only apps whose desktop
+  file lists the files' types take them (others dim), and in a section they
+  open on its workspace. Drop files on a folder to copy them in; a taken
+  name gets a number. A drag of files brings a hidden dock up.
+- Drag a file out of a folder popup onto an app's window (a picture into a
+  chat), another folder or an icon on the dock.
+- Quick Look: Space over a file in a folder popup shows it (pictures, the
+  start of text files, else the file's icon, with name and size); moving to
+  another file shows that one; Space or Escape closes it.
 - A line in each workspace section parts its pinned apps from apps that only
   run there.
 
