@@ -254,6 +254,12 @@ PanelWindow {
             onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
           }
           SwitchRow {
+            label: panel.t("settings.shelfCollapse")
+            hint: panel.t("settings.shelfCollapseHint")
+            checked: panel.config.shelfCollapse
+            onToggled: panel.dock.setOption("shelfCollapse", !panel.config.shelfCollapse)
+          }
+          SwitchRow {
             label: panel.t("settings.collapse")
             hint: panel.t("settings.collapseHint")
             checked: panel.config.collapse

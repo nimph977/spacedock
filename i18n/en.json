@@ -77,5 +77,7 @@
   "folder.openInFiles": "Open in Files",
   "folder.openIn": "Open %1",
   "folder.remove": "Remove from dock",
-  "folder.empty": "This folder is empty"
+  "folder.empty": "This folder is empty",
+  "settings.shelfCollapse": "Fold the shelf",
+  "settings.shelfCollapseHint": "The shelf shows as a stack and opens on hover. Off keeps it open."
 }

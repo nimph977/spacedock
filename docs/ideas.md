@@ -4,8 +4,6 @@ Not promised, roughly in order of value.
 
 ## Next
 
-- **Fold the shelf** into a stack like the other sections, with a setting
-  to keep it open.
 - **Reporters for more agents** (OpenCode, Codex) next to `hooks/agent-hook`.
 - **Drag onto a preview** to move a window to that workspace.
 - **Launch on the right workspace without switching** (an exec rule for apps

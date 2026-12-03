@@ -237,6 +237,8 @@ PanelWindow {
 
   property var menuEntries: []
   property Item menuAnchor: null
+  // The workspace of the app whose menu is open, -1 on the shelf.
+  property int menuWs: 0
 
   function openMenu(anchor, item, ws) {
     var d = window.dock
@@ -253,6 +255,7 @@ PanelWindow {
     window.hovered = null
     window.closePreview()
     window.menuEntries = out
+    window.menuWs = ws
     window.menuAnchor = anchor
   }
 
@@ -391,26 +394,70 @@ PanelWindow {
       Divider { visible: shelfBox.visible }
 
       // The shelf: apps that open on the workspace in front.
+      // The shelf: apps that open on the workspace in front. Folded, it is a
+      // stack (running apps on top) that opens while the pointer rests on
+      // it, a drag is on, or one of its apps has the menu open.
       Rectangle {
         id: shelfBox
         visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.dragging)
-        width: Math.max(shelfRow.implicitWidth, window.slotSize)
+        readonly property bool collapsed: window.dock.config.shelfCollapse && !shelfOpen.hovering
+          && !window.dragging && !(menu.visible && window.menuWs === -1) && window.dock.shelf.length > 1
+        readonly property var stackItems: window.dock.shelf.filter(function(i) { return i.windows.length > 0 })
+          .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
+        width: Math.max(shelfContent.width, window.slotSize)
         height: window.slotSize
         radius: Math.max(Style.cornerRadius, 8)
         color: window.dropTarget === "shelf" ? Style.hoverFill : "transparent"
         border.width: window.dropTarget === "shelf" ? 1 : 0
         border.color: Commons.Color.accent
-        Row {
-          id: shelfRow
-          Repeater {
-            model: shelfKeys
-            delegate: AppIcon {
-              dockWindow: window
-              item: window.shelfByKey[key] || null
-              ws: -1
-              onActivated: if (item) window.dock.activateOnShelf(item)
-              onMenuRequested: if (item) window.openMenu(this, item, -1)
+
+        HoverHandler {
+          id: shelfOpen
+          property bool hovering: false
+          onHoveredChanged: {
+            if (hovered) shelfTimer.restart()
+            else { shelfTimer.stop(); hovering = false }
+          }
+        }
+        Timer { id: shelfTimer; interval: 450; onTriggered: shelfOpen.hovering = true }
+
+        Item {
+          id: shelfContent
+          height: parent.height
+          clip: true
+          width: shelfBox.collapsed ? shelfStack.width : shelfRow.implicitWidth
+          Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+
+          Row {
+            id: shelfRow
+            // Folded, the icons under the stack take no hover or clicks.
+            enabled: !shelfBox.collapsed
+            opacity: shelfBox.collapsed ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+            Repeater {
+              model: shelfKeys
+              delegate: AppIcon {
+                dockWindow: window
+                item: window.shelfByKey[key] || null
+                ws: -1
+                onActivated: if (item) window.dock.activateOnShelf(item)
+                onMenuRequested: if (item) window.openMenu(this, item, -1)
+              }
             }
+          }
+
+          IconStack {
+            id: shelfStack
+            x: Style.spacing.xs
+            dockWindow: window
+            height: parent.height
+            items: shelfBox.stackItems
+            running: shelfBox.stackItems.length > 0 && shelfBox.stackItems[0].windows.length > 0
+            agentState: shelfBox.collapsed ? window.dock.agentState([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows }))) : ""
+            enabled: shelfBox.collapsed
+            opacity: shelfBox.collapsed ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+            onClicked: shelfOpen.hovering = true
           }
         }
       }

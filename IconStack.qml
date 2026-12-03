@@ -1,0 +1,55 @@
+import QtQuick
+import qs.Commons
+
+// Up to three app icons fanned out, the first in front: a folded workspace
+// section or a folded shelf. A click on it is the owner's to handle.
+Item {
+  id: stack
+
+  required property var dockWindow
+  // Model items ({ key, ... }); the first three show.
+  property var items: []
+  // Dimmed while nothing in it runs.
+  property bool running: true
+  property string agentState: ""
+  signal clicked()
+
+  readonly property int small: Math.round(dockWindow.iconSize * 0.62)
+  readonly property int step: Math.round(small * 0.32)
+  readonly property int shown: Math.min(3, items.length)
+  width: shown ? small + step * (shown - 1) + Style.spacing.sm : 0
+
+  Repeater {
+    model: stack.shown
+    delegate: Image {
+      required property int index
+      readonly property var entry: stack.items[index]
+      x: index * stack.step
+      y: Math.round((stack.height - stack.small) / 2) - index * 2
+      z: 3 - index
+      width: stack.small
+      height: stack.small
+      sourceSize.width: stack.small * 2
+      sourceSize.height: stack.small * 2
+      source: entry ? stack.dockWindow.dock.iconFor(entry.key) : ""
+      asynchronous: true
+      mipmap: true
+      opacity: (stack.running ? 1 : 0.45) * (1 - index * 0.18)
+    }
+  }
+
+  AgentBadge {
+    state: stack.agentState
+    size: Math.round(stack.dockWindow.iconSize * 0.36)
+    x: stack.small + stack.step * Math.max(0, stack.shown - 1) - width * 0.6
+    y: Math.round((stack.height - stack.small) / 2) - height * 0.5
+    z: 5
+  }
+
+  MouseArea {
+    anchors.fill: parent
+    enabled: stack.enabled
+    cursorShape: Qt.PointingHandCursor
+    onClicked: stack.clicked()
+  }
+}

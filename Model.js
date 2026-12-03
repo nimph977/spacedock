@@ -69,6 +69,7 @@ function normalizeConfig(raw) {
     // Behaviour: "smart" hides while a window reaches under the dock.
     autohide: choice(c.autohide, ["off", "smart", "always"]),
     shelf: c.shelf !== false,
+    shelfCollapse: c.shelfCollapse !== false,
     collapse: c.collapse !== false,
     previews: c.previews !== false,
     pins: pins,

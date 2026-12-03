@@ -29,7 +29,9 @@ Item {
   width: dockWindow.slotSize
   height: dockWindow.slotSize
 
-  readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
+  // A disabled MouseArea still reports the pointer: an icon under a folded
+  // stack is not hovered.
+  readonly property bool hovered: mouse.containsMouse && icon.enabled && !dockWindow.dragging
   readonly property string hoverStyle: dockWindow.dock.config.hover
   readonly property string attention: dockWindow.dock.config.attention
   // A window of this app asked for attention and has not been seen since.

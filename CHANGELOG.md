@@ -33,8 +33,17 @@ All notable changes to Spacedock. The format follows
 - Quick Look: Space over a file in a folder popup shows it (pictures, the
   start of text files, else the file's icon, with name and size); moving to
   another file shows that one; Space or Escape closes it.
+- The shelf folds into a stack like the other sections (running apps on
+  top) and opens while the pointer rests on it, during a drag or while one
+  of its apps has the menu open. Settings > Layout > Fold the shelf, off to
+  keep it open.
 - A line in each workspace section parts its pinned apps from apps that only
   run there.
+
+### Fixed
+
+- Icons under a folded stack no longer show their name when the pointer is
+  on the stack.
 
 ## [0.3.0] - 2026-12-01
 

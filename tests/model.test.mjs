@@ -15,6 +15,8 @@ test("normalizeConfig keeps one pin per app and drops bad targets", () => {
   assert.deepEqual(c.pins, { shelf: ["zen"], "3": ["mail"] })
   assert.equal(c.shelf, true)
   assert.equal(c.collapse, true)
+  assert.equal(c.shelfCollapse, true)
+  assert.equal(M.normalizeConfig({ shelfCollapse: false }).shelfCollapse, false)
   assert.equal(c.folders[0].path, "~/Downloads")
 })
 
