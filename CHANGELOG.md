@@ -4,6 +4,47 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Workspaces 1–5 always get a section, even with nothing pinned or running
+  there, like on Omarchy's bar; "Show workspaces 1–5" in the settings
+  turns it off.
+- A workspace with one app shows it as a full-size icon instead of a stack;
+  "Fold workspaces with one app" in the settings folds it as before.
+- A click on a folder inside a folder popup steps into it instead of opening
+  the file manager. The path on top leads back to any folder on it, as do
+  ‹, Backspace, Alt+Left and the mouse's back button; a fan shows a
+  subfolder as a grid, and "Open in Files" opens the folder you are in.
+- An app dragged out of Omarchy's app launcher can be pinned anywhere on the
+  dock: the dock comes up, a folded section or shelf held under the app opens,
+  and the icons part to make room where it will land, with an outline of its
+  place. Dropped, it pops into that place.
+
+### Fixed
+
+- File kind icons (archives, programs, spreadsheets) no longer show on a
+  black square or with cut shapes: they are drawn once by librsvg.
+- A folder popup opens at once: an unchanged folder no longer rebuilds its
+  view, and pictures are no longer decoded from the full-size files.
+
+### Changed
+
+- Folded sections and the shelf no longer move under the pointer: the item
+  under it keeps its place while sections open, nothing folds until the
+  pointer leaves the dock and its popups, and only then does the dock fold
+  and slide back to the centre in one move. A
+  workspace preview shows at once where its section will be when open, with
+  window places read before it shows, and fades in; each window's picture
+  fades in over its icon.
+- A small gap between apps in a section and on the shelf.
+- Windows in a workspace preview stand apart instead of running together.
+- Thumbnails of pictures, PDFs, HEIC/RAW photos and videos are made in the
+  background (vips, ffmpegthumbnailer) and kept in
+  `~/.cache/spacedock/thumbs`; each shows up as it is ready. Those unused
+  for two months are removed.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

@@ -29,7 +29,6 @@ Item {
   onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
 
   function refresh() {
-    folderIcon.dock.refreshThumbs()
     lister.running = false
     lister.running = true
   }
@@ -46,12 +45,28 @@ Item {
 
   Process {
     id: lister
-    command: ["find", "-L", folderIcon.path, "-mindepth", "1", "-maxdepth", "1", "-not", "-name", ".*",
-      "-printf", "%y\t%T@\t%C@\t%B@\t%s\t%f\n"]
+    command: Model.listCommand(folderIcon.path)
     stdout: StdioCollector {
       id: listOut
-      onStreamFinished: folderIcon.listing = Model.parseListing(listOut.text, folderIcon.path)
+      // An unchanged folder keeps its entries, so an open popup is not rebuilt.
+      onStreamFinished: if (listOut.text !== folderIcon.listingText) {
+        folderIcon.listingText = listOut.text
+        folderIcon.listing = Model.parseListing(listOut.text, folderIcon.path)
+      }
     }
+  }
+  property string listingText: ""
+
+  // Thumbnails of what the popup shows, made in the background in its order
+  // and cached on disk; each shows up as it is ready.
+  onEntriesChanged: {
+    thumbMaker.running = false
+    thumbMaker.command = dock.thumbCommand(entries.slice(0, Model.SHOWN_MAX))
+    thumbMaker.running = true
+  }
+  Process {
+    id: thumbMaker
+    stdout: SplitParser { onRead: function(key) { folderIcon.dock.thumbReady(key) } }
   }
 
   Item {

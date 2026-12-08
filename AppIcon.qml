@@ -38,6 +38,21 @@ Item {
   readonly property bool urgent: attention !== "off" && dockWindow.dock.isUrgent(item ? item.windows : [])
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, hovered ? dockWindow.dock.nameFor(key) : "")
 
+  // Just dropped here from the launcher: it pops into the room it was given.
+  readonly property bool landed: dockWindow.landKey === key && dockWindow.landTarget === (ws >= 1 ? String(ws) : "shelf")
+  onLandedChanged: if (landed) land.restart()
+  Component.onCompleted: if (landed) land.restart()
+  NumberAnimation {
+    id: land
+    target: icon
+    property: "scale"
+    from: 0.3
+    to: 1
+    duration: Style.duration(380)
+    easing.type: Easing.OutBack
+    easing.overshoot: 2
+  }
+
   // Files dragged over the icon: taken when the app opens all of their
   // types, then opened with it (in a section, on its workspace).
   property var dropPaths: []

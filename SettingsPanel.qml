@@ -275,10 +275,22 @@ PanelWindow {
             onToggled: panel.dock.setOption("shelfCollapse", !panel.config.shelfCollapse)
           }
           SwitchRow {
+            label: panel.t("settings.defaultSpaces")
+            hint: panel.t("settings.defaultSpacesHint")
+            checked: panel.config.defaultSpaces
+            onToggled: panel.dock.setOption("defaultSpaces", !panel.config.defaultSpaces)
+          }
+          SwitchRow {
             label: panel.t("settings.collapse")
             hint: panel.t("settings.collapseHint")
             checked: panel.config.collapse
             onToggled: panel.dock.setOption("collapse", !panel.config.collapse)
+          }
+          SwitchRow {
+            label: panel.t("settings.collapseSingle")
+            hint: panel.t("settings.collapseSingleHint")
+            checked: panel.config.collapseSingle
+            onToggled: panel.dock.setOption("collapseSingle", !panel.config.collapseSingle)
           }
         }
 

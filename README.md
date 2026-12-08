@@ -31,12 +31,15 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
 - **Collapse.** Sections other than the one in front fold into a small stack
   and open out when you rest the pointer on them or go to the workspace.
 - The **apps button** opens the Omarchy menu or Omarchy's app launcher, or
-  is hidden.
+  is hidden. Drag an app out of the launcher onto the dock to pin it there:
+  a folded section or shelf opens while you hold it over it, and the icons
+  part to make room where it will land.
 - **Folders** show their contents as macOS's dock does: a fan of the newest
   files, a grid or a list; right-click to sort them (date added, modified,
   created, name, kind) and to show the folder as its icon or as a stack of
-  its newest files. Drag a file out onto an app's window, a folder or an
-  app on the dock.
+  its newest files. Click a subfolder to step into it; the path on top,
+  Backspace, Alt+Left or the mouse's back button lead back. Drag a file out
+  onto an app's window, a folder or an app on the dock.
 - **Quick Look.** Space over a file in a folder shows it; Space or Escape
   closes it.
 - **Drop files** on an app that opens their types to open them with it, or
@@ -88,7 +91,8 @@ writes the same file:
 ```
 
 Pins are desktop ids. `shelf: false` hides the shelf (its pins are kept),
-`collapse: false` shows every section open. `labels` replaces a workspace's
+`collapse: false` shows every section open; `defaultSpaces: false` drops
+empty workspaces 1–5. `labels` replaces a workspace's
 number (up to 4 characters). Folder icons are Adwaita `places` names; a
 folder's `sort` is `added`, `modified`, `created`, `name` or `kind`, its
 `view` `auto`, `fan`, `grid` or `list`, its `display` `folder` or `stack`.

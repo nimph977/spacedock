@@ -15,8 +15,12 @@ test("normalizeConfig keeps one pin per app and drops bad targets", () => {
   assert.deepEqual(c.pins, { shelf: ["zen"], "3": ["mail"] })
   assert.equal(c.shelf, true)
   assert.equal(c.collapse, true)
+  assert.equal(c.defaultSpaces, true)
+  assert.equal(M.normalizeConfig({ defaultSpaces: false }).defaultSpaces, false)
   assert.equal(c.shelfCollapse, true)
   assert.equal(M.normalizeConfig({ shelfCollapse: false }).shelfCollapse, false)
+  assert.equal(c.collapseSingle, false)
+  assert.equal(M.normalizeConfig({ collapseSingle: true }).collapseSingle, true)
   assert.equal(c.folders[0].path, "~/Downloads")
 })
 
@@ -40,6 +44,15 @@ test("placePin moves an app to one place and unpins it", () => {
   assert.equal(M.pinTarget(pins, "nope"), "")
 })
 
+test("placePin puts an app before a given pin, counting it where it was", () => {
+  const pins = { shelf: ["a", "b", "c"], "2": ["x"] }
+  assert.deepEqual(M.placePin(pins, "x", "shelf", 1).shelf, ["a", "x", "b", "c"])
+  assert.deepEqual(M.placePin(pins, "a", "shelf", 2).shelf, ["b", "a", "c"])
+  assert.deepEqual(M.placePin(pins, "c", "shelf", 0).shelf, ["c", "a", "b"])
+  assert.deepEqual(M.placePin(pins, "a", "shelf", -1).shelf, ["b", "c", "a"])
+  assert.deepEqual(M.placePin(pins, "n", "3", 0)["3"], ["n"])
+})
+
 test("sections: pinned and running workspaces plus the active one, in order", () => {
   const pins = { shelf: ["zen"], "9": ["spotify"], "3": ["mail", "chat"] }
   const windows = [win("zen", 1), win("foot", 1), win("chat", 3), win("foot", 4)]
@@ -51,6 +64,8 @@ test("sections: pinned and running workspaces plus the active one, in order", ()
   assert.deepEqual(three.items.map(i => [i.key, i.pinned, i.windows.length]), [["mail", true, 0], ["chat", true, 1]])
   assert.equal(three.running, true)
   assert.equal(s[4].running, false)
+  // Omarchy's default workspaces show even when empty.
+  assert.deepEqual(M.buildSections(pins, windows, 2, 5).map(x => x.id), [1, 2, 3, 4, 5, 9])
   // The shelf's app shows in the section where its window is, unpinned.
   assert.deepEqual(s[0].items.map(i => [i.key, i.pinned]), [["zen", false], ["foot", false]])
 })
@@ -86,6 +101,8 @@ test("previewLayout scales windows into the box, latest focus on top", () => {
     { address: "a", x: 0, y: 0, width: 100, height: 100, z: -1 },
     { address: "b", x: 100, y: 50, width: 100, height: 50, z: -0 }
   ])
+  const inset = M.previewLayout([{ address: "a", at: [100, 0], size: [500, 500], focusHistory: 0 }], area, 200, 100, 3)
+  assert.deepEqual(inset[0], { address: "a", x: 3, y: 3, width: 94, height: 94, z: -0 })
 })
 
 test("agents land on the nearest window up their process tree", () => {
@@ -157,10 +174,16 @@ test("folder listings parse, sort and pick a view", () => {
   assert.equal(M.folderView("auto", 10), "fan")
   assert.equal(M.folderView("auto", 11), "grid")
   assert.equal(M.folderView("list", 3), "list")
+  assert.equal(M.folderView("fan", 3, true), "grid")
+  assert.equal(M.folderView("auto", 3, true), "grid")
+  assert.equal(M.folderView("list", 3, true), "list")
   assert.equal(M.fileIcon(list[0]), "x-office-document")
   assert.equal(M.fileIcon(list[1]), "folder")
-  assert.equal(M.isPicture({ dir: false, ext: "png", size: 10 }), true)
-  assert.equal(M.isPicture({ dir: false, ext: "png", size: 4e7 }), false)
+  assert.equal(M.thumbKind(list[0]), "image")
+  assert.equal(M.thumbKind(list[1]), "")
+  assert.equal(M.thumbKind({ dir: false, ext: "heic" }), "image")
+  assert.equal(M.thumbKind({ dir: false, ext: "mkv" }), "video")
+  assert.equal(M.thumbKind({ dir: false, ext: "zip" }), "")
 })
 
 test("dropped files go to apps that take their types", () => {

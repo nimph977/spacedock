@@ -72,7 +72,7 @@ Item {
     return out
   }
 
-  readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs)
+  readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs, root.config.defaultSpaces ? 5 : 0)
   readonly property var shelf: root.config.shelf ? Model.shelfItems(root.shownPins, root.windows, root.activeWs) : []
 
   function label(id) {
@@ -287,8 +287,12 @@ Item {
     return Model.pinTarget(root.pins, key)
   }
 
-  function pin(key, target) {
-    root.setPins(Model.placePin(root.pins, key, target))
+  // index counts the pins shown in target (uninstalled ones are hidden); -1
+  // or missing puts the app at the end.
+  function pin(key, target, index) {
+    var shown = root.shownPins[target] || []
+    var at = index >= 0 && index < shown.length ? (root.pins[target] || []).indexOf(shown[index]) : -1
+    root.setPins(Model.placePin(root.pins, key, target, at))
   }
 
   function quit(item) {
@@ -320,13 +324,24 @@ Item {
     root.dockWindows = next
   }
 
-  // An app dropped from the grid (screen-local point) is pinned where it
-  // lands on that screen's dock: a section, the shelf, else not at all.
+  // An app dragged out of the grid (screen-local point): the dock on that
+  // screen opens room for it where it would land, the others let go.
+  function gridDragMove(screen, x, y) {
+    var name = screen ? String(screen.name || "") : ""
+    for (var n in root.dockWindows) {
+      var w = root.dockWindows[n]
+      if (n === name) w.gridMove(Qt.point(x, y - (screen.height - w.height)))
+      else w.gridEnd()
+    }
+  }
+  function gridDragEnd() {
+    for (var n in root.dockWindows) root.dockWindows[n].gridEnd()
+  }
+  // Dropped, it is pinned where its room opened: a section, the shelf, else
+  // not at all.
   function dropFromGrid(screen, x, y, key) {
     var w = root.dockWindows[screen ? String(screen.name || "") : ""]
-    if (!w || !key) return
-    var target = w.targetAt(Qt.point(x, y - (screen.height - w.height)))
-    if (target) root.pin(key, target)
+    if (w && key) w.gridDrop(Qt.point(x, y - (screen.height - w.height)), key)
   }
 
   function expandPath(path) {
@@ -337,53 +352,68 @@ Item {
     Quickshell.execDetached(["xdg-open", root.expandPath(folder.path)])
   }
 
-  // The icon for a file's kind, drawn from Adwaita's scalable set so every
-  // kind is sharp at any size and matches the folder icons.
+  // Thumbnails and kind icons live in our own disk cache, made in the
+  // background by scripts/thumbs.sh: a key names a file's version, so an
+  // edited file gets a new thumbnail and the old one ages out.
+  readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/spacedock/thumbs/"
+  readonly property string adwaita: "file:///usr/share/icons/Adwaita/scalable/"
+  function thumbKey(entry) {
+    return Qt.md5(entry.path + "\n" + entry.modified + "\n" + entry.size)
+  }
+  // Makes the entries' thumbnails in their order, printing each key as it is ready.
+  function thumbCommand(entries) {
+    var args = ["bash", Qt.resolvedUrl("scripts/thumbs.sh").toString().replace(/^file:\/\//, ""), root.thumbDir, "256"]
+    entries.forEach(function(e) {
+      var kind = Model.thumbKind(e)
+      if (kind) args.push(kind, root.thumbKey(e), e.path)
+    })
+    return args
+  }
+
+  // The icon for a file's kind: Adwaita's, drawn to PNG by librsvg in
+  // thumbs.sh, as Qt draws some of them wrong (black squares).
   function kindIconSource(entry) {
     var name = Model.fileIcon(entry)
-    return "file:///usr/share/icons/Adwaita/scalable/" + (name === "folder" ? "places/" : "mimetypes/") + name + ".svg"
+    return name === "folder" ? root.adwaita + "places/folder.svg" : "file://" + root.thumbDir + "kinds/" + name + ".png"
   }
 
   function fileUrl(path) {
     return "file://" + String(path).split("/").map(encodeURIComponent).join("/")
   }
 
-  // Where FileThumb looks, in order: the XDG thumbnail cache (any file a file
-  // manager has seen), the picture itself when it is small, the kind's icon.
-  // shortcut: cache keys use encodeURIComponent; names with chars GLib escapes differently (e.g. "'") fall through to the icon.
-  readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/thumbnails/"
-  // { "<hash>.png": true } in thumbnails/large, read when a folder lists.
+  // { key: true } of the thumbnails that are ready, gathered in batches so
+  // a folder full of cached ones updates the views once.
   property var thumbs: ({})
-  function refreshThumbs() {
-    if (!thumbsProc.running) thumbsProc.running = true
+  property var thumbsPending: []
+  function thumbReady(key) {
+    root.thumbsPending.push(key)
+    if (!thumbsFlush.running) thumbsFlush.start()
   }
-  Process {
-    id: thumbsProc
-    command: ["find", root.thumbDir + "large", "-maxdepth", "1", "-name", "*.png", "-printf", "%f\n"]
-    stdout: StdioCollector {
-      id: thumbsOut
-      onStreamFinished: {
-        var next = {}
-        String(thumbsOut.text || "").split("\n").forEach(function(f) { if (f) next[f] = true })
-        root.thumbs = next
-      }
+  Timer {
+    id: thumbsFlush
+    interval: 80
+    onTriggered: {
+      var next = Object.assign({}, root.thumbs)
+      root.thumbsPending.forEach(function(k) { next[k] = true })
+      root.thumbsPending = []
+      root.thumbs = next
     }
   }
 
+  // Where FileThumb looks, in order: the file's thumbnail, its kind's icon,
+  // and that icon's SVG until thumbs.sh has first run.
   function thumbSources(entry) {
     var out = []
-    if (!entry.dir) {
-      var file = Qt.md5(root.fileUrl(entry.path)) + ".png"
-      if (root.thumbs[file]) out.push("file://" + root.thumbDir + "large/" + file)
-      if (Model.isPicture(entry) && entry.size < 8000000) out.push(root.fileUrl(entry.path))
-    }
+    var key = root.thumbKey(entry)
+    if (root.thumbs[key]) out.push("file://" + root.thumbDir + key + ".png")
     out.push(root.kindIconSource(entry))
+    if (!entry.dir) out.push(root.adwaita + "mimetypes/" + Model.fileIcon(entry) + ".svg")
     return out
   }
 
-  // For a drag's picture: the first source that is sure to exist.
+  // For a drag's picture.
   function fileIconSource(entry) {
-    return Model.isPicture(entry) && entry.size < 8000000 ? root.fileUrl(entry.path) : root.kindIconSource(entry)
+    return root.thumbSources(entry)[0]
   }
 
   // ---- dropping files ----------------------------------------------------

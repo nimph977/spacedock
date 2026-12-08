@@ -1,10 +1,9 @@
 import QtQuick
 import "Model.js" as Model
 
-// A file's picture on the dock and in folder popups: the thumbnail a file
-// manager already made (XDG thumbnail cache), else a small picture decoded
-// from the file itself, else the icon for its kind. Each source that fails
-// to load hands over to the next.
+// A file's picture on the dock and in folder popups: its thumbnail from
+// Spacedock's disk cache once made, else the icon for its kind. Each source
+// that fails to load hands over to the next.
 Image {
   id: thumb
 

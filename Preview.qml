@@ -37,7 +37,7 @@ Item {
     preview.windows.forEach(function(w) { map[w.address] = w })
     return map
   }
-  readonly property var layout: Model.previewLayout(preview.windows, preview.area, boxWidth, boxHeight)
+  readonly property var layout: Model.previewLayout(preview.windows, preview.area, boxWidth, boxHeight, 3)
   readonly property var layoutByAddress: {
     var map = {}
     preview.layout.forEach(function(t) { map[t.address] = t })
@@ -53,6 +53,7 @@ Item {
   height: boxHeight + pad * 2
   visible: shown
   opacity: shown ? 1 : 0
+  Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
 
   // Window places come from Hyprland's last report; ask for a fresh one.
   onShownChanged: if (shown) Hyprland.refreshToplevels()
@@ -115,7 +116,7 @@ Item {
             sourceSize.width: side * 2
             sourceSize.height: side * 2
             source: tile.win ? preview.dock.iconFor(tile.win.key) : ""
-            visible: !capture.hasContent
+            visible: capture.opacity < 1
             asynchronous: true
           }
         }
@@ -125,6 +126,9 @@ Item {
           anchors.fill: parent
           captureSource: tile.win && preview.shown ? tile.win.toplevel : null
           live: true
+          // Fades in over the icon instead of popping.
+          opacity: hasContent ? 1 : 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
           constraintSize: Qt.size(Math.round(tile.width * 2), Math.round(tile.height * 2))
         }
 

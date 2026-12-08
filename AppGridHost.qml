@@ -41,8 +41,8 @@ Item {
       else if (d.pinnedAt(key) === "") d.pin(key, d.config.shelf ? Model.SHELF : String(Math.max(1, d.activeWs)))
     }
     // An app dragged out of the grid is pinned where it is dropped on a dock.
-    function moveExternalDrag(screen, x, y) {}
-    function endExternalDrag() {}
+    function moveExternalDrag(screen, x, y) { host.dock.gridDragMove(screen, x, y) }
+    function endExternalDrag() { host.dock.gridDragEnd() }
     function dropExternalDrag(screen, x, y, key) { host.dock.dropFromGrid(screen, x, y, host.key(key)) }
   }
 

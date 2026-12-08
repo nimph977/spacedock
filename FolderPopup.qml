@@ -1,11 +1,13 @@
 import QtQuick
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
 // A folder's contents above its icon, as the folder asks: a fan of its
 // newest files curving up from the icon, a grid, or a list, each with a way
-// into the file manager. A click opens a file and closes the popup.
+// into the file manager. A click opens a file and closes the popup; a click
+// on a folder steps into it, and the path on top leads back.
 Item {
   id: pop
 
@@ -15,10 +17,45 @@ Item {
   readonly property var dock: dockWindow.dock
   readonly property var folder: folderItem ? folderItem.folder : null
   // The first SHOWN entries; past them a link leads to the file manager.
-  readonly property int shownMax: 120
-  readonly property int total: folderItem ? folderItem.entries.length : 0
-  readonly property var entries: folderItem ? folderItem.entries.slice(0, shownMax) : []
-  readonly property string view: folder ? Model.folderView(folder.view, entries.length) : "grid"
+  readonly property int shownMax: Model.SHOWN_MAX
+  readonly property int total: all.length
+  readonly property var entries: all.slice(0, shownMax)
+  readonly property string view: folder ? Model.folderView(folder.view, entries.length, nested) : "grid"
+
+  // The subfolders stepped into, as { name, path }; the folder itself has none.
+  property var trail: []
+  readonly property bool nested: trail.length > 0
+  readonly property string here: nested ? trail[trail.length - 1].path : folderItem ? folderItem.path : ""
+  property var subListing: []
+  readonly property var all: nested ? Model.sortEntries(subListing, folder.sort) : folderItem ? folderItem.entries : []
+  function enter(entry) { pop.trail = pop.trail.concat([{ name: entry.name, path: entry.path }]) }
+  // depth 0 is the folder itself.
+  function goTo(depth) { pop.trail = pop.trail.slice(0, depth) }
+  function back() { if (pop.nested) pop.goTo(pop.trail.length - 1) }
+
+  onHereChanged: {
+    hoveredEntry = null
+    lookEntry = null
+    subListing = []
+    subLister.running = false
+    if (!nested) return
+    subLister.command = Model.listCommand(here)
+    subLister.running = true
+  }
+  Process {
+    id: subLister
+    stdout: StdioCollector { onStreamFinished: pop.subListing = Model.parseListing(text, pop.here) }
+  }
+  // The folder on the dock makes its own thumbnails; a subfolder's are made here.
+  onEntriesChanged: if (nested) {
+    thumbMaker.running = false
+    thumbMaker.command = dock.thumbCommand(entries)
+    thumbMaker.running = true
+  }
+  Process {
+    id: thumbMaker
+    stdout: SplitParser { onRead: function(key) { pop.dock.thumbReady(key) } }
+  }
   // Room above the dock.
   property real maxHeight: 600
 
@@ -45,7 +82,7 @@ Item {
   }
 
   // Space shows or hides Quick Look of the file under the pointer; Escape
-  // closes Quick Look, then the popup.
+  // closes Quick Look, then the popup; Backspace or Alt+Left steps back.
   Item {
     id: keys
     focus: true
@@ -57,6 +94,10 @@ Item {
         if (pop.lookEntry) pop.lookEntry = null
         else pop.dockWindow.closeFolder()
         event.accepted = true
+      } else if (pop.nested && (event.key === Qt.Key_Backspace
+          || (event.key === Qt.Key_Left && event.modifiers & Qt.AltModifier))) {
+        pop.back()
+        event.accepted = true
       }
     }
   }
@@ -64,17 +105,19 @@ Item {
   function fileUrl(path) { return "file://" + String(path).split("/").map(encodeURIComponent).join("/") }
 
   function open(entry) {
+    if (entry.dir) return pop.enter(entry)
     pop.dock.openPath(entry.path)
     pop.dockWindow.closeFolder()
   }
   function openFolder() {
-    pop.dock.openFolder(pop.folder)
+    pop.dock.openPath(pop.here)
     pop.dockWindow.closeFolder()
   }
 
   // Grows out of the dock each time it opens.
   property real grow: 0
   onFolderItemChanged: {
+    trail = []
     hoveredEntry = null
     lookEntry = null
     if (!folderItem) return
@@ -195,8 +238,6 @@ Item {
 
   // ---- grid and list
 
-  // ---- grid and list
-
   // Sized from the screen: wide rather than tall, at most about half the
   // screen's height; past that it scrolls. Views build only the cells in
   // sight.
@@ -227,27 +268,82 @@ Item {
     opacity: pop.grow
     transform: Translate { y: (1 - pop.grow) * 20 }
 
+    // The mouse's back button steps back; the cells above take only clicks.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.BackButton
+      onClicked: pop.back()
+    }
+
     Item {
       id: header
       x: card.pad
       y: card.pad
       width: card.width - card.pad * 2
-      height: title.implicitHeight
-      Text {
-        id: title
+      height: path.height
+      // ‹ Folder › Sub › Sub  count: each part but the last leads back to it.
+      Row {
+        id: path
         width: Math.min(implicitWidth, parent.width - openLink.width - Style.spacing.lg)
-        elide: Text.ElideRight
-        text: pop.folder ? pop.folder.name + "  " : ""
-        color: pop.text
-        font.pixelSize: Math.round(pop.fontSize * 1.15)
-        font.bold: true
-      }
-      Text {
-        anchors.left: title.right
-        anchors.baseline: title.baseline
-        text: pop.total > 0 ? String(pop.total) : ""
-        color: pop.muted
-        font.pixelSize: pop.fontSize
+        clip: true
+        spacing: Style.spacing.sm
+        readonly property int crumbMax: Math.round(header.width / 4)
+        Text {
+          visible: pop.nested
+          anchors.verticalCenter: parent.verticalCenter
+          text: "‹"
+          color: backMouse.containsMouse ? Commons.Color.accent : pop.text
+          font.pixelSize: Math.round(pop.fontSize * 1.5)
+          MouseArea {
+            id: backMouse
+            anchors.fill: parent
+            anchors.margins: -Style.spacing.sm
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: pop.back()
+          }
+        }
+        Repeater {
+          model: pop.folder ? [pop.folder.name].concat(pop.trail.map(function(t) { return t.name })) : []
+          delegate: Row {
+            id: crumb
+            required property string modelData
+            required property int index
+            readonly property bool last: index === pop.trail.length
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.sm
+            Text {
+              visible: crumb.index > 0
+              anchors.verticalCenter: parent.verticalCenter
+              text: "›"
+              color: pop.muted
+              font.pixelSize: pop.fontSize
+            }
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, path.crumbMax)
+              elide: Text.ElideMiddle
+              text: crumb.modelData
+              color: crumb.last ? pop.text : crumbMouse.containsMouse ? Commons.Color.accent : pop.muted
+              font.pixelSize: Math.round(pop.fontSize * 1.15)
+              font.bold: crumb.last
+              MouseArea {
+                id: crumbMouse
+                anchors.fill: parent
+                enabled: !crumb.last
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pop.goTo(crumb.index)
+              }
+            }
+          }
+        }
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: pop.total > 0 ? String(pop.total) : ""
+          color: pop.muted
+          font.pixelSize: pop.fontSize
+        }
       }
       Text {
         id: openLink
@@ -274,7 +370,7 @@ Item {
       height: card.viewH
       horizontalAlignment: Text.AlignHCenter
       verticalAlignment: Text.AlignVCenter
-      visible: card.n === 0
+      visible: card.n === 0 && !subLister.running
       text: pop.dock.t("folder.empty")
       color: pop.muted
       font.pixelSize: pop.fontSize

@@ -33,6 +33,8 @@ PanelWindow {
   readonly property int iconSize: Math.round(dock.config.iconSize * Style.fontScale)
   readonly property int iconInset: Style.spacing.md
   readonly property int slotSize: iconSize + iconInset * 2
+  // Between apps in a row, so their icons do not run together.
+  readonly property int iconGap: Style.spacing.md
   readonly property int dockHeight: slotSize + gap * 2
   readonly property int previewHeight: Math.round(200 * Style.fontScale)
   // Room above the dock for the menu, the preview and a folder's contents.
@@ -73,7 +75,7 @@ PanelWindow {
   property bool revealed: false
   // A drag of files is over one of the dock's drop targets.
   property bool dropHover: false
-  readonly property bool busy: window.dropHover || menu.visible || preview.visible || folderPopup.visible || window.dragging || bodyHover.hovered
+  readonly property bool busy: window.dropHover || menu.visible || preview.visible || folderPopup.visible || window.dragging || window.gridDragging || bodyHover.hovered
   readonly property bool shown: !window.fullscreen && (!window.covered || window.revealed || window.busy)
 
   function updateHide() {
@@ -141,6 +143,63 @@ PanelWindow {
     if (item) { window.hovered = item; window.hoveredName = name }
     else if (window.hovered) window.hovered = null
   }
+
+  // ---- folding and the layout under the pointer ---------------------------
+
+  // The folded sections and shelf the pointer opened. They stay open until
+  // the pointer leaves the dock and its popups: folding one on the left of
+  // the pointer would push the dock right, again with every section opened.
+  property var openItems: []
+  function openItem(item) {
+    if (window.openItems.indexOf(item) < 0) window.openItems = window.openItems.concat([item])
+  }
+  function isOpen(item) {
+    return window.openItems.indexOf(item) >= 0
+  }
+
+  // While the pointer is on the dock, the item under it keeps its place on
+  // screen: a section opening or folding grows or shrinks the dock around
+  // it, never moves it (scroll anchoring, as browsers do it). Once the
+  // pointer is gone the dock folds and slides back to the centre at once.
+  property Item anchorItem: null
+  property real anchorAt: 0
+  // 0 keeps the anchor in place, 1 centres the dock; in between, the slide.
+  property real centring: 1
+  NumberAnimation on centring {
+    id: toCentre
+    running: false
+    to: 1
+    duration: Style.duration(220)
+    easing.type: Easing.OutCubic
+  }
+
+  function holdAnchor(item) {
+    toCentre.stop()
+    window.anchorAt = body.x + window.stripX(item)
+    window.anchorItem = item
+    window.centring = 0
+  }
+
+  // Where an item of the strip (or of the sections' row) starts in the body.
+  function stripX(item) {
+    return strip.x + item.x + (item.parent === strip ? 0 : item.parent.x)
+  }
+
+  function pickAnchor(p) {
+    var c = strip.childAt(p.x - strip.x, strip.height / 2)
+    if (c === sectionsRow) c = sectionsRow.childAt(p.x - strip.x - sectionsRow.x, sectionsRow.height / 2)
+    if (c && (c !== window.anchorItem || window.centring > 0)) window.holdAnchor(c)
+  }
+
+  // The pointer is on the dock, or on something it opened.
+  readonly property bool engaged: bodyHover.hovered || preview.visible || menu.visible || folderPopup.visible || window.dragging || window.gridDragging
+  onEngagedChanged: {
+    settle.stop()
+    if (!engaged) settle.restart()
+    // Back mid-slide: stop where the dock is.
+    else if (window.anchorItem && window.centring > 0) window.holdAnchor(window.anchorItem)
+  }
+  Timer { id: settle; interval: 350; onTriggered: { window.openItems = []; toCentre.restart() } }
 
   // ---- workspace preview -------------------------------------------------
 
@@ -226,12 +285,95 @@ PanelWindow {
   function targetAt(at) {
     // Well above the dock: taken off it.
     if (at.y < body.y - window.slotSize) return ""
-    if (window.inside(shelfBox, at)) return "shelf"
+    var item = window.targetItem(at)
+    return item ? item.dropKey : null
+  }
+
+  // The shelf or the section under a point, or null.
+  function targetItem(at) {
+    if (window.inside(shelfBox, at)) return shelfBox
     for (var i = 0; i < sectionRepeater.count; i++) {
       var s = sectionRepeater.itemAt(i)
-      if (window.inside(s, at)) return s.key
+      if (window.inside(s, at)) return s
     }
     return null
+  }
+
+  // How many of a row's first `count` cells have their icon left of the
+  // point: where an app dropped there goes.
+  function slotIndex(cells, count, at) {
+    var n = 0
+    for (var i = 0; i < count; i++) {
+      var c = cells.itemAt(i)
+      if (c && c.mapToItem(window.contentItem, c.centre, 0).x < at.x) n = i + 1
+    }
+    return n
+  }
+
+  // ---- an app dragged in from Omarchy's app launcher ----------------------
+
+  // The launcher keeps the pointer for the whole drag and reports where it
+  // is (Spacedock.gridDragMove). The dock comes up, a folded section or shelf
+  // the app rests on opens (spring-loaded, as Finder's folders do), and room
+  // opens where it would land: before pin dropIndex of dropTarget.
+  property bool gridDragging: false
+  property point gridAt
+  property int dropIndex: -1
+  // Set for the frame the app lands in: the room closes at once as its icon
+  // takes the place.
+  property bool gapSnap: false
+  // The app that just landed, and where: its icon pops in (AppIcon).
+  property string landKey: ""
+  property string landTarget: ""
+
+  function gridMove(at) {
+    window.gridDragging = true
+    window.gridAt = at
+    var item = at.y < body.y - window.slotSize ? null : window.targetItem(at)
+    if (item !== spring.item) {
+      spring.item = item
+      if (item && item.collapsed) spring.restart()
+      else spring.stop()
+    }
+    window.dropTarget = item ? item.dropKey : null
+    window.dropIndex = item ? item.insertIndex(at) : -1
+    // The item under the pointer keeps its place as rooms open around it.
+    if (item) window.pickAnchor(body.mapFromItem(window.contentItem, at.x, at.y))
+  }
+
+  function gridEnd() {
+    if (!window.gridDragging) return
+    spring.stop()
+    spring.item = null
+    window.gridDragging = false
+    window.dropTarget = null
+    window.dropIndex = -1
+  }
+
+  function gridDrop(at, key) {
+    // Where the room stands, as the user sees it, even if the dock moved under
+    // a still pointer since.
+    if (!window.gridDragging) window.gridMove(at)
+    var target = window.dropTarget
+    var index = window.dropIndex
+    window.gapSnap = true
+    window.gridEnd()
+    if (target) {
+      window.landKey = key
+      window.landTarget = target
+      window.dock.pin(key, target, index)
+    }
+    Qt.callLater(function() { window.gapSnap = false; window.landKey = "" })
+  }
+
+  Timer {
+    id: spring
+    property Item item: null
+    interval: 400
+    onTriggered: {
+      window.openItem(item)
+      window.dropIndex = item.insertIndex(window.gridAt)
+    }
   }
 
   // ---- menu ---------------------------------------------------------------
@@ -327,7 +469,9 @@ PanelWindow {
 
   Rectangle {
     id: body
-    anchors.horizontalCenter: parent.horizontalCenter
+    readonly property real centredX: (window.width - width) / 2
+    readonly property real anchoredX: window.anchorItem ? window.anchorAt - window.stripX(window.anchorItem) : centredX
+    x: Math.max(0, Math.min(window.width - width, Math.round(anchoredX + (centredX - anchoredX) * window.centring)))
     y: window.shown ? window.height - height - window.gap : window.height + 2
     width: strip.width + window.gap * 2
     height: window.slotSize + window.gap * 2
@@ -337,7 +481,10 @@ PanelWindow {
     border.color: Style.normalBorderColor
     opacity: window.fullscreen ? 0 : 1
 
-    HoverHandler { id: bodyHover }
+    HoverHandler {
+      id: bodyHover
+      onPointChanged: if (hovered) window.pickAnchor(point.position)
+    }
 
     // A right click on the dock's empty space: the settings, also there when
     // the apps button is hidden.
@@ -361,7 +508,8 @@ PanelWindow {
       onDropped: window.dropHover = false
     }
 
-    Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+    // No animation of its own: it follows its sections' frame by frame, so
+    // the edges, the centring and the icons move as one.
     Behavior on y { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
     Row {
@@ -411,14 +559,16 @@ PanelWindow {
 
       Divider { visible: appsButton.visible && shelfBox.visible }
 
-      // The shelf: apps that open on the workspace in front.
       // The shelf: apps that open on the workspace in front. Folded, it is a
       // stack (running apps on top) that opens while the pointer rests on
       // it, a drag is on, or one of its apps has the menu open.
       Rectangle {
         id: shelfBox
-        visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.dragging)
-        readonly property bool collapsed: window.dock.config.shelfCollapse && !shelfOpen.hovering
+        visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.dragging || window.gridDragging)
+        readonly property string dropKey: "shelf"
+        readonly property int gapIndex: window.dropTarget === "shelf" && window.gridDragging && !collapsed ? window.dropIndex : -1
+        function insertIndex(at) { return collapsed ? -1 : window.slotIndex(shelfCells, shelfKeys.count, at) }
+        readonly property bool collapsed: window.dock.config.shelfCollapse && !window.isOpen(shelfBox)
           && !window.dragging && !(menu.visible && window.menuWs === -1) && window.dock.shelf.length > 1
         readonly property var stackItems: window.dock.shelf.filter(function(i) { return i.windows.length > 0 })
           .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
@@ -430,37 +580,56 @@ PanelWindow {
         border.color: Commons.Color.accent
 
         HoverHandler {
-          id: shelfOpen
-          property bool hovering: false
-          onHoveredChanged: {
-            if (hovered) shelfTimer.restart()
-            else { shelfTimer.stop(); hovering = false }
-          }
+          onHoveredChanged: if (hovered) shelfTimer.restart(); else shelfTimer.stop()
         }
-        Timer { id: shelfTimer; interval: 450; onTriggered: shelfOpen.hovering = true }
+        Timer { id: shelfTimer; interval: 450; onTriggered: window.openItem(shelfBox) }
 
         Item {
           id: shelfContent
           height: parent.height
           clip: true
-          width: shelfBox.collapsed ? shelfStack.width : shelfRow.implicitWidth
-          Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+          // As in a section: only the folding animates here.
+          property real unfold: shelfBox.collapsed ? 0 : 1
+          Behavior on unfold { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+          width: Math.round(shelfStack.width + (shelfRow.implicitWidth - shelfStack.width) * unfold)
 
           Row {
             id: shelfRow
+            spacing: window.iconGap
             // Folded, the icons under the stack take no hover or clicks.
             enabled: !shelfBox.collapsed
             opacity: shelfBox.collapsed ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
             Repeater {
+              id: shelfCells
               model: shelfKeys
-              delegate: AppIcon {
-                dockWindow: window
-                item: window.shelfByKey[key] || null
-                ws: -1
-                onActivated: if (item) window.dock.activateOnShelf(item)
-                onMenuRequested: if (item) window.openMenu(this, item, -1)
+              delegate: Row {
+                id: shelfCell
+                required property string key
+                required property int index
+                readonly property real centre: shelfIcon.x + shelfIcon.width / 2
+                DropGap { dockWindow: window; open: shelfCell.index === shelfBox.gapIndex }
+                AppIcon {
+                  id: shelfIcon
+                  dockWindow: window
+                  key: shelfCell.key
+                  item: window.shelfByKey[shelfCell.key] || null
+                  ws: -1
+                  onActivated: if (item) window.dock.activateOnShelf(item)
+                  onMenuRequested: if (item) window.openMenu(this, item, -1)
+                }
+                DropGap {
+                  dockWindow: window
+                  trailing: true
+                  open: shelfCell.index === shelfKeys.count - 1 && shelfBox.gapIndex === shelfKeys.count
+                }
               }
+            }
+            DropGap {
+              visible: shelfKeys.count === 0
+              dockWindow: window
+              alone: true
+              open: shelfBox.gapIndex === 0
             }
           }
 
@@ -475,7 +644,7 @@ PanelWindow {
             enabled: shelfBox.collapsed
             opacity: shelfBox.collapsed ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
-            onClicked: shelfOpen.hovering = true
+            onClicked: window.openItem(shelfBox)
           }
         }
       }
@@ -483,6 +652,7 @@ PanelWindow {
       Divider { visible: appsButton.visible || shelfBox.visible }
 
       Row {
+        id: sectionsRow
         spacing: Style.spacing.xs
         Repeater {
           id: sectionRepeater
@@ -552,8 +722,10 @@ PanelWindow {
     id: preview
     dockWindow: window
     section: window.previewSection
-    readonly property point at: section ? section.mapToItem(window.contentItem, section.width / 2, 0) : Qt.point(0, 0)
-    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - width / 2)))
+    // Over its section as it will be once open: the section opens from its
+    // left edge, which stays put under the pointer.
+    readonly property real atX: section ? body.x + window.stripX(section) + section.openWidth / 2 : 0
+    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(atX - width / 2)))
     y: body.y - height - window.gap
     z: 5
   }

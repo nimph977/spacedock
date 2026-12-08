@@ -74,6 +74,10 @@ function normalizeConfig(raw) {
     shelf: c.shelf !== false,
     shelfCollapse: c.shelfCollapse !== false,
     collapse: c.collapse !== false,
+    // Workspaces 1-5 (as on Omarchy's bar) get a section even when empty.
+    defaultSpaces: c.defaultSpaces !== false,
+    // A section with one app folds too; off, that app shows full size.
+    collapseSingle: c.collapseSingle === true,
     previews: c.previews !== false,
     pins: pins,
     labels: labels,
@@ -87,21 +91,30 @@ function pinTarget(pins, key) {
   return ""
 }
 
-// Pins with key moved to the end of target ("" unpins it).
-function placePin(pins, key, target) {
+// Pins with key moved into target ("" unpins it): before the pin at index
+// `at` of target as it is now, or at the end when at is missing or -1.
+function placePin(pins, key, target, at) {
+  var before = pins[target] || []
+  var to = at >= 0 && at < before.length ? at : before.length
+  if (before.indexOf(key) >= 0 && before.indexOf(key) < to) to--
   var next = {}
   for (var t in pins) {
     var list = pins[t].filter(function(k) { return k !== key })
     if (list.length) next[t] = list
   }
-  if (target) next[target] = (next[target] || []).concat([key])
+  if (target) {
+    var list = (next[target] || []).slice()
+    list.splice(to, 0, key)
+    next[target] = list
+  }
   return next
 }
 
-// Workspaces that get a section: those with pins or windows, and the active
-// one, in number order.
-function spaceIds(pins, windows, activeWs) {
+// Workspaces that get a section: those with pins or windows, the active one
+// and the first `base` (Omarchy's default ones), in number order.
+function spaceIds(pins, windows, activeWs, base) {
   var ids = {}
+  for (var i = 1; i <= (base || 0); i++) ids[i] = true
   for (var t in pins) if (t !== SHELF) ids[t] = true
   windows.forEach(function(w) { if (w.ws >= 1) ids[w.ws] = true })
   if (activeWs >= 1) ids[activeWs] = true
@@ -110,8 +123,8 @@ function spaceIds(pins, windows, activeWs) {
 
 // A section: its pins first, in pin order, then apps running there unpinned,
 // in window order. Each item carries its windows on that workspace.
-function buildSections(pins, windows, activeWs) {
-  return spaceIds(pins, windows, activeWs).map(function(id) {
+function buildSections(pins, windows, activeWs, base) {
+  return spaceIds(pins, windows, activeWs, base).map(function(id) {
     var here = windows.filter(function(w) { return w.ws === id })
     var keys = (pins[String(id)] || []).slice()
     here.forEach(function(w) { if (keys.indexOf(w.key) < 0) keys.push(w.key) })
@@ -160,8 +173,16 @@ var FOLDER_VIEWS = ["auto", "fan", "grid", "list"]
 var FOLDER_DISPLAYS = ["folder", "stack"]
 // The fan shows at most this many; "auto" fans a folder that fits.
 var FAN_MAX = 10
+// The most entries a folder popup shows; the rest are in the file manager.
+var SHOWN_MAX = 120
 
-// A folder's entries from `find -printf "%y\t%T@\t%C@\t%B@\t%s\t%f\n"`.
+// Lists a folder's entries for parseListing, symlinks followed, hidden ones left out.
+function listCommand(dir) {
+  return ["find", "-L", dir, "-mindepth", "1", "-maxdepth", "1", "-not", "-name", ".*",
+    "-printf", "%y\t%T@\t%C@\t%B@\t%s\t%f\n"]
+}
+
+// A folder's entries from listCommand's output.
 // The change time stands for "added": moving a file in sets it.
 // shortcut: a name with a newline in it is cut in two; list with \0 if that matters.
 function parseListing(text, dir) {
@@ -203,24 +224,32 @@ function sortEntries(list, sort) {
   return out.sort(function(a, b) { return b[key] - a[key] || byName(a, b) })
 }
 
-function folderView(view, count) {
+// Inside a subfolder a fan has no room for the way back: it shows as a grid.
+function folderView(view, count, nested) {
+  if (nested && view !== "list") return "grid"
   if (view !== "auto") return view
   return count <= FAN_MAX ? "fan" : "grid"
 }
 
 var PICTURES = ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp"]
+var RAW_PICTURES = ["heic", "heif", "avif", "jxl", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"]
+var VIDEOS = ["mp4", "mkv", "webm", "mov", "avi"]
 
-// Whether the file itself can stand as its icon (small enough to decode).
-function isPicture(entry) {
-  return !entry.dir && PICTURES.indexOf(entry.ext) >= 0 && entry.size < 30000000
+// How scripts/thumbs.sh makes a file's thumbnail: "image" (vips, which also
+// reads PDFs), "video", or "" for none.
+function thumbKind(entry) {
+  if (entry.dir) return ""
+  if (PICTURES.indexOf(entry.ext) >= 0 || RAW_PICTURES.indexOf(entry.ext) >= 0 || entry.ext === "pdf") return "image"
+  if (VIDEOS.indexOf(entry.ext) >= 0) return "video"
+  return ""
 }
 
 // A freedesktop icon name for an entry.
 function fileIcon(entry) {
   if (entry.dir) return "folder"
   var e = entry.ext
-  if (PICTURES.indexOf(e) >= 0 || ["heic", "avif", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"].indexOf(e) >= 0) return "image-x-generic"
-  if (["mp4", "mkv", "webm", "mov", "avi"].indexOf(e) >= 0) return "video-x-generic"
+  if (PICTURES.indexOf(e) >= 0 || RAW_PICTURES.indexOf(e) >= 0) return "image-x-generic"
+  if (VIDEOS.indexOf(e) >= 0) return "video-x-generic"
   if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio-x-generic"
   if (["pdf", "epub"].indexOf(e) >= 0) return "x-office-document"
   if (["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml"].indexOf(e) >= 0) return "text-x-script"
@@ -340,18 +369,21 @@ function monitorArea(monitor) {
 // Windows of a workspace placed in a box of boxW x boxH that stands for the
 // monitor: [{ address, x, y, width, height, z }], the most recently focused
 // on top. Windows without a known place are left out.
-function previewLayout(windows, area, boxW, boxH) {
+// Each tile gives up `inset` on every side: scaled down, the gaps between
+// windows are under a pixel and the tiles would run together.
+function previewLayout(windows, area, boxW, boxH, inset) {
   var sx = boxW / area.width
   var sy = boxH / area.height
+  var g = inset || 0
   return windows.filter(function(w) {
     return w.at && w.size && w.size[0] > 0 && w.size[1] > 0
   }).map(function(w) {
     return {
       address: w.address,
-      x: Math.round((w.at[0] - area.x) * sx),
-      y: Math.round((w.at[1] - area.y) * sy),
-      width: Math.max(1, Math.round(w.size[0] * sx)),
-      height: Math.max(1, Math.round(w.size[1] * sy)),
+      x: Math.round((w.at[0] - area.x) * sx) + g,
+      y: Math.round((w.at[1] - area.y) * sy) + g,
+      width: Math.max(1, Math.round(w.size[0] * sx) - g * 2),
+      height: Math.max(1, Math.round(w.size[1] * sy) - g * 2),
       z: -(w.focusHistory >= 0 ? w.focusHistory : 99)
     }
   })
@@ -418,6 +450,6 @@ if (typeof module !== "undefined") module.exports = {
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
-  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, fileIcon: fileIcon, isPicture: isPicture, previewLayout: previewLayout, agentWindows: agentWindows,
+  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, fileIcon: fileIcon, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
 }
