@@ -23,24 +23,46 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   forward (again: the next one), or goes to that workspace and starts it there.
 - **Workspace as a set.** Clicking the label of a workspace where nothing runs
   goes there and starts all of its pinned apps.
-- **Shelf.** Apps that open on whatever workspace is in front.
+- **Shelf.** Apps that open on whatever workspace is in front. It folds into
+  a stack like the other sections and opens on hover (or stays open).
 - **Drag** an app onto a section to pin it there: its windows from the section
   it came from move along. Onto the shelf to pin it there; off the dock to
   unpin it. Right-click for the same, and to close an app's windows.
 - **Collapse.** Sections other than the one in front fold into a small stack
   and open out when you rest the pointer on them or go to the workspace.
-- The **menu** button opens the Omarchy menu; **folders** open in the file
-  manager.
+- The **apps button** opens the Omarchy menu or Omarchy's app launcher, or
+  is hidden.
+- **Folders** show their contents as macOS's dock does: a fan of the newest
+  files, a grid or a list; right-click to sort them (date added, modified,
+  created, name, kind) and to show the folder as its icon or as a stack of
+  its newest files. Drag a file out onto an app's window, a folder or an
+  app on the dock.
+- **Quick Look.** Space over a file in a folder shows it; Space or Escape
+  closes it.
+- **Drop files** on an app that opens their types to open them with it, or
+  on a folder to copy them in.
+- **Appearance**: background, opacity, blur, border, corners, icon size,
+  hover effect (grow, lift, glow), an icon set for the dock alone or the
+  Theme's (Omarchy's menu, Look > Icons), and apps asking for attention
+  bounce or pulse.
+- **Auto-hide**: always, or smart (only while a window reaches under the
+  dock); the bottom edge brings it back.
 - **Previews.** Rest the pointer on another workspace to see it live; click
   a window to jump to it.
 - **Agent badges.** A terminal running a coding agent shows whether it works,
   waits for you, or is done (see [Agent badges](#agent-badges)).
-- **Settings** (right-click the menu button, or
-  `omarchy-shell spacedock settings`): the switches, workspace labels,
-  folders and About.
+- **Settings** (right-click the apps button or the dock's empty space, or
+  `omarchy-shell spacedock settings`): pages for appearance, icons,
+  behavior, layout, workspace labels, folders and About.
 - **Your language**: follows Omarchy's display language (English, Polish).
 
 ![The settings panel in Polish](docs/screenshots/settings-pl.png)
+
+![A folder as a fan of its newest files](docs/screenshots/folder-fan.png)
+
+![A folder as a grid](docs/screenshots/folder-grid.png)
+
+![Quick Look over a folder's grid](docs/screenshots/quick-look.png)
 
 ![A live preview of workspace 5 above its section](docs/screenshots/preview.png)
 
@@ -57,13 +79,20 @@ writes the same file:
   "collapse": true,
   "pins": { "shelf": ["zen"], "3": ["org.mozilla.Thunderbird", "mattermost-desktop"] },
   "labels": { "3": "✉" },
-  "folders": [{ "path": "~/Downloads", "name": "Downloads", "icon": "folder-download" }]
+  "folders": [{ "path": "~/Downloads", "name": "Downloads", "icon": "folder-download",
+                "sort": "added", "view": "auto", "display": "stack" }],
+  "autohide": "smart",
+  "background": "theme", "opacity": 85, "blur": true, "radius": 12,
+  "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid"
 }
 ```
 
 Pins are desktop ids. `shelf: false` hides the shelf (its pins are kept),
 `collapse: false` shows every section open. `labels` replaces a workspace's
-number (up to 4 characters). Folder icons are Adwaita `places` names.
+number (up to 4 characters). Folder icons are Adwaita `places` names; a
+folder's `sort` is `added`, `modified`, `created`, `name` or `kind`, its
+`view` `auto`, `fan`, `grid` or `list`, its `display` `folder` or `stack`.
+Everything else has a row in the settings.
 
 ## Install
 
