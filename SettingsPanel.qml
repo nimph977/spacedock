@@ -23,6 +23,7 @@ PanelWindow {
     target: panel.dock
     function onSettingsOpenChanged() {
       if (!panel.dock.settingsOpen) return
+      panel.dock.refreshOmarchyDock()
       var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
       var list = Quickshell.screens
       panel.openedOn = list.find(function(s) { return s.name === name }) || list[0] || null
@@ -242,11 +243,25 @@ PanelWindow {
             checked: panel.config.previews
             onToggled: panel.dock.setOption("previews", !panel.config.previews)
           }
+          SwitchRow {
+            visible: panel.dock.omarchyDockVisibility !== ""
+            label: panel.t("settings.omarchyDock")
+            hint: panel.t("settings.omarchyDockHint")
+            checked: panel.dock.omarchyDockVisibility !== "off"
+            onToggled: panel.dock.setOmarchyDock(panel.dock.omarchyDockVisibility === "off")
+          }
         }
 
         // ---- layout
         Page {
           name: "layout"
+          ChoiceRow {
+            label: panel.t("settings.menuButton")
+            hint: panel.t("settings.menuButtonHint")
+            value: panel.config.menuButton
+            options: ["menu", "grid", "hidden"]
+            onPicked: function(v) { panel.dock.setOption("menuButton", v) }
+          }
           SwitchRow {
             label: panel.t("settings.shelf")
             hint: panel.t("settings.shelfHint")

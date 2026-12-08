@@ -14,8 +14,10 @@ Item {
   property var folderItem: null
   readonly property var dock: dockWindow.dock
   readonly property var folder: folderItem ? folderItem.folder : null
-  // shortcut: shows the first 200 entries; page or virtualise if folders get huge.
-  readonly property var entries: folderItem ? folderItem.entries.slice(0, 200) : []
+  // The first SHOWN entries; past them a link leads to the file manager.
+  readonly property int shownMax: 120
+  readonly property int total: folderItem ? folderItem.entries.length : 0
+  readonly property var entries: folderItem ? folderItem.entries.slice(0, shownMax) : []
   readonly property string view: folder ? Model.folderView(folder.view, entries.length) : "grid"
   // Room above the dock.
   property real maxHeight: 600
@@ -152,14 +154,11 @@ Item {
           Item {
             width: fan.icon
             height: fan.icon
-            Image {
+            FileThumb {
               anchors.fill: parent
               visible: !blade.more
-              sourceSize.width: 128
-              sourceSize.height: 128
-              fillMode: Image.PreserveAspectFit
-              asynchronous: true
-              source: blade.entry ? pop.dock.fileIconSource(blade.entry) : ""
+              entry: blade.entry
+              dock: pop.dock
               scale: bladeMouse.containsMouse ? 1.08 : 1
               Behavior on scale { NumberAnimation { duration: Style.duration(100) } }
             }
@@ -196,16 +195,31 @@ Item {
 
   // ---- grid and list
 
+  // ---- grid and list
+
+  // Sized from the screen: wide rather than tall, at most about half the
+  // screen's height; past that it scrolls. Views build only the cells in
+  // sight.
   Rectangle {
     id: card
     visible: pop.view !== "fan"
     readonly property bool grid: pop.view === "grid"
-    readonly property int cell: Math.round(pop.dockWindow.iconSize * 2.5)
-    readonly property int cols: Math.max(3, Math.min(7, Math.ceil(Math.sqrt(pop.entries.length * 1.6))))
-    readonly property int rowH: Math.round(pop.dockWindow.iconSize * 0.95)
     readonly property int pad: Style.spacing.lg
-    width: (grid ? cols * cell : Math.round(pop.fontSize * 26)) + pad * 2
-    height: Math.min(pop.maxHeight, header.height + list.contentHeight + pad * 3)
+    readonly property int cell: Math.round(pop.dockWindow.iconSize * 2.5)
+    readonly property int cellH: Math.round(cell * 1.08)
+    readonly property int rowH: Math.round(pop.dockWindow.iconSize * 0.95)
+    readonly property real screenH: pop.dockWindow.screen ? pop.dockWindow.screen.height : 1080
+    readonly property real maxW: Math.min(pop.dockWindow.width * 0.62, 1600)
+    // Room for the views: what is left of half the screen after the frame.
+    readonly property real roomH: Math.min(pop.maxHeight, screenH * 0.5) - header.height - footer.height - pad * 3
+    readonly property int n: pop.entries.length
+    readonly property int cols: Math.max(4, Math.min(12, Math.floor((maxW - pad * 2) / cell), Math.ceil(Math.sqrt(n * 2.6))))
+    readonly property int rows: Math.max(1, Math.ceil(n / cols))
+    readonly property int shownRows: Math.max(1, Math.min(rows, Math.floor(roomH / cellH)))
+    readonly property int shownLines: Math.max(1, Math.min(n, Math.floor(roomH / rowH)))
+    readonly property real viewH: n === 0 ? rowH * 2 : grid ? shownRows * cellH : shownLines * rowH
+    width: (grid ? cols * cell : Math.round(pop.fontSize * 30)) + pad * 2
+    height: header.height + viewH + footer.height + pad * 3
     radius: Math.max(Style.cornerRadius, 12)
     color: Commons.Color.popups.background
     border.width: Style.normalBorderWidth
@@ -221,12 +235,22 @@ Item {
       height: title.implicitHeight
       Text {
         id: title
-        text: pop.folder ? pop.folder.name : ""
+        width: Math.min(implicitWidth, parent.width - openLink.width - Style.spacing.lg)
+        elide: Text.ElideRight
+        text: pop.folder ? pop.folder.name + "  " : ""
         color: pop.text
         font.pixelSize: Math.round(pop.fontSize * 1.15)
         font.bold: true
       }
       Text {
+        anchors.left: title.right
+        anchors.baseline: title.baseline
+        text: pop.total > 0 ? String(pop.total) : ""
+        color: pop.muted
+        font.pixelSize: pop.fontSize
+      }
+      Text {
+        id: openLink
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         text: pop.dock.t("folder.openInFiles") + " ↗"
@@ -244,132 +268,171 @@ Item {
     }
 
     Text {
-      anchors.centerIn: list
-      visible: pop.entries.length === 0
+      x: card.pad
+      y: header.y + header.height + card.pad
+      width: card.width - card.pad * 2
+      height: card.viewH
+      horizontalAlignment: Text.AlignHCenter
+      verticalAlignment: Text.AlignVCenter
+      visible: card.n === 0
       text: pop.dock.t("folder.empty")
       color: pop.muted
       font.pixelSize: pop.fontSize
     }
 
-    Flickable {
-      id: list
+    GridView {
+      id: gridView
+      visible: card.grid
+      x: card.pad
+      y: header.y + header.height + card.pad
+      width: card.cols * card.cell
+      height: card.viewH
+      cellWidth: card.cell
+      cellHeight: card.cellH
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      cacheBuffer: card.cellH * 2
+      model: card.visible && card.grid ? pop.entries : []
+      delegate: Rectangle {
+        id: cellBox
+        required property var modelData
+        width: card.cell
+        height: card.cellH
+        radius: Math.max(Style.cornerRadius, 8)
+        color: cellMouse.containsMouse ? Style.hoverFill : "transparent"
+        FileThumb {
+          id: cellIcon
+          entry: cellBox.modelData
+          dock: pop.dock
+          anchors.horizontalCenter: parent.horizontalCenter
+          y: Style.spacing.sm
+          width: Math.round(pop.dockWindow.iconSize * 1.4)
+          height: width
+        }
+        Text {
+          anchors.top: cellIcon.bottom
+          anchors.topMargin: Style.spacing.xs
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: parent.width - Style.spacing.sm * 2
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.WrapAnywhere
+          maximumLineCount: 2
+          elide: Text.ElideRight
+          text: cellBox.modelData.name
+          color: pop.text
+          font.pixelSize: Math.round(pop.fontSize * 0.9)
+        }
+        MouseArea {
+          id: cellMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: pop.hover(cellBox.modelData, containsMouse)
+          onClicked: pop.open(cellBox.modelData)
+          Drag.dragType: Drag.Automatic
+          Drag.supportedActions: Qt.CopyAction
+          Drag.mimeData: ({ "text/uri-list": pop.fileUrl(cellBox.modelData.path) + "\r\n" })
+          Drag.imageSource: pop.dock.fileIconSource(cellBox.modelData)
+          Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
+          Drag.active: cellDrag.active
+          Drag.onDragFinished: pop.dragEnded()
+          DragOut { id: cellDrag; entry: cellBox.modelData }
+        }
+      }
+    }
+
+    ListView {
+      id: listView
+      visible: !card.grid
       x: card.pad
       y: header.y + header.height + card.pad
       width: card.width - card.pad * 2
-      height: card.height - y - card.pad
-      contentHeight: card.grid ? gridBox.height : listBox.height
+      height: card.viewH
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-
-      Grid {
-        id: gridBox
-        visible: card.grid
-        columns: card.cols
-        Repeater {
-          model: card.visible && card.grid ? pop.entries : []
-          delegate: Rectangle {
-            required property var modelData
-            width: card.cell
-            height: Math.round(card.cell * 1.05)
-            radius: Math.max(Style.cornerRadius, 8)
-            color: cellMouse.containsMouse ? Style.hoverFill : "transparent"
-            Image {
-              id: cellIcon
-              anchors.horizontalCenter: parent.horizontalCenter
-              y: Style.spacing.sm
-              width: Math.round(pop.dockWindow.iconSize * 1.4)
-              height: width
-              sourceSize.width: 128
-              sourceSize.height: 128
-              fillMode: Image.PreserveAspectFit
-              asynchronous: true
-              source: pop.dock.fileIconSource(modelData)
-            }
-            Text {
-              anchors.top: cellIcon.bottom
-              anchors.topMargin: Style.spacing.xs
-              anchors.horizontalCenter: parent.horizontalCenter
-              width: parent.width - Style.spacing.sm * 2
-              horizontalAlignment: Text.AlignHCenter
-              wrapMode: Text.WrapAnywhere
-              maximumLineCount: 2
-              elide: Text.ElideRight
-              text: modelData.name
-              color: pop.text
-              font.pixelSize: Math.round(pop.fontSize * 0.9)
-            }
-            MouseArea {
-              id: cellMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onContainsMouseChanged: pop.hover(modelData, containsMouse)
-              onClicked: pop.open(modelData)
-              Drag.dragType: Drag.Automatic
-              Drag.supportedActions: Qt.CopyAction
-              Drag.mimeData: ({ "text/uri-list": pop.fileUrl(modelData.path) + "\r\n" })
-              Drag.imageSource: pop.dock.fileIconSource(modelData)
-              Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
-              Drag.active: cellMouseDrag.active
-              Drag.onDragFinished: pop.dragEnded()
-              DragOut { id: cellMouseDrag; entry: modelData }
-            }
-          }
+      cacheBuffer: card.rowH * 4
+      model: card.visible && !card.grid ? pop.entries : []
+      delegate: Rectangle {
+        id: rowBox
+        required property var modelData
+        width: listView.width
+        height: card.rowH
+        radius: Math.max(Style.cornerRadius, 6)
+        color: rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
+        FileThumb {
+          id: rowIcon
+          entry: rowBox.modelData
+          dock: pop.dock
+          x: Style.spacing.sm
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.round(card.rowH * 0.75)
+          height: width
+          sourceSize.width: 64
+          sourceSize.height: 64
+        }
+        Text {
+          anchors.left: rowIcon.right
+          anchors.leftMargin: Style.spacing.md
+          anchors.right: parent.right
+          anchors.rightMargin: Style.spacing.sm
+          anchors.verticalCenter: parent.verticalCenter
+          elide: Text.ElideMiddle
+          text: rowBox.modelData.name
+          color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : pop.text
+          font.pixelSize: pop.fontSize
+        }
+        MouseArea {
+          id: rowMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onContainsMouseChanged: pop.hover(rowBox.modelData, containsMouse)
+          onClicked: pop.open(rowBox.modelData)
+          Drag.dragType: Drag.Automatic
+          Drag.supportedActions: Qt.CopyAction
+          Drag.mimeData: ({ "text/uri-list": pop.fileUrl(rowBox.modelData.path) + "\r\n" })
+          Drag.imageSource: pop.dock.fileIconSource(rowBox.modelData)
+          Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
+          Drag.active: rowDrag.active
+          Drag.onDragFinished: pop.dragEnded()
+          DragOut { id: rowDrag; entry: rowBox.modelData }
         }
       }
+    }
 
-      Column {
-        id: listBox
-        visible: !card.grid
-        width: list.width
-        Repeater {
-          model: card.visible && !card.grid ? pop.entries : []
-          delegate: Rectangle {
-            required property var modelData
-            width: listBox.width
-            height: card.rowH
-            radius: Math.max(Style.cornerRadius, 6)
-            color: rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
-            Image {
-              id: rowIcon
-              x: Style.spacing.sm
-              anchors.verticalCenter: parent.verticalCenter
-              width: Math.round(card.rowH * 0.75)
-              height: width
-              sourceSize.width: 64
-              sourceSize.height: 64
-              fillMode: Image.PreserveAspectFit
-              asynchronous: true
-              source: pop.dock.fileIconSource(modelData)
-            }
-            Text {
-              anchors.left: rowIcon.right
-              anchors.leftMargin: Style.spacing.md
-              anchors.right: parent.right
-              anchors.rightMargin: Style.spacing.sm
-              anchors.verticalCenter: parent.verticalCenter
-              elide: Text.ElideMiddle
-              text: modelData.name
-              color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : pop.text
-              font.pixelSize: pop.fontSize
-            }
-            MouseArea {
-              id: rowMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onContainsMouseChanged: pop.hover(modelData, containsMouse)
-              onClicked: pop.open(modelData)
-              Drag.dragType: Drag.Automatic
-              Drag.supportedActions: Qt.CopyAction
-              Drag.mimeData: ({ "text/uri-list": pop.fileUrl(modelData.path) + "\r\n" })
-              Drag.imageSource: pop.dock.fileIconSource(modelData)
-              Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
-              Drag.active: rowMouseDrag.active
-              Drag.onDragFinished: pop.dragEnded()
-              DragOut { id: rowMouseDrag; entry: modelData }
-            }
-          }
+    // A thin bar while the view scrolls.
+    Rectangle {
+      readonly property var view: card.grid ? gridView : listView
+      visible: view.contentHeight > view.height + 1
+      x: card.width - card.pad / 2 - width / 2
+      y: view.y + view.height * view.visibleArea.yPosition
+      width: 3
+      height: Math.max(12, view.height * view.visibleArea.heightRatio)
+      radius: 1.5
+      color: Util.alpha(pop.text, 0.3)
+    }
+
+    // More than the popup shows: the rest is in the file manager.
+    Item {
+      id: footer
+      x: card.pad
+      y: header.y + header.height + card.pad + card.viewH + (height > 0 ? card.pad : 0)
+      width: card.width - card.pad * 2
+      height: pop.total > pop.entries.length ? moreText.implicitHeight : 0
+      visible: height > 0
+      Text {
+        id: moreText
+        anchors.horizontalCenter: parent.horizontalCenter
+        text: pop.dock.t("folder.showAll", pop.total)
+        color: Commons.Color.accent
+        font.pixelSize: pop.fontSize
+        font.underline: moreMouse.containsMouse
+        MouseArea {
+          id: moreMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: pop.openFolder()
         }
       }
     }

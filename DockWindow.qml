@@ -130,7 +130,8 @@ PanelWindow {
     function onSectionsChanged() { window.syncModels() }
     function onShelfChanged() { window.syncModels() }
   }
-  Component.onCompleted: syncModels()
+  Component.onCompleted: { syncModels(); dock.registerDock(window, screen ? screen.name : "", true) }
+  Component.onDestruction: dock.registerDock(window, screen ? screen.name : "", false)
 
   // ---- name above the hovered icon ---------------------------------------
 
@@ -337,6 +338,21 @@ PanelWindow {
     opacity: window.fullscreen ? 0 : 1
 
     HoverHandler { id: bodyHover }
+
+    // A right click on the dock's empty space: the settings, also there when
+    // the apps button is hidden.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.RightButton
+      onClicked: function(event) {
+        window.hovered = null
+        window.menuEntries = [{ text: window.dock.t("menu.settings"), run: function() { window.dock.settingsOpen = true } }]
+        window.menuWs = 0
+        menuSpot.x = event.x
+        window.menuAnchor = menuSpot
+      }
+      Item { id: menuSpot; width: 1; height: 1 }
+    }
     DropArea {
       anchors.fill: parent
       // Taken, so it hears the drag leave; the icons above it take drops.
@@ -356,6 +372,8 @@ PanelWindow {
 
       // The Omarchy menu, drawn as Omarchy's dock draws its apps button.
       Item {
+        id: appsButton
+        visible: window.dock.config.menuButton !== "hidden"
         width: window.slotSize
         height: window.slotSize
         Grid {
@@ -383,7 +401,7 @@ PanelWindow {
           cursorShape: Qt.PointingHandCursor
           acceptedButtons: Qt.LeftButton | Qt.RightButton
           onClicked: function(event) {
-            if (event.button === Qt.LeftButton) { window.dock.openMenu(); return }
+            if (event.button === Qt.LeftButton) { window.dock.openApps(); return }
             window.hovered = null
             window.menuEntries = [{ text: window.dock.t("menu.settings"), run: function() { window.dock.settingsOpen = true } }]
             window.menuAnchor = parent
@@ -391,7 +409,7 @@ PanelWindow {
         }
       }
 
-      Divider { visible: shelfBox.visible }
+      Divider { visible: appsButton.visible && shelfBox.visible }
 
       // The shelf: apps that open on the workspace in front.
       // The shelf: apps that open on the workspace in front. Folded, it is a
@@ -462,7 +480,7 @@ PanelWindow {
         }
       }
 
-      Divider {}
+      Divider { visible: appsButton.visible || shelfBox.visible }
 
       Row {
         spacing: Style.spacing.xs

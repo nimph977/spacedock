@@ -16,7 +16,9 @@ Item {
   property string omarchyPath: ""
   property var manifest: null
 
-  readonly property var appLibrary: shell ? shell.appLibrary : null
+  // The shell's app library when it hands one over, else Omarchy's own
+  // loaded by the grid host.
+  readonly property var appLibrary: shell && shell.appLibrary ? shell.appLibrary : appGrid.library
   readonly property string version: manifest && manifest.version ? manifest.version : ""
 
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/spacedock.json"
@@ -297,6 +299,36 @@ Item {
     Quickshell.execDetached(["omarchy-menu", "toggle", "root"])
   }
 
+  // The apps button: the menu or Omarchy's app launcher, as set.
+  function openApps() {
+    if (root.config.menuButton === "grid") appGrid.toggle()
+    else root.openMenu()
+  }
+
+  AppGridHost {
+    id: appGrid
+    dock: root
+    omarchyPath: root.omarchyPath
+  }
+
+  // Docks by screen name, for drops from the app grid.
+  property var dockWindows: ({})
+  function registerDock(w, name, on) {
+    var next = Object.assign({}, root.dockWindows)
+    if (on) next[name] = w
+    else if (next[name] === w) delete next[name]
+    root.dockWindows = next
+  }
+
+  // An app dropped from the grid (screen-local point) is pinned where it
+  // lands on that screen's dock: a section, the shelf, else not at all.
+  function dropFromGrid(screen, x, y, key) {
+    var w = root.dockWindows[screen ? String(screen.name || "") : ""]
+    if (!w || !key) return
+    var target = w.targetAt(Qt.point(x, y - (screen.height - w.height)))
+    if (target) root.pin(key, target)
+  }
+
   function expandPath(path) {
     return String(path).replace(/^~(?=\/|$)/, Quickshell.env("HOME"))
   }
@@ -305,10 +337,53 @@ Item {
     Quickshell.execDetached(["xdg-open", root.expandPath(folder.path)])
   }
 
-  // The picture itself for small images, else the icon for its kind.
+  // The icon for a file's kind, drawn from Adwaita's scalable set so every
+  // kind is sharp at any size and matches the folder icons.
+  function kindIconSource(entry) {
+    var name = Model.fileIcon(entry)
+    return "file:///usr/share/icons/Adwaita/scalable/" + (name === "folder" ? "places/" : "mimetypes/") + name + ".svg"
+  }
+
+  function fileUrl(path) {
+    return "file://" + String(path).split("/").map(encodeURIComponent).join("/")
+  }
+
+  // Where FileThumb looks, in order: the XDG thumbnail cache (any file a file
+  // manager has seen), the picture itself when it is small, the kind's icon.
+  // shortcut: cache keys use encodeURIComponent; names with chars GLib escapes differently (e.g. "'") fall through to the icon.
+  readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/thumbnails/"
+  // { "<hash>.png": true } in thumbnails/large, read when a folder lists.
+  property var thumbs: ({})
+  function refreshThumbs() {
+    if (!thumbsProc.running) thumbsProc.running = true
+  }
+  Process {
+    id: thumbsProc
+    command: ["find", root.thumbDir + "large", "-maxdepth", "1", "-name", "*.png", "-printf", "%f\n"]
+    stdout: StdioCollector {
+      id: thumbsOut
+      onStreamFinished: {
+        var next = {}
+        String(thumbsOut.text || "").split("\n").forEach(function(f) { if (f) next[f] = true })
+        root.thumbs = next
+      }
+    }
+  }
+
+  function thumbSources(entry) {
+    var out = []
+    if (!entry.dir) {
+      var file = Qt.md5(root.fileUrl(entry.path)) + ".png"
+      if (root.thumbs[file]) out.push("file://" + root.thumbDir + "large/" + file)
+      if (Model.isPicture(entry) && entry.size < 8000000) out.push(root.fileUrl(entry.path))
+    }
+    out.push(root.kindIconSource(entry))
+    return out
+  }
+
+  // For a drag's picture: the first source that is sure to exist.
   function fileIconSource(entry) {
-    if (Model.isPicture(entry)) return "file://" + entry.path.split("/").map(encodeURIComponent).join("/")
-    return Quickshell.iconPath(Model.fileIcon(entry), "text-x-generic")
+    return Model.isPicture(entry) && entry.size < 8000000 ? root.fileUrl(entry.path) : root.kindIconSource(entry)
   }
 
   // ---- dropping files ----------------------------------------------------
@@ -412,6 +487,39 @@ Item {
 
   function setOption(name, value) {
     root.writeConfig(function(raw) { raw[name] = value })
+  }
+
+  // ---- Omarchy's own dock ---------------------------------------------------
+  // Both docks sit at the bottom edge, so the settings can turn Omarchy's off.
+  // Turning it off remembers its visibility in our config to bring it back.
+  property string omarchyDockVisibility: ""
+
+  function refreshOmarchyDock() {
+    if (!omarchyDockProc.running) omarchyDockProc.running = true
+  }
+
+  function setOmarchyDock(on) {
+    var mode = Model.omarchyDockMode(on, root.raw ? root.raw.omarchyDockRestore : "")
+    if (!on && Model.omarchyDockModes.indexOf(root.omarchyDockVisibility) >= 0) {
+      var previous = root.omarchyDockVisibility
+      root.writeConfig(function(raw) { raw.omarchyDockRestore = previous })
+    }
+    root.omarchyDockVisibility = mode
+    omarchyDockSet.command = ["omarchy", "dock", "visibility", mode]
+    omarchyDockSet.running = true
+  }
+
+  Process {
+    id: omarchyDockProc
+    command: ["omarchy", "dock", "visibility"]
+    stdout: StdioCollector {
+      onStreamFinished: root.omarchyDockVisibility = String(this.text || "").trim()
+    }
+  }
+
+  Process {
+    id: omarchyDockSet
+    onExited: root.refreshOmarchyDock()
   }
 
   function setLabel(id, text) {

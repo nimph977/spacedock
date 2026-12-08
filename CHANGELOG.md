@@ -8,6 +8,8 @@ All notable changes to Spacedock. The format follows
 
 ### Added
 
+- Behavior: a switch for Omarchy's own dock, so the two do not overlap.
+  Turning it back on restores the visibility it had.
 - Settings in pages with a sidebar: Appearance, Icons, Behavior, Layout,
   Workspaces, Folders, About. Choices show as buttons under their title.
 - Appearance: background (theme, bar, black, accent tint, none), opacity,
@@ -37,8 +39,22 @@ All notable changes to Spacedock. The format follows
   top) and opens while the pointer rests on it, during a drag or while one
   of its apps has the menu open. Settings > Layout > Fold the shelf, off to
   keep it open.
+- The apps button opens the Omarchy menu or Omarchy's app launcher (the
+  grid its own dock opens), or is hidden: Settings > Layout > Apps button.
+  A right click on the dock's empty space opens the settings.
 - A line in each workspace section parts its pinned apps from apps that only
   run there.
+
+### Changed
+
+- Folder popups open at once with many files: the grid and the list build
+  only the cells in sight, pictures come from the thumbnail cache a file
+  manager keeps, and file kinds use Adwaita's sharp icons. The grid is
+  sized from the screen, wide rather than tall, scrolls past half the
+  screen's height and shows the first 120 files with a link to the rest.
+- The icon set's default is named Theme: the set picked in Omarchy's menu
+  (Look > Icons). Dock icons now resolve through Omarchy's app library, so
+  they follow that choice and theme switches.
 
 ### Fixed
 

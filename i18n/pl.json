@@ -39,8 +39,8 @@
   "settings.radius": "Zaokrąglenie rogów",
   "settings.iconSize": "Rozmiar ikon",
   "settings.iconSet": "Zestaw ikon",
-  "settings.iconSetHint": "Omarchy to zestaw wybrany dla całego pulpitu.",
-  "settings.iconSet.omarchy": "Omarchy",
+  "settings.iconSetHint": "Motyw to zestaw wybrany w menu Omarchy (Wygląd → Ikony); pozostałe zmieniają ikony tylko w docku.",
+  "settings.iconSet.omarchy": "Motyw",
   "settings.iconSet.original": "Oryginalne",
   "settings.hover": "Efekt po najechaniu",
   "settings.attention": "Zwracanie uwagi",
@@ -79,5 +79,13 @@
   "folder.remove": "Usuń z docka",
   "folder.empty": "Ten folder jest pusty",
   "settings.shelfCollapse": "Zwijaj półkę",
-  "settings.shelfCollapseHint": "Półka jest stosem i rozwija się po najechaniu. Wyłączone: zawsze rozwinięta."
+  "settings.shelfCollapseHint": "Półka jest stosem i rozwija się po najechaniu. Wyłączone: zawsze rozwinięta.",
+  "settings.omarchyDock": "Dock Omarchy",
+  "settings.omarchyDockHint": "Wbudowany dock Omarchy. Wyłącz go, żeby nie nakładał się na Spacedock.",
+  "folder.showAll": "Pokaż wszystkie (%1) w Plikach",
+  "settings.menuButton": "Przycisk aplikacji",
+  "settings.menuButtonHint": "Co otwiera kliknięcie przycisku na początku docka.",
+  "settings.option.menu": "Menu Omarchy",
+  "settings.option.grid": "Launcher aplikacji",
+  "settings.option.hidden": "Ukryty"
 }

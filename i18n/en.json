@@ -39,8 +39,8 @@
   "settings.radius": "Corner radius",
   "settings.iconSize": "Icon size",
   "settings.iconSet": "Icon set",
-  "settings.iconSetHint": "Omarchy follows the set picked for the desktop.",
-  "settings.iconSet.omarchy": "Omarchy",
+  "settings.iconSetHint": "Theme shows the set picked in Omarchy's menu (Look > Icons); the others apply to the dock alone.",
+  "settings.iconSet.omarchy": "Theme",
   "settings.iconSet.original": "Original",
   "settings.hover": "Hover effect",
   "settings.attention": "Attention",
@@ -79,5 +79,13 @@
   "folder.remove": "Remove from dock",
   "folder.empty": "This folder is empty",
   "settings.shelfCollapse": "Fold the shelf",
-  "settings.shelfCollapseHint": "The shelf shows as a stack and opens on hover. Off keeps it open."
+  "settings.shelfCollapseHint": "The shelf shows as a stack and opens on hover. Off keeps it open.",
+  "settings.omarchyDock": "Omarchy dock",
+  "settings.omarchyDockHint": "Omarchy's own dock. Turn it off so it does not overlap Spacedock.",
+  "folder.showAll": "Show all %1 in Files",
+  "settings.menuButton": "Apps button",
+  "settings.menuButtonHint": "What a click on the button at the dock's start opens.",
+  "settings.option.menu": "Omarchy menu",
+  "settings.option.grid": "App launcher",
+  "settings.option.hidden": "Hidden"
 }

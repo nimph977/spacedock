@@ -157,7 +157,7 @@ test("folder listings parse, sort and pick a view", () => {
   assert.equal(M.folderView("auto", 10), "fan")
   assert.equal(M.folderView("auto", 11), "grid")
   assert.equal(M.folderView("list", 3), "list")
-  assert.equal(M.fileIcon(list[0]), "application-pdf")
+  assert.equal(M.fileIcon(list[0]), "x-office-document")
   assert.equal(M.fileIcon(list[1]), "folder")
   assert.equal(M.isPicture({ dir: false, ext: "png", size: 10 }), true)
   assert.equal(M.isPicture({ dir: false, ext: "png", size: 4e7 }), false)
@@ -180,4 +180,11 @@ test("Exec lines open files as the desktop spec says", () => {
   assert.deepEqual(M.execWithFiles("app --icon %i %c", ["/a"]), [["app", "--icon", "/a"]])
   assert.deepEqual(M.execWithFiles("t3code %%x", ["/a"]), [["t3code", "%x", "/a"]])
   assert.deepEqual(M.droppedPaths(["file:///home/x/a%20b.png", "https://x", "file://host/tmp/c"]), ["/home/x/a b.png", "/tmp/c"])
+})
+
+test("omarchyDockMode restores a saved mode and refuses anything else", () => {
+  assert.equal(M.omarchyDockMode(false, "always"), "off")
+  assert.equal(M.omarchyDockMode(true, "always"), "always")
+  assert.equal(M.omarchyDockMode(true, ""), "first-app")
+  assert.equal(M.omarchyDockMode(true, "off; rm -rf ~"), "first-app")
 })

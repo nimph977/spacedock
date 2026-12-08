@@ -29,6 +29,7 @@ Item {
   onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
 
   function refresh() {
+    folderIcon.dock.refreshThumbs()
     lister.running = false
     lister.running = true
   }
@@ -73,19 +74,15 @@ Item {
     // The newest three, the first on top, each turned a little.
     Repeater {
       model: folderIcon.stack ? Math.min(3, folderIcon.entries.length) : 0
-      delegate: Image {
+      delegate: FileThumb {
         required property int index
-        readonly property var entry: folderIcon.entries[index]
+        entry: folderIcon.entries[index]
+        dock: folderIcon.dock
         anchors.centerIn: parent
         width: parent.width * 0.86
         height: width
         z: 3 - index
         rotation: [0, -8, 7][index]
-        sourceSize.width: 128
-        sourceSize.height: 128
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
-        source: entry ? folderIcon.dock.fileIconSource(entry) : ""
       }
     }
   }

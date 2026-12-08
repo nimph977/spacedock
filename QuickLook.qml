@@ -97,7 +97,7 @@ Rectangle {
       visible: !look.imageOk && !look.isText
       width: 128
       height: 128
-      source: look.entry && look.dock ? Quickshell.iconPath(Model.fileIcon(look.entry), "text-x-generic") : ""
+      source: look.entry && look.dock ? look.dock.kindIconSource(look.entry) : ""
       sourceSize: Qt.size(256, 256)
       fillMode: Image.PreserveAspectFit
     }

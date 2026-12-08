@@ -68,6 +68,9 @@ function normalizeConfig(raw) {
     attention: choice(c.attention, ["bounce", "pulse", "off"]),
     // Behaviour: "smart" hides while a window reaches under the dock.
     autohide: choice(c.autohide, ["off", "smart", "always"]),
+    // The button at the dock's start: "menu" (Omarchy menu), "grid"
+    // (Omarchy's app launcher) or "hidden".
+    menuButton: choice(c.menuButton, ["menu", "grid", "hidden"]),
     shelf: c.shelf !== false,
     shelfCollapse: c.shelfCollapse !== false,
     collapse: c.collapse !== false,
@@ -219,7 +222,9 @@ function fileIcon(entry) {
   if (PICTURES.indexOf(e) >= 0 || ["heic", "avif", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"].indexOf(e) >= 0) return "image-x-generic"
   if (["mp4", "mkv", "webm", "mov", "avi"].indexOf(e) >= 0) return "video-x-generic"
   if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio-x-generic"
-  if (e === "pdf") return "application-pdf"
+  if (["pdf", "epub"].indexOf(e) >= 0) return "x-office-document"
+  if (["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml"].indexOf(e) >= 0) return "text-x-script"
+  if (["ttf", "otf", "woff", "woff2"].indexOf(e) >= 0) return "font-x-generic"
   if (["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"].indexOf(e) >= 0) return "package-x-generic"
   if (["deb", "rpm", "appimage", "exe", "msi"].indexOf(e) >= 0) return "application-x-executable"
   if (["html", "htm"].indexOf(e) >= 0) return "text-html"
@@ -398,7 +403,17 @@ function parseAgentReport(session, state, pids) {
   return { session: session, state: state, pids: list.slice(0, 32) }
 }
 
+// Omarchy's dock visibility modes that show it. Turning it back on restores
+// the saved one; anything else read from the config falls back to Omarchy's default.
+var omarchyDockModes = ["always", "first-app", "hidden"]
+
+function omarchyDockMode(on, saved) {
+  if (!on) return "off"
+  return omarchyDockModes.indexOf(saved) >= 0 ? saved : "first-app"
+}
+
 if (typeof module !== "undefined") module.exports = {
+  omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
   SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
