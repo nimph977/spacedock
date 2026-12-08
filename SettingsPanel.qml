@@ -53,7 +53,7 @@ PanelWindow {
 
   // The page shown on the right; the sidebar picks it.
   property string page: "appearance"
-  readonly property var pages: ["appearance", "icons", "behavior", "layout", "workspaces", "folders", "about"]
+  readonly property var pages: ["appearance", "icons", "behavior", "workspaces", "shelf", "folders", "about"]
 
   Rectangle {
     id: card
@@ -237,11 +237,12 @@ PanelWindow {
             options: ["off", "smart", "always"]
             onPicked: function(v) { panel.dock.setOption("autohide", v) }
           }
-          SwitchRow {
-            label: panel.t("settings.previews")
-            hint: panel.t("settings.previewsHint")
-            checked: panel.config.previews
-            onToggled: panel.dock.setOption("previews", !panel.config.previews)
+          ChoiceRow {
+            label: panel.t("settings.menuButton")
+            hint: panel.t("settings.menuButtonHint")
+            value: panel.config.menuButton
+            options: ["menu", "grid", "hidden"]
+            onPicked: function(v) { panel.dock.setOption("menuButton", v) }
           }
           SwitchRow {
             visible: panel.dock.omarchyDockVisibility !== ""
@@ -252,28 +253,9 @@ PanelWindow {
           }
         }
 
-        // ---- layout
+        // ---- workspaces
         Page {
-          name: "layout"
-          ChoiceRow {
-            label: panel.t("settings.menuButton")
-            hint: panel.t("settings.menuButtonHint")
-            value: panel.config.menuButton
-            options: ["menu", "grid", "hidden"]
-            onPicked: function(v) { panel.dock.setOption("menuButton", v) }
-          }
-          SwitchRow {
-            label: panel.t("settings.shelf")
-            hint: panel.t("settings.shelfHint")
-            checked: panel.config.shelf
-            onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
-          }
-          SwitchRow {
-            label: panel.t("settings.shelfCollapse")
-            hint: panel.t("settings.shelfCollapseHint")
-            checked: panel.config.shelfCollapse
-            onToggled: panel.dock.setOption("shelfCollapse", !panel.config.shelfCollapse)
-          }
+          name: "workspaces"
           SwitchRow {
             label: panel.t("settings.defaultSpaces")
             hint: panel.t("settings.defaultSpacesHint")
@@ -292,39 +274,63 @@ PanelWindow {
             checked: panel.config.collapseSingle
             onToggled: panel.dock.setOption("collapseSingle", !panel.config.collapseSingle)
           }
-        }
-
-        // ---- workspace labels
-        Page {
-          name: "workspaces"
-          Hint { text: panel.t("settings.labelsHint") }
-          Grid {
-            columns: 5
-            columnSpacing: Style.spacing.lg
-            rowSpacing: Style.spacing.md
-            Repeater {
-              model: 10
-              delegate: Row {
-                required property int index
-                readonly property int ws: index + 1
-                spacing: Style.spacing.sm
-                Text {
-                  width: panel.fontSize * 1.4
-                  anchors.verticalCenter: parent.verticalCenter
-                  horizontalAlignment: Text.AlignRight
-                  text: parent.ws
-                  color: panel.muted
-                  font.pixelSize: panel.fontSize
-                }
-                Field {
-                  width: panel.fontSize * 4
-                  maximumLength: 4
-                  horizontalAlignment: TextInput.AlignHCenter
-                  value: panel.config.labels[String(parent.ws)] || ""
-                  onCommitted: function(text) { panel.dock.setLabel(parent.ws, text.trim()) }
+          SwitchRow {
+            label: panel.t("settings.previews")
+            hint: panel.t("settings.previewsHint")
+            checked: panel.config.previews
+            onToggled: panel.dock.setOption("previews", !panel.config.previews)
+          }
+          Column {
+            width: column.width
+            spacing: Style.spacing.sm
+            Text { text: panel.t("settings.labels"); color: panel.text; font.pixelSize: panel.fontSize }
+            Hint { text: panel.t("settings.labelsHint") }
+            Grid {
+              topPadding: Style.spacing.xs
+              columns: 5
+              columnSpacing: Style.spacing.lg
+              rowSpacing: Style.spacing.md
+              Repeater {
+                model: 10
+                delegate: Row {
+                  required property int index
+                  readonly property int ws: index + 1
+                  spacing: Style.spacing.sm
+                  Text {
+                    width: panel.fontSize * 1.4
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: parent.ws
+                    color: panel.muted
+                    font.pixelSize: panel.fontSize
+                  }
+                  Field {
+                    width: panel.fontSize * 4
+                    maximumLength: 4
+                    horizontalAlignment: TextInput.AlignHCenter
+                    value: panel.config.labels[String(parent.ws)] || ""
+                    onCommitted: function(text) { panel.dock.setLabel(parent.ws, text.trim()) }
+                  }
                 }
               }
             }
+          }
+        }
+
+        // ---- shelf
+        Page {
+          name: "shelf"
+          SwitchRow {
+            label: panel.t("settings.shelf")
+            hint: panel.t("settings.shelfHint")
+            checked: panel.config.shelf
+            onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
+          }
+          SwitchRow {
+            label: panel.t("settings.shelfCollapse")
+            hint: panel.t("settings.shelfCollapseHint")
+            checked: panel.config.shelfCollapse
+            onToggled: panel.dock.setOption("shelfCollapse", !panel.config.shelfCollapse)
           }
         }
 

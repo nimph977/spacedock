@@ -31,6 +31,9 @@ All notable changes to Spacedock. The format follows
 
 ### Changed
 
+- Settings sorted anew: Layout is gone. Workspaces holds everything about
+  sections (workspaces 1–5, folding, previews, labels), the shelf has its own
+  page, and the apps button moved to Behavior.
 - Folded sections and the shelf no longer move under the pointer: the item
   under it keeps its place while sections open, nothing folds until the
   pointer leaves the dock and its popups, and only then does the dock fold

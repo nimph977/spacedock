@@ -56,7 +56,7 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   waits for you, or is done (see [Agent badges](#agent-badges)).
 - **Settings** (right-click the apps button or the dock's empty space, or
   `omarchy-shell spacedock settings`): pages for appearance, icons,
-  behavior, layout, workspace labels, folders and About.
+  behavior, workspaces, the shelf, folders and About.
 - **Your language**: follows Omarchy's display language (English, Polish).
 
 ![The settings panel in Polish](docs/screenshots/settings-pl.png)
