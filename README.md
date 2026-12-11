@@ -147,7 +147,7 @@ rest):
   or an approval, or failed; a spinning arc while they work, with their
   count past one; a check when one finished and you have not opened it in
   T3 Code yet. Right-click it for the latest threads and their states. The
-  threads are read from T3 Code's database, read-only, every 3 seconds.
+  threads are read from T3 Code's database, read-only, whenever it changes.
 
 "Agent status" and "Agent icons" on the Icons settings page turn either off.
 

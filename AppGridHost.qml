@@ -55,22 +55,23 @@ Item {
     host.pendingOpen = false
   }
 
-  readonly property var library: libraryLoader.status === Loader.Ready ? libraryLoader.item : null
+  readonly property bool useOwnLibrary: !(host.dock && host.dock.shell && host.dock.shell.appLibrary)
+  readonly property var library: useOwnLibrary && libraryLoader.status === Loader.Ready ? libraryLoader.item : null
 
   Loader {
     id: libraryLoader
-    active: true
+    active: host.useOwnLibrary
     source: active ? "file://" + host.libraryPath : ""
     onStatusChanged: if (status === Loader.Error) host.loadFailed("AppLibrary.qml")
   }
 
   Loader {
     id: loader
-    active: host.wanted && libraryLoader.status === Loader.Ready
+    active: host.wanted && (!host.useOwnLibrary || libraryLoader.status === Loader.Ready)
     source: active ? "file://" + host.gridPath : ""
     onStatusChanged: if (status === Loader.Error) host.loadFailed("AppGrid.qml")
     onLoaded: {
-      item.appLibrary = libraryLoader.item
+      item.appLibrary = host.dock.appLibrary
       item.dock = gridDock
       if (host.pendingOpen) item.open()
       host.pendingOpen = false

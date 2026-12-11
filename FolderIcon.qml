@@ -30,18 +30,37 @@ Item {
   readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
   onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
 
+  readonly property bool popupOpen: dockWindow.openFolderItem === folderIcon
+
   function refresh() {
+    if (!folderIcon.path) return
     lister.running = false
     lister.running = true
   }
-  Component.onCompleted: refresh()
-  onPathChanged: refresh()
+  Component.onCompleted: if (folder.display === "stack") refresh()
+  onPathChanged: if (folder.display === "stack" || popupOpen) refresh()
+  readonly property string displayMode: folder.display
+  onDisplayModeChanged: if (displayMode === "stack" && !listingText) refresh()
 
-  // shortcut: polls a stack every 30 s instead of watching the directory; use inotifywait if it lags.
+  // Event-driven refresh from Spacedock's unified inotifywait watcher.
   Timer {
-    interval: 30000
+    id: dirtyDebounce
+    interval: 250
+    onTriggered: folderIcon.refresh()
+  }
+  Connections {
+    target: folderIcon.dock
+    function onFolderDirty(dir) {
+      if (dir === folderIcon.path && (folderIcon.folder.display === "stack" || folderIcon.popupOpen))
+        dirtyDebounce.restart()
+    }
+  }
+
+  // Fallback poll only when inotifywait is unavailable.
+  Timer {
+    interval: 60000
     repeat: true
-    running: folderIcon.folder.display === "stack"
+    running: !folderIcon.dock.fsWatchOk && folderIcon.dock.displayAwake && folderIcon.folder.display === "stack"
     onTriggered: folderIcon.refresh()
   }
 
@@ -59,13 +78,18 @@ Item {
   }
   property string listingText: ""
 
-  // Thumbnails of what the popup shows, made in the background in its order
-  // and cached on disk; each shows up as it is ready.
-  onEntriesChanged: {
+  // Thumbnails: only the top 3 while closed as a stack, the full popup batch
+  // when opened, and nothing when closed as a plain folder icon.
+  function requestThumbs(limit) {
+    if (limit <= 0 || !entries.length) return
+    var cmd = dock.thumbCommand(entries.slice(0, limit))
+    if (!cmd) return
     thumbMaker.running = false
-    thumbMaker.command = dock.thumbCommand(entries.slice(0, Model.SHOWN_MAX))
+    thumbMaker.command = cmd
     thumbMaker.running = true
   }
+  onEntriesChanged: requestThumbs(popupOpen ? Model.SHOWN_MAX : folder.display === "stack" ? 3 : 0)
+  onPopupOpenChanged: if (popupOpen) requestThumbs(Model.SHOWN_MAX)
   Process {
     id: thumbMaker
     stdout: SplitParser { onRead: function(key) { folderIcon.dock.thumbReady(key) } }
@@ -101,6 +125,7 @@ Item {
         // As tall as an app icon; a wide picture may reach into the slot's margin.
         width: parent.width * 1.2
         height: parent.height
+        sourceSize: Qt.size(Math.ceil(width * 2), Math.ceil(height * 2))
         z: 3 - index
         rotation: [0, -8, 7][index]
       }

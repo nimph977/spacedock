@@ -20,15 +20,17 @@ PanelWindow {
   property var openedOn: null
   screen: openedOn
   visible: dock.settingsOpen && !!openedOn
+  function prepareOpen() {
+    if (!panel.dock.settingsOpen) return
+    panel.dock.refreshOmarchyDock()
+    var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
+    var list = Quickshell.screens
+    panel.openedOn = list.find(function(s) { return s.name === name }) || list[0] || null
+  }
+  Component.onCompleted: prepareOpen()
   Connections {
     target: panel.dock
-    function onSettingsOpenChanged() {
-      if (!panel.dock.settingsOpen) return
-      panel.dock.refreshOmarchyDock()
-      var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
-      var list = Quickshell.screens
-      panel.openedOn = list.find(function(s) { return s.name === name }) || list[0] || null
-    }
+    function onSettingsOpenChanged() { panel.prepareOpen() }
   }
 
   function close() { panel.dock.settingsOpen = false }

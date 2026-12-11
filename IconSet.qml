@@ -72,8 +72,18 @@ QtObject {
     drawProc.running = true
   }
 
-  onIconSetChanged: redraw()
-  Component.onCompleted: { listProc.running = true; drawnProc.running = true; redraw() }
+  property bool ready: false
+  property bool hasIconSet: false
+  onIconSetChanged: if (ready) redraw()
+  Component.onCompleted: {
+    ready = true
+    drawnProc.running = true
+    redraw()
+  }
+
+  function refreshSets() {
+    if (!listProc.running) listProc.running = true
+  }
 
   property Process drawProc: Process {
     // With no set of its own the dock still draws its glyphs in the desktop's.
@@ -111,21 +121,31 @@ QtObject {
     settle.restart()
   }
 
+  property bool watchRevisionFile: true
+
   // Omarchy rewrites this after a theme or desktop-set switch. Redraw our own
   // cache and reload in-place desktop icons right away; bump desktopRevision
   // again once the app library has finished rescanning added or removed links.
+  // Only watches when the parent's unified state watcher is not active.
   property FileView revisionFile: FileView {
-    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/icons.revision"
-    watchChanges: true
+    path: lib.watchRevisionFile ? Quickshell.env("HOME") + "/.local/state/omarchy/current/icons.revision" : ""
+    watchChanges: lib.watchRevisionFile
     printErrors: false
     onFileChanged: { reload(); lib.notifyRevision() }
   }
   property Timer refresh: Timer {
     interval: 25
-    onTriggered: { lib.desktopRevision++; lib.redraw(); listProc.running = true; drawnProc.running = true }
+    onTriggered: {
+      lib.desktopRevision++
+      lib.redraw()
+      if (!drawnProc.running) drawnProc.running = true
+    }
   }
   property Timer settle: Timer {
     interval: 1500
-    onTriggered: { lib.desktopRevision++; drawnProc.running = true }
+    onTriggered: {
+      lib.desktopRevision++
+      if (!drawnProc.running) drawnProc.running = true
+    }
   }
 }

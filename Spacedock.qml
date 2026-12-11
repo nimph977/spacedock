@@ -28,8 +28,22 @@ Item {
   // Every dock animation runs for duration(ms), as the shell's run for
   // Style.duration(ms), but by the dock's own Animations setting.
   function duration(ms) { return Model.motionDuration(root.config.motion, ms, Style.reduceMotion) }
+  // True while at least one real (non-FALLBACK) display is awake.
+  readonly property bool displayAwake: {
+    var screens = Quickshell.screens
+    for (var i = 0; i < screens.length; i++) {
+      if (screens[i] && screens[i].name !== "FALLBACK") return true
+    }
+    return false
+  }
+  onDisplayAwakeChanged: if (displayAwake) {
+    backdropRead.restart()
+    if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
+    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0) procScanSoon.restart()
+    if (root.config.tailnet) root.refreshTailnet()
+  }
   // Looping cues (bounce, pulse, spinners) keep their tempo and only stop.
-  readonly property bool animates: duration(100) > 0
+  readonly property bool animates: displayAwake && duration(100) > 0
   // A drag shows its result at once; the file catches up.
   property var pins: config.pins
 
@@ -38,16 +52,29 @@ Item {
     return m && m.activeWorkspace ? m.activeWorkspace.id : -1
   }
 
+  // Cached DesktopEntries.heuristicLookup(appId), reset when installed apps change.
+  readonly property var _lookupStore: ({ map: {}, rev: -1 })
+  function lookupApp(appId) {
+    var store = root._lookupStore
+    var rev = root.appsRevision
+    if (store.rev !== rev) { store.map = {}; store.rev = rev }
+    var key = String(appId || "")
+    if (key in store.map) return store.map[key]
+    var entry = DesktopEntries.heuristicLookup(key)
+    store.map[key] = entry || null
+    return entry
+  }
+
   // Every mapped app window on a normal workspace, keyed by desktop id.
   readonly property var windows: {
-    var appsRevision = DesktopEntries.applications.values.length
+    var appsRevision = root.appsRevision
     var out = []
     var list = Hyprland.toplevels.values
     for (var i = 0; i < list.length; i++) {
       var t = list[i]
       var w = t.wayland
       if (!w || !w.appId || w.parent || !t.workspace || t.workspace.id < 1) continue
-      var entry = DesktopEntries.heuristicLookup(w.appId)
+      var entry = root.lookupApp(w.appId)
       var ipc = t.lastIpcObject || {}
       var address = String(t.address || "")
       if (address && address.indexOf("0x") !== 0) address = "0x" + address
@@ -70,7 +97,7 @@ Item {
   // A pinned app that is not installed has nothing to launch: it is left out
   // until it is, and stays in the file.
   readonly property var shownPins: {
-    var appsRevision = DesktopEntries.applications.values.length
+    var appsRevision = root.appsRevision
     var out = {}
     for (var t in root.pins) {
       var list = root.pins[t].filter(function(k) { return !!DesktopEntries.byId(k) })
@@ -86,7 +113,7 @@ Item {
 
   // { id: "dwindle" | "scrolling" | "floating" } for the sections, read as
   // Omarchy's bar reads them. Super + L rewrites a file in layoutDir, which
-  // the watcher sees.
+  // the unified filesystem watcher sees.
   property var layouts: ({})
   readonly property string layoutDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/workspace-layouts"
   readonly property string layoutIds: root.config.layoutIcons ? root.sections.map(function(s) { return s.id }).join(" ") : ""
@@ -107,11 +134,6 @@ Item {
     id: layoutProc
     stdout: StdioCollector { onStreamFinished: root.layouts = Model.parseLayouts(this.text) }
   }
-  Process {
-    running: root.config.layoutIcons
-    command: ["sh", "-c", "mkdir -p \"$1\" && exec inotifywait -m -q -e close_write,delete,moved_to \"$1\"", "sh", root.layoutDir]
-    stdout: SplitParser { onRead: layoutRead.restart() }
-  }
 
   function entry(key) {
     return DesktopEntries.byId(key)
@@ -121,6 +143,7 @@ Item {
     id: iconSet
     appLibrary: root.appLibrary
     iconSet: root.config.iconSet
+    watchRevisionFile: !root.fsWatchOk
   }
   readonly property var iconSets: iconSet.sets
   function glyphSource(name) { return iconSet.glyphSource(name) }
@@ -137,7 +160,12 @@ Item {
   property var urgent: ({})
 
   function isUrgent(windows) {
-    return (windows || []).some(function(w) { return !!root.urgent[w.address] })
+    if (!windows || !windows.length) return false
+    for (var i = 0; i < windows.length; i++) if (root.urgent[windows[i].address]) return true
+    return false
+  }
+  function itemsUrgent(items) {
+    return Model.itemsUrgent(items, root.urgent)
   }
 
   Connections {
@@ -151,18 +179,25 @@ Item {
         next[address] = true
         root.urgent = next
       } else if (event.name === "configreloaded") {
+        root._lastBlurSig = ""
         root.applyBlur()
         // Workspaces with no layout of their own follow Hyprland's.
-        layoutRead.restart()
+        if (root.config.layoutIcons) layoutRead.restart()
       }
       // Smart auto-hide needs window places, which Hyprland's data holds
       // only as of the last refresh.
       if (root.config.autohide === "smart" && root.placeEvents.indexOf(event.name) >= 0) placeRefresh.restart()
+      // Wake adaptive process scanner back to responsive cadence on desktop activity.
+      if ((root.config.agentStatus || root.config.agentIcons) && root.activityEvents.indexOf(event.name) >= 0) {
+        root._procIdleStep = 0
+        if (root.nonT3Pids.length > 0 && root.displayAwake) procScanSoon.restart()
+      }
     }
   }
 
   readonly property var placeEvents: ["openwindow", "closewindow", "movewindowv2", "changefloatingmode",
     "fullscreen", "workspacev2", "activewindowv2", "moveworkspacev2"]
+  readonly property var activityEvents: ["openwindow", "closewindow", "activewindowv2", "workspacev2"]
   Timer { id: placeRefresh; interval: 120; onTriggered: Hyprland.refreshToplevels() }
 
   // ---- blur ---------------------------------------------------------------
@@ -171,10 +206,13 @@ Item {
   // change replaces it instead of piling up rules. Only blurs while the dock
   // actually has a visible background card, with ignore_alpha scaled below
   // the card's own opacity to clip outer corner fringe.
+  property string _lastBlurSig: ""
   function applyBlur() {
     var on = root.blurWanted ? "true" : "false"
     var alpha = Model.blurIgnoreAlpha(root.fill.a)
     var sig = on + ":" + alpha
+    if (sig === root._lastBlurSig) return
+    root._lastBlurSig = sig
     Quickshell.execDetached(["hyprctl", "eval",
       "if _G.spacedock_blur_sig ~= \"" + sig + "\" then "
       + "if _G.spacedock_blur_rule then _G.spacedock_blur_rule:set_enabled(false) end "
@@ -184,10 +222,17 @@ Item {
   }
   readonly property bool blurWanted: config.blur && config.background !== "none" && config.opacity > 0
   readonly property real blurAlpha: Model.blurIgnoreAlpha(root.fill.a)
-  onBlurWantedChanged: applyBlur()
+  onBlurWantedChanged: blurDebounce.restart()
   onBlurAlphaChanged: blurDebounce.restart()
   Timer { id: blurDebounce; interval: 120; onTriggered: root.applyBlur() }
-  Component.onCompleted: applyBlur()
+  Component.onCompleted: {
+    blurDebounce.restart()
+    backdropRead.restart()
+    fsWatchRestart.restart()
+    if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
+    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0) procScanSoon.restart()
+    if (root.config.tailnet) root.refreshTailnet()
+  }
 
   // ---- contrast -----------------------------------------------------------
 
@@ -218,10 +263,37 @@ Item {
     readonly property color warning: root.readable(Commons.Color.warning, root.backdrop, 3)
   }
 
-  // Watches Omarchy's current-state directory so wallpaper and theme switches
-  // resample the tone under the dock at once instead of waiting on a poll.
+  // Unified filesystem watcher: watches Omarchy's state dir, workspace layouts
+  // (when enabled) and stack folders in one inotifywait process instead of
+  // polling timers or multiple watchers.
+  signal folderDirty(string dir)
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/current"
   property bool backdropAgain: false
+  property bool fsWatchOk: false
+  property bool _fsWatchRestarting: false
+
+  readonly property var stackFolderDirs: {
+    var seen = {}
+    var out = []
+    function add(f) {
+      if (!f || f.display !== "stack" || !f.path) return
+      var p = root.expandPath(f.path).replace(/\/+$/, "")
+      if (p && !seen[p]) { seen[p] = true; out.push(p) }
+    }
+    var list = root.config.folders || []
+    for (var i = 0; i < list.length; i++) add(list[i])
+    var drives = root.driveFolders || []
+    for (var j = 0; j < drives.length; j++) add(drives[j])
+    return out
+  }
+  readonly property var watchedDirs: {
+    var out = [root.stateDir]
+    if (root.config.layoutIcons) out.push(root.layoutDir)
+    return out.concat(root.stackFolderDirs)
+  }
+  readonly property string watchSignature: watchedDirs.join("\n")
+  onWatchSignatureChanged: fsWatchRestart.restart()
+
   function sampleBackdrop() {
     if (backdropProc.running) { root.backdropAgain = true; return }
     backdropProc.running = true
@@ -245,15 +317,49 @@ Item {
     }
     onExited: if (root.backdropAgain) { root.backdropAgain = false; root.sampleBackdrop() }
   }
+  Timer {
+    id: fsWatchRestart
+    interval: 150
+    onTriggered: {
+      root._fsWatchRestarting = true
+      fsWatch.running = false
+      fsWatch.command = ["bash", "-c",
+        "mkdir -p \"$1\"; [ -n \"$2\" ] && mkdir -p \"$2\"; shift 2; "
+        + "dirs=(); for d in \"$@\"; do [ -d \"$d\" ] && dirs+=(\"$d\"); done; "
+        + "[ ${#dirs[@]} -gt 0 ] || exit 1; "
+        + "exec inotifywait -m -q -e create,delete,moved_to,moved_from,close_write --format '%w%f' \"${dirs[@]}\"",
+        "bash", root.stateDir, root.config.layoutIcons ? root.layoutDir : ""].concat(root.watchedDirs)
+      root._fsWatchRestarting = false
+      fsWatch.running = true
+      fsWatchHealth.restart()
+    }
+  }
+  Timer {
+    id: fsWatchHealth
+    interval: 800
+    onTriggered: if (fsWatch.running) root.fsWatchOk = true
+  }
   Process {
-    running: true
-    command: ["sh", "-c", "mkdir -p \"$1\" && exec inotifywait -m -q -e create,moved_to,close_write --format '%f' \"$1\"", "sh", root.stateDir]
+    id: fsWatch
+    onExited: {
+      fsWatchHealth.stop()
+      if (!root._fsWatchRestarting) root.fsWatchOk = false
+    }
     stdout: SplitParser {
-      onRead: function(name) {
-        name = String(name || "").trim()
-        if (name === "background") backdropRead.restart()
-        else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
-        else if (name === "icons.revision") iconSet.notifyRevision()
+      onRead: function(line) {
+        var full = String(line || "").trim()
+        if (!full) return
+        if (full.indexOf(root.stateDir + "/") === 0) {
+          var name = full.slice(root.stateDir.length + 1)
+          if (name === "background") backdropRead.restart()
+          else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
+          else if (name === "icons.revision") iconSet.notifyRevision()
+        } else if (root.config.layoutIcons && full.indexOf(root.layoutDir + "/") === 0) {
+          layoutRead.restart()
+        } else {
+          var slash = full.lastIndexOf("/")
+          if (slash > 0) root.folderDirty(full.slice(0, slash))
+        }
       }
     }
   }
@@ -267,12 +373,11 @@ Item {
       backdropRead.restart()
     }
   }
-  // Fallback poll in case inotifywait is missing or the target file is overwritten in place.
+  // Fallback poll only if inotifywait is unavailable.
   Timer {
-    interval: 15000
-    running: true
+    interval: 60000
+    running: !root.fsWatchOk && root.displayAwake
     repeat: true
-    triggeredOnStart: true
     onTriggered: root.sampleBackdrop()
   }
 
@@ -286,21 +391,43 @@ Item {
   // { session: { state, pids } } as reported by hooks/agent-hook.
   property var agents: ({})
   readonly property var agentByWindow: Model.agentWindows(root.agents, root.windows)
-  // scripts/agents.py's last look: the agents among the windows' processes,
-  // herdr's sessions and T3 Code's threads.
-  property var agentScan: null
+  // Process/herdr scan and T3 Code threads kept separately so T3 Code is
+  // purely event-driven on its SQLite WAL and non-T3 process scans back off
+  // on idle.
+  property var procScan: ({ procs: {}, herdr: {}, sessions: {} })
+  property var t3Scan: null
+  property string _lastProcJson: ""
+  property string _lastT3Json: ""
+  readonly property var agentScan: ({
+    procs: root.procScan.procs || {},
+    herdr: root.procScan.herdr || {},
+    sessions: root.procScan.sessions || {},
+    t3: root.t3Scan
+  })
   readonly property var agentInfo: Model.agentInfo(root.agentScan, root.windows, root.agentByWindow)
 
   // { agent, state, count, rows } of an icon's windows, with what the
   // settings turn off left out.
   function agentSummary(windows) {
-    var a = Model.agentSummary(windows || [], root.agentInfo)
-    if (!root.config.agentStatus) { a.state = ""; a.count = 0; a.rows = [] }
-    if (!root.config.agentIcons) a.agent = ""
+    if (!windows || !windows.length || (!root.config.agentStatus && !root.config.agentIcons))
+      return Model.EMPTY_AGENT
+    var a = Model.agentSummary(windows, root.agentInfo)
+    if (a === Model.EMPTY_AGENT) return a
+    if (!root.config.agentStatus || !root.config.agentIcons) {
+      return {
+        agent: root.config.agentIcons ? a.agent : "",
+        state: root.config.agentStatus ? a.state : "",
+        count: root.config.agentStatus ? a.count : 0,
+        rows: root.config.agentStatus ? a.rows : []
+      }
+    }
     return a
   }
   function agentState(windows) {
-    return root.agentSummary(windows).state
+    return root.config.agentStatus ? root.agentSummary(windows).state : ""
+  }
+  function itemsAgentState(items) {
+    return root.config.agentStatus ? Model.itemsAgentState(items, root.agentInfo) : ""
   }
   // The agent's launcher icon, drawn by the icon set in use.
   function agentLogo(agent) {
@@ -315,26 +442,148 @@ Item {
   }
 
   readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("scripts/agents.py").toString().replace(/^file:\/\//, ""))
-  Timer {
-    interval: 3000
-    repeat: true
-    triggeredOnStart: true
-    running: (root.config.agentStatus || root.config.agentIcons) && root.windows.length > 0
-    onRunningChanged: if (!running) root.agentScan = null
-    onTriggered: {
-      if (agentScanProc.running) return
-      var t3 = root.config.agentStatus && root.windows.some(function(w) { return /t3code/i.test(w.key) })
-      agentScanProc.command = ["python3", root.agentScript].concat(t3 ? ["--t3"] : [],
-        root.windows.filter(function(w) { return w.pid > 0 }).map(function(w) { return String(w.pid) }))
-      agentScanProc.running = true
+  readonly property string t3Dir: (Quickshell.env("T3CODE_HOME") || Quickshell.env("HOME") + "/.t3") + "/userdata"
+  readonly property bool hasT3Window: {
+    for (var i = 0; i < root.windows.length; i++) if (/t3code/i.test(root.windows[i].key)) return true
+    return false
+  }
+  readonly property var nonT3Pids: {
+    var out = []
+    var seen = {}
+    for (var i = 0; i < root.windows.length; i++) {
+      var w = root.windows[i]
+      if (w.pid > 0 && !/t3code/i.test(w.key) && !seen[w.pid]) {
+        seen[w.pid] = true
+        out.push(String(w.pid))
+      }
+    }
+    return out
+  }
+  readonly property string nonT3PidSig: nonT3Pids.join(",")
+  onNonT3PidSigChanged: {
+    root._procIdleStep = 0
+    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0 && root.displayAwake)
+      procScanSoon.restart()
+    else if (!root.nonT3Pids.length) {
+      root._lastProcJson = ""
+      root.procScan = { procs: {}, herdr: {}, sessions: {} }
+    }
+  }
+
+  // T3 Code: event-driven via inotifywait on statev2.sqlite / -wal; 0% CPU on idle.
+  readonly property bool wantT3: root.displayAwake && root.config.agentStatus && root.hasT3Window
+  property bool t3WatchOk: false
+  onWantT3Changed: {
+    if (wantT3) t3Read.restart()
+    else if (!root.config.agentStatus || !root.hasT3Window) {
+      root._lastT3Json = ""
+      root.t3Scan = null
     }
   }
   Process {
-    id: agentScanProc
+    id: t3Watch
+    running: root.wantT3
+    command: ["sh", "-c", "[ -d \"$1\" ] || exit 1; exec inotifywait -m -q -e modify,close_write,create,moved_to --format '%f' \"$1\"", "sh", root.t3Dir]
+    onRunningChanged: if (running) t3WatchHealth.restart(); else { t3WatchHealth.stop(); root.t3WatchOk = false }
+    onExited: { t3WatchHealth.stop(); root.t3WatchOk = false }
+    stdout: SplitParser {
+      onRead: function(name) {
+        name = String(name || "").trim()
+        if (name.indexOf("statev2.sqlite") === 0 && !t3Read.running) t3Read.start()
+      }
+    }
+  }
+  Timer {
+    id: t3WatchHealth
+    interval: 800
+    onTriggered: if (t3Watch.running) root.t3WatchOk = true
+  }
+  Timer {
+    id: t3Read
+    interval: 600
+    onTriggered: {
+      if (!root.config.agentStatus || !root.hasT3Window || t3ScanProc.running) return
+      t3ScanProc.running = true
+    }
+  }
+  // Fallback poll only if inotifywait is unavailable for T3's userdata dir.
+  Timer {
+    interval: 10000
+    repeat: true
+    running: root.wantT3 && !root.t3WatchOk
+    onTriggered: if (!t3ScanProc.running) t3ScanProc.running = true
+  }
+  Process {
+    id: t3ScanProc
+    command: ["python3", "-S", root.agentScript, "--t3-only"]
     stdout: StdioCollector {
       onStreamFinished: {
-        var scan = Model.parseAgentScan(this.text)
-        if (scan && JSON.stringify(scan) !== JSON.stringify(root.agentScan)) root.agentScan = scan
+        var txt = String(this.text || "")
+        if (txt === root._lastT3Json) return
+        root._lastT3Json = txt
+        try {
+          var parsed = JSON.parse(txt)
+          root.t3Scan = Array.isArray(parsed) ? parsed : null
+        } catch (e) {}
+      }
+    }
+  }
+
+  // Non-T3 process & herdr scan: immediate on window/focus changes, adaptive
+  // backoff on idle so idle CPU stays near zero.
+  property int _procIdleStep: 0
+  readonly property bool hasHerdrWindow: Object.keys(root.procScan.herdr || {}).length > 0
+  readonly property bool herdrBusy: {
+    var sessions = root.procScan.sessions || {}
+    for (var s in sessions) {
+      var list = sessions[s] || []
+      for (var i = 0; i < list.length; i++) {
+        var st = list[i] && list[i].agent_status
+        if (st === "working" || st === "blocked") return true
+      }
+    }
+    return false
+  }
+  readonly property int procScanInterval: hasHerdrWindow ? (herdrBusy ? 3000 : 6000)
+    : _procIdleStep === 0 ? 5000 : _procIdleStep === 1 ? 10000 : _procIdleStep === 2 ? 20000 : 30000
+
+  function runProcScan() {
+    if (procScanProc.running || !root.nonT3Pids.length) return
+    procScanProc.command = ["python3", "-S", root.agentScript].concat(root.nonT3Pids)
+    procScanProc.running = true
+  }
+  Timer {
+    id: procScanSoon
+    interval: 250
+    onTriggered: root.runProcScan()
+  }
+  Timer {
+    id: procScanTimer
+    interval: root.procScanInterval
+    repeat: true
+    triggeredOnStart: true
+    running: root.displayAwake && (root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0
+    onRunningChanged: {
+      if (!running && !(root.config.agentStatus || root.config.agentIcons)) {
+        root._lastProcJson = ""
+        root.procScan = { procs: {}, herdr: {}, sessions: {} }
+      }
+    }
+    onTriggered: root.runProcScan()
+  }
+  Process {
+    id: procScanProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var txt = String(this.text || "")
+        if (txt === root._lastProcJson) {
+          if (!root.hasHerdrWindow && root._procIdleStep < 3) root._procIdleStep++
+          return
+        }
+        root._procIdleStep = 0
+        root._lastProcJson = txt
+        var scan = Model.parseAgentScan(txt)
+        if (scan) root.procScan = scan
       }
     }
   }
@@ -382,6 +631,7 @@ Item {
     repeat: true
     running: Object.keys(root.agents).length > 0
     onTriggered: {
+      if (aliveProc.running) return
       var pids = []
       for (var session in root.agents) pids.push(String(root.agents[session].pids[0]))
       aliveProc.command = ["bash", "-c", 'for p in "$@"; do [ -d "/proc/$p" ] && echo "$p"; done; true', "alive"].concat(pids)
@@ -541,13 +791,18 @@ Item {
     return Qt.md5(entry.path + "\n" + entry.modified + "\n" + entry.size)
   }
   // Makes the entries' thumbnails in their order, printing each key as it is ready.
+  // Returns null when every entry either needs no thumbnail or is already ready.
   function thumbCommand(entries) {
     var args = ["bash", Qt.resolvedUrl("scripts/thumbs.sh").toString().replace(/^file:\/\//, ""), root.thumbDir, "256"]
-    entries.forEach(function(e) {
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
       var kind = Model.thumbKind(e)
-      if (kind) args.push(kind, root.thumbKey(e), e.path)
-    })
-    return args
+      if (!kind) continue
+      var key = root.thumbKey(e)
+      if (root.thumbs[key]) continue
+      args.push(kind, key, e.path)
+    }
+    return args.length > 4 ? args : null
   }
 
   // Files with no thumbnail and folders are drawn as Omarchy's Files draws
@@ -598,19 +853,69 @@ Item {
   // Solid dock icons (folders, drives, tailnet machines) fill in the accent
   // right on the dock, so their accent and cut-out glyph fit the dock backdrop.
   readonly property var solidPalette: Model.fitSolidPalette(root.basePalette, root.backdrop)
+
+  // Memoize generated SVG data URLs per palette revision so large folders and
+  // repeated icon evaluations avoid regenerating SVGs and running WCAG searches.
+  property int _artGen: 0
+  readonly property var _svgStore: ({ map: {}, count: 0, gen: 0 })
+  onArtPaletteChanged: _artGen++
+  onRaisedPaletteChanged: _artGen++
+  onSolidPaletteChanged: _artGen++
+  onThemeColorsChanged: _artGen++
+  onBackdropChanged: _artGen++
+  function _cachedSvg(cacheKey, build) {
+    var gen = root._artGen
+    var store = root._svgStore
+    if (store.gen !== gen || store.count >= 256) {
+      store.map = {}
+      store.count = 0
+      store.gen = gen
+    }
+    var hit = store.map[cacheKey]
+    if (hit !== undefined) return hit
+    var val = root.svgSource(build())
+    store.map[cacheKey] = val
+    store.count++
+    return val
+  }
+
   function kindIconSource(entry, raised) {
-    return root.svgSource(Model.kindArt(Model.fileKind(entry), entry.dir ? "" : entry.ext, String(entry.name || ""),
-      raised ? root.raisedPalette : root.artPalette))
+    var kind = Model.fileKind(entry)
+    var ext = entry.dir ? "" : entry.ext
+    var pal = raised ? root.raisedPalette : root.artPalette
+    if (kind === "audio") return root.svgSource(Model.kindArt(kind, ext, String(entry.name || ""), pal))
+    var ck = "k|" + (raised ? "1" : "0") + "|" + kind + "|" + ext
+    return root._cachedSvg(ck, function() { return Model.kindArt(kind, ext, "", pal) })
   }
   // A folder's own icon on the dock, from its freedesktop name.
   function folderIconSource(icon) {
-    if (icon === Model.DRIVE_ICON) return root.svgSource(Model.driveArt(root.solidPalette))
-    return root.svgSource(Model.folderArt(Model.placeGlyph(icon), root.solidPalette, true))
+    var pal = root.solidPalette
+    var key = String(icon || "folder")
+    return root._cachedSvg("f|" + key, function() {
+      if (key === Model.DRIVE_ICON) return Model.driveArt(pal)
+      return Model.folderArt(Model.placeGlyph(key), pal, true)
+    })
   }
 
   // A tailnet machine on the dock, in the same paper as a folder there.
   function deviceIconSource(os) {
-    return root.svgSource(Model.deviceArt(Model.osGlyph(os), Object.assign({ glyphFont: Style.font.family }, root.solidPalette)))
+    var pal = root.solidPalette
+    var key = String(os || "")
+    var font = Style.font.family
+    return root._cachedSvg("d|" + key + "|" + font, function() {
+      return Model.deviceArt(Model.osGlyph(key), Object.assign({ glyphFont: font }, pal))
+    })
+  }
+
+  function layoutMarkSource(mode, fallbackColor) {
+    var m = String(mode || "")
+    var color = Model.layoutColor(m, root.themeColors, root.backdrop) || root.css(fallbackColor)
+    return root._cachedSvg("l|" + m + "|" + color, function() { return Model.layoutMark(m, color) })
+  }
+
+  function agentSpinnerSource(color) {
+    var c = root.css(color)
+    return root._cachedSvg("s|" + c, function() { return Model.agentSpinnerSvg(c) })
   }
 
   function fileUrl(path) {
@@ -652,13 +957,22 @@ Item {
 
   // ---- dropping files ----------------------------------------------------
 
-  // { desktop id: [mime, ...] }, read again when apps come and go.
+  // { desktop id: [mime, ...] }, loaded lazily on first file drag and
+  // refreshed when apps come and go thereafter.
   property var appMimes: ({})
+  property bool _mimesLoaded: false
   readonly property int appsRevision: DesktopEntries.applications.values.length
-  onAppsRevisionChanged: mimesProc.running = true
+  onAppsRevisionChanged: {
+    if (root._mimesLoaded && !mimesProc.running) mimesProc.running = true
+  }
+  function ensureMimes() {
+    if (root._mimesLoaded || mimesProc.running) return
+    root._mimesLoaded = true
+    mimesProc.running = true
+  }
   Process {
     id: mimesProc
-    running: true
+    running: false
     command: ["bash", Qt.resolvedUrl("scripts/app-mimes.sh").toString().replace(/^file:\/\//, "")]
     stdout: StdioCollector { id: mimesOut; onStreamFinished: root.appMimes = Model.parseAppMimes(mimesOut.text) }
   }
@@ -667,6 +981,7 @@ Item {
   // the dock: { paths: [...], mimes: [...] } of the last lookup.
   property var dropTypes: ({ key: "", mimes: [] })
   function probeDrop(paths) {
+    root.ensureMimes()
     var key = paths.join("\n")
     if (root.dropTypes.key === key || !paths.length) return
     root.dropTypes = { key: key, mimes: [] }
@@ -720,6 +1035,7 @@ Item {
   // with the shared options. Omarchy mounts them; the mount table changing
   // reads the disks again.
   property var drives: []
+  property string _lastDriveJson: ""
   readonly property var driveFolders: root.config.drives ? root.drives.map(function(d) {
     return Object.assign({ icon: Model.DRIVE_ICON }, root.config.driveFolder, d)
   }) : []
@@ -730,7 +1046,10 @@ Item {
     stdout: StdioCollector {
       id: driveOut
       onStreamFinished: {
-        var next = Model.parseDrives(driveOut.text)
+        var txt = String(driveOut.text || "")
+        if (txt === root._lastDriveJson) return
+        root._lastDriveJson = txt
+        var next = Model.parseDrives(txt)
         if (JSON.stringify(next) !== JSON.stringify(root.drives)) root.drives = next
       }
     }
@@ -765,27 +1084,44 @@ Item {
   // ---- tailnet -------------------------------------------------------------
 
   // The tailnet's online machines while Tailscale runs (Model.parseTailnet).
-  // shortcut: polls every 30 s like Omarchy's own panel; it has no event to watch.
+  // Queries tailscaled's local Unix socket directly when available (fast, no
+  // Go CLI startup) and falls back to `tailscale status --json`.
   property var tailnet: ({ devices: [], fileSharing: false })
+  property string _lastTailnetJson: ""
+  function refreshTailnet() {
+    if (!root.config.tailnet || tailnetProc.running) return
+    tailnetProc.running = true
+  }
   Process {
     id: tailnetProc
-    command: ["tailscale", "status", "--json"]
+    command: ["sh", "-c",
+      "if [ -S /run/tailscale/tailscaled.sock ] && command -v curl >/dev/null 2>&1; then "
+      + "curl -fsS --max-time 2 --unix-socket /run/tailscale/tailscaled.sock http://local-tailscaled.sock/localapi/v0/status; "
+      + "else exec tailscale status --json; fi"]
     // Unchanged, the group keeps its icons (a drag may be resting on one).
     stdout: StdioCollector {
       id: tailnetOut
       onStreamFinished: {
-        var next = Model.parseTailnet(tailnetOut.text)
+        var txt = String(tailnetOut.text || "")
+        if (txt === root._lastTailnetJson) return
+        root._lastTailnetJson = txt
+        var next = Model.parseTailnet(txt)
         if (JSON.stringify(next) !== JSON.stringify(root.tailnet)) root.tailnet = next
       }
     }
-    onExited: function(code) { if (code !== 0) root.tailnet = Model.parseTailnet("") }
+    onExited: function(code) {
+      if (code !== 0 && root.tailnet.devices.length) {
+        root._lastTailnetJson = ""
+        root.tailnet = Model.parseTailnet("")
+      }
+    }
   }
   Timer {
-    interval: 30000
+    interval: 60000
     repeat: true
-    running: root.config.tailnet
+    running: root.config.tailnet && root.displayAwake
     triggeredOnStart: true
-    onTriggered: if (!tailnetProc.running) tailnetProc.running = true
+    onTriggered: root.refreshTailnet()
   }
 
   // Omarchy's Files opens a machine over sftp; without it a click copies.
@@ -902,18 +1238,32 @@ Item {
   function t(key, a1, a2) { return strings.t(key, a1, a2) }
 
   property bool settingsOpen: false
+  property string settingsPage: "appearance"
+  onSettingsOpenChanged: if (settingsOpen) iconSet.refreshSets()
 
   IpcHandler {
     target: "spacedock"
     function settings(): void { root.settingsOpen = !root.settingsOpen }
-    function settingsPage(page: string): void { settingsPanel.page = page; root.settingsOpen = true }
+    function settingsPage(page: string): void {
+      root.settingsPage = page
+      if (settingsLoader.item) settingsLoader.item.page = page
+      root.settingsOpen = true
+    }
     // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
     function agent(session: string, state: string, pids: string): void { root.reportAgent(session, state, pids) }
   }
 
-  SettingsPanel {
-    id: settingsPanel
-    dock: root
+  // Loaded on demand so the 600-line settings UI holds zero RAM while closed.
+  Loader {
+    id: settingsLoader
+    active: root.settingsOpen
+    sourceComponent: Component {
+      SettingsPanel {
+        dock: root
+        page: root.settingsPage
+        onPageChanged: root.settingsPage = page
+      }
+    }
   }
 
   FileView {
