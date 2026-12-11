@@ -49,7 +49,9 @@ Item {
   // The folder on the dock makes its own thumbnails; a subfolder's are made here.
   onEntriesChanged: if (nested) {
     thumbMaker.running = false
-    thumbMaker.command = dock.thumbCommand(entries)
+    var cmd = dock.thumbCommand(entries)
+    if (!cmd) return
+    thumbMaker.command = cmd
     thumbMaker.running = true
   }
   Process {
@@ -116,7 +118,7 @@ Item {
 
   // Grows out of the dock each time it opens.
   property real grow: 0
-  onFolderItemChanged: {
+  function startOpen() {
     trail = []
     hoveredEntry = null
     lookEntry = null
@@ -125,6 +127,8 @@ Item {
     growAnim.restart()
     keys.forceActiveFocus()
   }
+  onFolderItemChanged: startOpen()
+  Component.onCompleted: if (folderItem) startOpen()
   // A file dragged out goes to whatever takes it: an app's window, a folder,
   // an icon on the dock. The popup stays until the drag ends.
   component DragOut: DragHandler {
@@ -202,6 +206,7 @@ Item {
               visible: !blade.more
               entry: blade.entry
               dock: pop.dock
+              cache: false
               scale: bladeMouse.containsMouse ? 1.08 : 1
               Behavior on scale { NumberAnimation { duration: pop.dock.duration(100) } }
             }
@@ -400,6 +405,7 @@ Item {
           id: cellIcon
           entry: cellBox.modelData
           dock: pop.dock
+          cache: false
           anchors.horizontalCenter: parent.horizontalCenter
           y: Style.spacing.sm
           width: Math.round(pop.dockWindow.iconSize * 1.4)
@@ -459,6 +465,7 @@ Item {
           id: rowIcon
           entry: rowBox.modelData
           dock: pop.dock
+          cache: false
           x: Style.spacing.sm
           anchors.verticalCenter: parent.verticalCenter
           width: Math.round(card.rowH * 0.75)

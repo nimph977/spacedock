@@ -47,6 +47,10 @@ Item {
   // capture instead of starting a new one.
   KeyedModel { id: tiles }
   onLayoutChanged: tiles.sync(preview.layout.map(function(t) { return t.address }))
+  Component.onCompleted: {
+    tiles.sync(preview.layout.map(function(t) { return t.address }))
+    if (shown) Hyprland.refreshToplevels()
+  }
   readonly property var pinned: section && section.section ? section.section.items.filter(function(i) { return i.pinned }) : []
 
   width: boxWidth + pad * 2

@@ -37,27 +37,46 @@ PanelWindow {
   readonly property int iconGap: Style.spacing.md
   readonly property int dockHeight: slotSize + gap * 2
   readonly property int previewHeight: Math.round(200 * Style.fontScale)
+  // Room above the dock for the name tooltip and bounce hop (popups live in
+  // the lazy DockOverlay window so this permanent surface stays small).
+  readonly property int tipRoom: Math.max(48, Math.round(iconSize * 1.6))
   // Room above the dock for the menu, the preview and a folder's contents.
   readonly property int popupRoom: Math.max(Style.spacing.popupRowHeight * 16, previewHeight + Style.spacing.md * 2 + gap,
                                             Math.round((screen ? screen.height : 1080) * 0.62))
 
+  readonly property bool menuOpen: !!window.menuAnchor && window.menuEntries.length > 0
+  readonly property bool previewOpen: !!window.previewSection
+  readonly property bool folderOpen: !!window.openFolderItem
+  property bool poofRunning: false
+  property var poofRequest: null
+  readonly property real bodyX: body.x
+  readonly property real dockTopFromBottom: window.height - body.y
+
+  // Load DockOverlay on demand and destroy it after 2 s idle so zero popup
+  // QML objects or giant Wayland buffers remain in memory at rest.
+  readonly property bool overlayWanted: menuOpen || previewOpen || folderOpen || window.dragging || window.poofRunning
+  property bool overlayLoaded: false
+  onOverlayWantedChanged: {
+    if (overlayWanted) { overlayUnload.stop(); overlayLoaded = true }
+    else overlayUnload.restart()
+  }
+  Timer {
+    id: overlayUnload
+    interval: 2000
+    onTriggered: if (!window.overlayWanted) window.overlayLoaded = false
+  }
+
   color: "transparent"
   WlrLayershell.namespace: "spacedock"
   WlrLayershell.layer: WlrLayer.Top
-  // An open folder takes the keyboard for Space (Quick Look) and Escape
-  // through the focus grab. Not Exclusive: switching to it ends the grab.
-  WlrLayershell.keyboardFocus: folderPopup.visible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
   anchors { bottom: true; left: true; right: true }
-  implicitHeight: dockHeight + gap + popupRoom
+  implicitHeight: dockHeight + gap + tipRoom
   exclusionMode: ExclusionMode.Normal
   exclusiveZone: window.fullscreen || dock.config.autohide !== "off" ? 0 : dockHeight + gap
 
   mask: Region {
     item: window.fullscreen ? null : window.shown ? body : revealStrip
-    Region { item: menu.visible ? menu : null }
-    Region { item: preview.visible ? preview : null }
-    Region { item: folderPopup.visible ? folderPopup : null }
-    Region { item: quickLook.visible ? quickLook : null }
     Region { item: window.dragging ? window.contentItem : null }
   }
 
@@ -75,7 +94,7 @@ PanelWindow {
   property bool revealed: false
   // A drag of files is over one of the dock's drop targets.
   property bool dropHover: false
-  readonly property bool busy: window.dropHover || menu.visible || preview.visible || folderPopup.visible || window.dragging || window.gridDragging || bodyHover.hovered
+  readonly property bool busy: window.dropHover || window.menuOpen || window.previewOpen || window.folderOpen || window.dragging || window.gridDragging || bodyHover.hovered
   readonly property bool shown: !window.fullscreen && (!window.covered || window.revealed || window.busy)
 
   function updateHide() {
@@ -86,7 +105,7 @@ PanelWindow {
   onRevealedChanged: updateHide()
 
   // Windows grow into a zone the dock gives up without an event that says so.
-  onExclusiveZoneChanged: zoneSettle.restart()
+  onExclusiveZoneChanged: if (window.autohide === "smart") zoneSettle.restart()
   Timer { id: zoneSettle; interval: 400; onTriggered: Hyprland.refreshToplevels() }
 
   Timer { id: hideTimer; interval: 600; onTriggered: window.revealed = false }
@@ -123,17 +142,19 @@ PanelWindow {
 
   KeyedModel { id: sectionKeys }
   KeyedModel { id: shelfKeys }
-  function syncModels() {
+  function syncSections() {
     sectionKeys.sync(dock.sections.map(function(s) { return String(s.id) }))
+  }
+  function syncShelf() {
     shelfKeys.sync(dock.shelf.map(function(i) { return i.key }))
   }
   Connections {
     target: window.dock
-    function onSectionsChanged() { window.syncModels() }
-    function onShelfChanged() { window.syncModels() }
+    function onSectionsChanged() { window.syncSections() }
+    function onShelfChanged() { window.syncShelf() }
     function onDriveFoldersChanged() { window.syncDrives() }
   }
-  Component.onCompleted: { syncModels(); syncDrives(); dock.registerDock(window, screen ? screen.name : "", true) }
+  Component.onCompleted: { syncSections(); syncShelf(); syncDrives(); dock.registerDock(window, screen ? screen.name : "", true) }
 
   // Drives by their device: one that went stays on the dock, marked as
   // leaving, until it has sunk away (DriveSlot), then forgetDrive drops it.
@@ -216,13 +237,18 @@ PanelWindow {
   }
 
   function pickAnchor(p) {
+    // Fast path: pointer is still over the current anchor item.
+    if (window.anchorItem && window.centring === 0 && window.anchorItem.visible) {
+      var ax = window.stripX(window.anchorItem)
+      if (p.x >= ax && p.x < ax + window.anchorItem.width) return
+    }
     var c = strip.childAt(p.x - strip.x, strip.height / 2)
     if (c === sectionsRow) c = sectionsRow.childAt(p.x - strip.x - sectionsRow.x, sectionsRow.height / 2)
     if (c && (c !== window.anchorItem || window.centring > 0)) window.holdAnchor(c)
   }
 
   // The pointer is on the dock, or on something it opened.
-  readonly property bool engaged: bodyHover.hovered || preview.visible || menu.visible || folderPopup.visible || window.dragging || window.gridDragging
+  readonly property bool engaged: bodyHover.hovered || window.previewOpen || window.menuOpen || window.folderOpen || window.dragging || window.gridDragging
     || window.dropHover
   onEngagedChanged: {
     settle.stop()
@@ -242,7 +268,7 @@ PanelWindow {
   readonly property bool canPreview: dock.config.previews && !!monitor && monitor.name !== "FALLBACK"
 
   function showPreview(section) {
-    if (!window.canPreview || window.dragging || menu.visible || folderPopup.visible || !section || section.active) return
+    if (!window.canPreview || window.dragging || window.menuOpen || window.folderOpen || !section || section.active) return
     previewClose.stop()
     window.previewSection = section
   }
@@ -303,7 +329,14 @@ PanelWindow {
     var key = window.dragKey
     var from = window.dragFromWs
     var folder = window.dragFolder
-    if (target === "" && (folder >= 0 || window.dock.pinnedAt(key))) poof.play(Qt.point(window.dragAt.x, Math.max(window.dragAt.y, window.iconSize)), dragGhost.source)
+    if (target === "" && (folder >= 0 || window.dock.pinnedAt(key))) {
+      var src = folder >= 0 ? window.dock.folderIconSource((window.dock.config.folders[folder] || {}).icon)
+        : window.dock.iconFor(key)
+      if (window.dock.duration(560) > 0) {
+        window.poofRequest = { at: window.dragAt, source: src }
+        window.poofRunning = true
+      }
+    }
     window.cancelDrag()
     if (folder >= 0) { if (target === "") window.dock.removeFolder(folder) }
     else if (target !== null) window.dock.drop(key, from, target)
@@ -532,12 +565,6 @@ PanelWindow {
     window.menuAnchor = item
   }
 
-  HyprlandFocusGrab {
-    active: menu.visible || folderPopup.visible
-    windows: [window]
-    onCleared: { window.closeMenu(); if (!window.draggingOut) window.closeFolder() }
-  }
-
   // ---- the dock -----------------------------------------------------------
 
   Rectangle {
@@ -553,6 +580,7 @@ PanelWindow {
     border.width: dock.config.border && dock.config.background !== "none" ? Style.normalBorderWidth : 0
     border.color: Style.normalBorderColor
     opacity: window.fullscreen ? 0 : 1
+    visible: !window.fullscreen && (window.shown || y < window.height)
 
     HoverHandler {
       id: bodyHover
@@ -649,7 +677,7 @@ PanelWindow {
         readonly property int gapIndex: window.dropTarget === "shelf" && window.gridDragging && !collapsed ? window.dropIndex : -1
         function insertIndex(at) { return collapsed ? -1 : window.slotIndex(shelfCells, shelfKeys.count, at) }
         readonly property bool collapsed: window.dock.config.shelfCollapse && !window.isOpen(shelfBox)
-          && !window.dragging && !(menu.visible && window.menuWs === -1) && window.dock.shelf.length > 1
+          && !window.dragging && !(window.menuOpen && window.menuWs === -1) && window.dock.shelf.length > 1
         readonly property var stackItems: window.dock.shelf.filter(function(i) { return i.windows.length > 0 })
           .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
         width: Math.max(shelfContent.width, window.slotSize)
@@ -671,7 +699,9 @@ PanelWindow {
           // As in a section: only the folding animates here.
           property real unfold: shelfBox.collapsed ? 0 : 1
           Behavior on unfold { NumberAnimation { duration: window.dock.duration(220); easing.type: Easing.OutCubic } }
-          width: Math.round(shelfStack.width + (shelfRow.implicitWidth - shelfStack.width) * unfold)
+          readonly property real rowWidth: shelfRow.visible && shelfRow.implicitWidth > 0 ? shelfRow.implicitWidth
+            : shelfKeys.count > 0 ? shelfKeys.count * window.slotSize + Math.max(0, shelfKeys.count - 1) * window.iconGap : 0
+          width: Math.round(shelfStack.width + (rowWidth - shelfStack.width) * unfold)
 
           Row {
             id: shelfRow
@@ -679,6 +709,7 @@ PanelWindow {
             // Folded, the icons under the stack take no hover or clicks.
             enabled: !shelfBox.collapsed
             opacity: shelfBox.collapsed ? 0 : 1
+            visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: window.dock.duration(180) } }
             Repeater {
               id: shelfCells
@@ -720,10 +751,11 @@ PanelWindow {
             height: parent.height
             items: shelfBox.stackItems
             running: shelfBox.stackItems.length > 0 && shelfBox.stackItems[0].windows.length > 0
-            agentState: shelfBox.collapsed ? window.dock.agentState([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows }))) : ""
-            urgent: window.dock.config.attention === "bounce" && window.dock.isUrgent([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows })))
+            agentState: shelfBox.collapsed ? window.dock.itemsAgentState(window.dock.shelf) : ""
+            urgent: shelfBox.collapsed && window.dock.config.attention === "bounce" && window.dock.itemsUrgent(window.dock.shelf)
             enabled: shelfBox.collapsed
             opacity: shelfBox.collapsed ? 1 : 0
+            visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: window.dock.duration(180) } }
             onClicked: window.openItem(shelfBox)
           }
@@ -822,37 +854,10 @@ PanelWindow {
 
   // ---- overlays -----------------------------------------------------------
 
-  // The dragged app or folder under the pointer. Pulled off the dock, it
-  // shrinks and dims: let go now and it is unpinned.
-  Image {
-    id: dragGhost
-    visible: window.dragging
-    x: window.dragAt.x - width / 2
-    y: window.dragAt.y - height / 2
-    width: window.iconSize
-    height: window.iconSize
-    sourceSize: Qt.size(width * 2, height * 2)
-    fillMode: Image.PreserveAspectFit
-    source: !window.dragging ? ""
-      : window.dragFolder >= 0 ? window.dock.folderIconSource((window.dock.config.folders[window.dragFolder] || {}).icon)
-      : window.dock.iconFor(window.dragKey)
-    readonly property bool armed: window.dropTarget === "" && (window.dragFolder >= 0 || !!window.dock.pinnedAt(window.dragKey))
-    opacity: armed ? 0.4 : 0.9
-    scale: armed ? 0.82 : 1
-    Behavior on scale { NumberAnimation { duration: window.dock.duration(140); easing.type: Easing.OutCubic } }
-    z: 10
-  }
-
-  Poof {
-    id: poof
-    dock: window.dock
-    size: window.iconSize
-  }
-
   Rectangle {
     id: nameTip
     readonly property point at: window.hovered ? window.hovered.mapToItem(window.contentItem, window.hovered.width / 2, 0) : Qt.point(0, 0)
-    visible: !!window.hovered && !menu.visible && !window.dragging && !preview.visible && !folderPopup.visible
+    visible: !!window.hovered && !window.menuOpen && !window.dragging && !window.previewOpen && !window.folderOpen
     x: Math.round(at.x - width / 2)
     y: body.y - height - window.gap
     width: tipText.implicitWidth + Style.spacing.lg * 2
@@ -870,138 +875,13 @@ PanelWindow {
     }
   }
 
-  Preview {
-    id: preview
-    dockWindow: window
-    section: window.previewSection
-    // Over its section as it will be once open: the section opens from its
-    // left edge, which stays put under the pointer.
-    readonly property real atX: section ? body.x + window.stripX(section) + section.openWidth / 2 : 0
-    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(atX - width / 2)))
-    y: body.y - height - window.gap
-    z: 5
-  }
-
-  FolderPopup {
-    id: folderPopup
-    dockWindow: window
-    folderItem: window.openFolderItem
-    maxHeight: body.y - window.gap * 2
-    readonly property point at: folderItem ? folderItem.mapToItem(window.contentItem, folderItem.width / 2, 0) : Qt.point(0, 0)
-    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - anchorX)))
-    y: body.y - height - window.gap
-    z: 6
-  }
-
-  // Above the popup when there is room, else beside it.
-  QuickLook {
-    id: quickLook
-    dock: window.dock
-    entry: folderPopup.visible ? folderPopup.lookEntry : null
-    readonly property real above: folderPopup.y - window.gap * 2
-    readonly property bool onTop: above >= 260
-    readonly property real sideRoom: Math.max(folderPopup.x, window.width - folderPopup.x - folderPopup.width) - window.gap * 2
-    maxW: onTop ? Math.min(window.width * 0.5, 900) : Math.min(sideRoom, 900)
-    maxH: onTop ? above : body.y - window.gap * 2
-    x: onTop ? Math.max(window.gap, Math.min(window.width - width - window.gap, folderPopup.x + folderPopup.anchorX - width / 2))
-      : folderPopup.x >= window.width - folderPopup.x - folderPopup.width ? folderPopup.x - width - window.gap
-      : folderPopup.x + folderPopup.width + window.gap
-    y: onTop ? folderPopup.y - height - window.gap : body.y - height - window.gap
-    z: 7
-  }
-
-  Rectangle {
-    id: menu
-    readonly property point at: window.menuAnchor ? window.menuAnchor.mapToItem(window.contentItem, window.menuAnchor.width / 2, 0) : Qt.point(0, 0)
-    visible: !!window.menuAnchor && window.menuEntries.length > 0
-    x: Math.max(window.gap, Math.min(window.width - width - window.gap, Math.round(at.x - width / 2)))
-    y: body.y - height - window.gap
-    // From the widest text, never from the rows (they take the menu's width).
-    readonly property real widest: {
-      var w = 0
-      for (var i = 0; i < menuColumn.children.length; i++) w = Math.max(w, menuColumn.children[i].textWidth || 0)
-      return w
-    }
-    width: Math.max(Style.spacing.dropdownWidth * 0.75, widest + Style.spacing.rowPaddingX * 2) + Style.spacing.sm * 2
-    height: menuColumn.implicitHeight + Style.spacing.sm * 2
-    radius: Model.corner(Style.cornerRadius, 8)
-    color: Commons.Color.menu.background
-    border.width: Style.normalBorderWidth
-    border.color: Commons.Color.menu.border
-
-    Column {
-      id: menuColumn
-      x: Style.spacing.sm
-      y: Style.spacing.sm
-      width: menu.width - Style.spacing.sm * 2
-      Repeater {
-        model: window.menuEntries
-        // A header names the group below it (an empty one is a gap); a
-        // checked entry is the current choice.
-        delegate: Rectangle {
-          required property var modelData
-          readonly property bool header: modelData.header !== undefined
-          readonly property bool checks: window.menuEntries.some(function(e) { return e.checked !== undefined || e.state !== undefined })
-          width: menuColumn.width
-          height: header ? (modelData.header ? Math.round(Style.spacing.popupRowHeight * 0.8) : Style.spacing.sm) : Style.spacing.popupRowHeight
-          radius: Model.corner(Style.cornerRadius, 4)
-          color: !header && rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            x: Style.spacing.rowPaddingX
-            visible: !parent.header && modelData.checked === true
-            text: "✓"
-            color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.accent
-            font.pixelSize: Math.round(window.iconSize * 0.36)
-          }
-          AgentBadge {
-            anchors.verticalCenter: parent.verticalCenter
-            x: Style.spacing.rowPaddingX
-            visible: !parent.header && !!modelData.state
-            state: parent.header ? "" : modelData.state || ""
-            size: Math.round(window.iconSize * 0.34)
-            motion: window.dock.animates
-          }
-          readonly property real textWidth: rowLabel.x + rowLabel.implicitWidth - Style.spacing.rowPaddingX
-            + (modelData.submenu ? arrow.implicitWidth + Style.spacing.lg : 0)
-          Text {
-            id: rowLabel
-            anchors.verticalCenter: parent.verticalCenter
-            x: Style.spacing.rowPaddingX + (parent.checks && !parent.header ? Math.round(window.iconSize * 0.55) : 0)
-            text: parent.header ? modelData.header : modelData.text
-            color: parent.header ? Util.alpha(Commons.Color.menu.text, 0.55)
-              : rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.menu.text
-            font.pixelSize: Math.round(window.iconSize * (parent.header ? 0.3 : 0.36))
-            font.bold: parent.header
-          }
-          // An entry with a submenu opens it in the menu's place.
-          Text {
-            id: arrow
-            visible: !!modelData.submenu
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            anchors.rightMargin: Style.spacing.rowPaddingX
-            text: "›"
-            color: rowLabel.color
-            font.pixelSize: rowLabel.font.pixelSize
-          }
-          MouseArea {
-            id: rowMouse
-            anchors.fill: parent
-            enabled: !parent.header
-            hoverEnabled: true
-            onClicked: {
-              // A submenu opens under a row back to the menu it came from.
-              if (modelData.submenu) {
-                window.menuEntries = [{ text: "‹  " + modelData.text, back: window.menuEntries }, { header: "" }].concat(modelData.submenu)
-                return
-              }
-              if (modelData.back) { window.menuEntries = modelData.back; return }
-              window.closeMenu()
-              modelData.run()
-            }
-          }
-        }
+  // Lazy overlay window for popups, previews, menus, drag ghosts and poofs.
+  Loader {
+    id: overlayLoader
+    active: window.overlayLoaded
+    sourceComponent: Component {
+      DockOverlay {
+        dockWindow: window
       }
     }
   }

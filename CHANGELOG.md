@@ -4,6 +4,34 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Shrink the permanent dock window to the bar and tooltip height, moving
+  previews, folder popups, Quick Look, context menus, drag ghosts and poof
+  smoke into a lazy overlay window (`DockOverlay.qml`) that unloads when idle;
+  the Settings panel is also loaded on demand and `AppGridHost` reuses the
+  shell's `appLibrary` when provided.
+- Replace idle polling with event-driven watches: one `inotifywait` watches
+  Omarchy's state directory, workspace layouts and stack folders (removing the
+  15-second backdrop and 30-second folder timers); T3 Code's database is
+  watched on disk instead of queried every 3 seconds; `scripts/agents.py` scans
+  `/proc/*/stat` in a single pass with `python3 -S`, filters to matching agents
+  and backs off when idle; `tailscaled`'s local socket is queried directly; all
+  periodic work and looping animations pause while displays are asleep.
+- Stop animations and hide scene-graph nodes inside collapsed sections,
+  collapsed shelves, hidden dock bars and empty drop gaps; replace `Canvas`
+  spinner buffers in `AgentBadge` with a lightweight GPU-rotated SVG; free the
+  previous texture buffer after `SmoothIcon` swaps; disable image caching on
+  transient Quick Look and folder popup thumbnails; list and thumbnail folders
+  lazily.
+- Speed up `Model.js` (linear-time section/shelf grouping, O(1) extension maps,
+  cached `Intl.Collator`), memoize generated SVG art and desktop-entry lookups,
+  isolate `FileThumb` thumbnail updates per entry, load app MIME types lazily
+  with a single `grep` pass in `scripts/app-mimes.sh`, and prune thumbnail
+  caches at most once a day with nice-capped concurrency in `scripts/thumbs.sh`.
+
 ## [0.8.0] - 2026-12-11
 
 ### Added
