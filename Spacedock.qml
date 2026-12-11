@@ -243,9 +243,57 @@ Item {
   // { session: { state, pids } } as reported by hooks/agent-hook.
   property var agents: ({})
   readonly property var agentByWindow: Model.agentWindows(root.agents, root.windows)
+  // scripts/agents.py's last look: the agents among the windows' processes,
+  // herdr's sessions and T3 Code's threads.
+  property var agentScan: null
+  readonly property var agentInfo: Model.agentInfo(root.agentScan, root.windows, root.agentByWindow)
 
+  // { agent, state, count, rows } of an icon's windows, with what the
+  // settings turn off left out.
+  function agentSummary(windows) {
+    var a = Model.agentSummary(windows || [], root.agentInfo)
+    if (!root.config.agentStatus) { a.state = ""; a.count = 0; a.rows = [] }
+    if (!root.config.agentIcons) a.agent = ""
+    return a
+  }
   function agentState(windows) {
-    return Model.agentStateOf(windows || [], root.agentByWindow)
+    return root.agentSummary(windows).state
+  }
+  // The agent's launcher icon, drawn by the icon set in use.
+  function agentLogo(agent) {
+    return agent ? iconSet.appIconSource(["omarchy-agent-" + agent]) : ""
+  }
+
+  // A row of an agent's menu: its window, and in herdr its pane.
+  function openAgentRow(row) {
+    root.focusWindow(root.windows.filter(function(w) { return w.address === row.address })[0])
+    if (row.pane) Quickshell.execDetached(["herdr"].concat(row.session === "default" ? [] : ["--session", row.session])
+      .concat(["agent", "focus", row.pane]))
+  }
+
+  readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("scripts/agents.py").toString().replace(/^file:\/\//, ""))
+  Timer {
+    interval: 3000
+    repeat: true
+    triggeredOnStart: true
+    running: (root.config.agentStatus || root.config.agentIcons) && root.windows.length > 0
+    onRunningChanged: if (!running) root.agentScan = null
+    onTriggered: {
+      if (agentScanProc.running) return
+      var t3 = root.config.agentStatus && root.windows.some(function(w) { return /t3code/i.test(w.key) })
+      agentScanProc.command = ["python3", root.agentScript].concat(t3 ? ["--t3"] : [],
+        root.windows.filter(function(w) { return w.pid > 0 }).map(function(w) { return String(w.pid) }))
+      agentScanProc.running = true
+    }
+  }
+  Process {
+    id: agentScanProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var scan = Model.parseAgentScan(this.text)
+        if (scan && JSON.stringify(scan) !== JSON.stringify(root.agentScan)) root.agentScan = scan
+      }
+    }
   }
 
   function reportAgent(session, state, pids) {

@@ -428,6 +428,14 @@ PanelWindow {
     var d = window.dock
     var pinned = d.pinnedAt(item.key)
     var out = []
+    // herdr's agents in a terminal, or T3 Code's latest threads: each opens
+    // where it runs.
+    var rows = d.agentSummary(item.windows).rows
+    if (rows.length) {
+      out.push({ header: d.t(rows[0].pane !== undefined ? "menu.agents" : "menu.threads") })
+      rows.forEach(function(r) { out.push({ text: r.text, state: r.state, run: function() { d.openAgentRow(r) } }) })
+      out.push({ header: "" })
+    }
     if (ws >= 1 && pinned !== String(ws))
       out.push({ text: d.t("menu.pinHere", String(ws)), run: function() { d.pin(item.key, String(ws)) } })
     if (d.config.shelf && pinned !== "shelf")
@@ -933,7 +941,7 @@ PanelWindow {
         delegate: Rectangle {
           required property var modelData
           readonly property bool header: modelData.header !== undefined
-          readonly property bool checks: window.menuEntries.some(function(e) { return e.checked !== undefined })
+          readonly property bool checks: window.menuEntries.some(function(e) { return e.checked !== undefined || e.state !== undefined })
           width: menuColumn.width
           height: header ? (modelData.header ? Math.round(Style.spacing.popupRowHeight * 0.8) : Style.spacing.sm) : Style.spacing.popupRowHeight
           radius: Model.corner(Style.cornerRadius, 4)
@@ -945,6 +953,14 @@ PanelWindow {
             text: "✓"
             color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : Commons.Color.accent
             font.pixelSize: Math.round(window.iconSize * 0.36)
+          }
+          AgentBadge {
+            anchors.verticalCenter: parent.verticalCenter
+            x: Style.spacing.rowPaddingX
+            visible: !parent.header && !!modelData.state
+            state: parent.header ? "" : modelData.state || ""
+            size: Math.round(window.iconSize * 0.34)
+            motion: window.dock.animates
           }
           readonly property real textWidth: rowLabel.x + rowLabel.implicitWidth - Style.spacing.rowPaddingX
             + (modelData.submenu ? arrow.implicitWidth + Style.spacing.lg : 0)

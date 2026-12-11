@@ -22,6 +22,8 @@ test("normalizeConfig keeps one pin per app and drops bad targets", () => {
   assert.equal(c.collapseSingle, false)
   assert.equal(M.normalizeConfig({ collapseSingle: true }).collapseSingle, true)
   assert.equal(c.folders[0].path, "~/Downloads")
+  assert.equal(c.agentStatus, true)
+  assert.equal(M.normalizeConfig({ agentIcons: false }).agentIcons, false)
 })
 
 test("normalizeConfig reads switches and folders", () => {
@@ -139,6 +141,69 @@ test("agents land on the nearest window up their process tree", () => {
   assert.deepEqual(byWindow, { term: "waiting", outer: "done" })
   assert.equal(M.agentStateOf([{ address: "outer" }, { address: "term" }], byWindow), "waiting")
   assert.equal(M.agentStateOf([], byWindow), "")
+})
+
+test("agentOfProcs knows Omarchy's agents by command, and scripts by name", () => {
+  assert.equal(M.agentOfProcs([["bash", "/bin/bash", ""], ["claude", "/home/u/.local/state/omarchy/agent-accounts/bin/claude", "--resume"]]), "claude")
+  assert.equal(M.agentOfProcs([["node", "node", "/usr/bin/copilot"]]), "copilot")
+  assert.equal(M.agentOfProcs([["python3", "/usr/bin/python3", "/usr/bin/hermes"]]), "hermes")
+  // A file named like an agent is not one.
+  assert.equal(M.agentOfProcs([["nvim", "nvim", "pi"]]), "")
+  assert.equal(M.agentOfProcs([]), "")
+})
+
+test("herdr's states read as badges", () => {
+  assert.equal(M.herdrState("working"), "working")
+  assert.equal(M.herdrState("blocked"), "waiting")
+  assert.equal(M.herdrState("done"), "done")
+  assert.equal(M.herdrState("idle"), "")
+})
+
+test("t3ThreadState follows T3's awareness", () => {
+  const t = (o) => M.t3ThreadState({ run: "completed", pending: 0, completedAt: "2026-12-11T10:00:00Z", lastVisitedAt: "2026-12-11T09:00:00Z", settledAt: null, ...o })
+  assert.equal(t({ run: "running" }), "working")
+  assert.equal(t({ run: "running", pending: 1 }), "waiting")
+  assert.equal(t({}), "done")
+  assert.equal(t({ lastVisitedAt: "2026-12-11T10:00:01Z" }), "")
+  assert.equal(t({ settledAt: "2026-12-11T10:05:00Z" }), "")
+  assert.equal(t({ run: "failed" }), "waiting")
+  assert.equal(t({ run: "interrupted" }), "")
+  assert.equal(t({ run: null, completedAt: null }), "")
+})
+
+test("agentInfo joins hooks, processes, herdr and T3 Code per window", () => {
+  const windows = [
+    { address: "a", pid: 10, key: "Alacritty" },
+    { address: "h", pid: 20, key: "Alacritty" },
+    { address: "t", pid: 30, key: "com.t3tools.T3Code" },
+    { address: "x", pid: 40, key: "firefox" }]
+  const scan = M.parseAgentScan(JSON.stringify({
+    procs: { 10: [["codex", "codex", ""]], 30: [["claude", "claude", ""]], 40: [["claude", "claude", ""]] },
+    herdr: { 20: "default" },
+    sessions: { default: [
+      { agent: "claude", agent_status: "idle", terminal_title_stripped: "Fix the bar", pane_id: "w1:p1" },
+      { agent: "antigravity-cli", agent_status: "blocked", cwd: "/home/u/site", pane_id: "w2:p1" }] },
+    t3: [
+      { id: "1", title: "Ship it", run: "running", pending: 0 },
+      { id: "2", title: "Ask", run: "running", pending: 1 },
+      { id: "3", title: "Old", run: "completed", completedAt: "b", lastVisitedAt: "c" }]
+  }))
+  const info = M.agentInfo(scan, windows, { a: "working" })
+  assert.deepEqual(info.a, { agent: "codex", state: "working", count: 0, rows: [] })
+  assert.equal(info.h.agent, "agy")
+  assert.equal(info.h.state, "waiting")
+  assert.deepEqual(info.h.rows.map(r => [r.text, r.state, r.pane]), [["Fix the bar", "", "w1:p1"], ["site", "waiting", "w2:p1"]])
+  assert.equal(info.t.state, "waiting")
+  assert.equal(info.t.agent, "")
+  assert.equal(info.t.count, 1)
+  assert.deepEqual(info.t.rows.map(r => r.state), ["working", "waiting", ""])
+  assert.equal(info.x.agent, "claude")
+  assert.equal(info.h.rows[0].address, "h")
+  const both = M.agentSummary([windows[0], windows[1]], info)
+  assert.deepEqual([both.agent, both.state, both.rows.length], ["agy", "waiting", 2])
+  assert.deepEqual(M.agentSummary([windows[3]], {}), { agent: "", state: "", count: 0, rows: [] })
+  assert.equal(M.parseAgentScan("nope"), null)
+  assert.deepEqual(M.agentInfo(null, windows, {}), {})
 })
 
 test("parseAgentReport validates what the hook sends", () => {

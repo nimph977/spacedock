@@ -3,12 +3,13 @@ import qs.Commons
 import qs.Commons as Commons
 
 // What a coding agent in this app's window is doing: a spinning arc while it
-// works, a pulsing "!" when it waits for the user, a check when it is done.
-// Invisible for "".
+// works (around how many work, past one), a pulsing "!" when it waits for the
+// user, a check when it is done. Invisible for "".
 Item {
   id: badge
 
   property string state: ""
+  property int count: 0
   property int size: 14
   // Off with the dock's animations: the arc and the "!" hold still.
   property bool motion: true
@@ -67,10 +68,11 @@ Item {
 
   Text {
     anchors.centerIn: parent
-    visible: badge.state === "waiting" || badge.state === "done"
-    text: badge.state === "waiting" ? "!" : "✓"
+    readonly property bool counts: badge.state === "working" && badge.count > 1
+    visible: badge.state === "waiting" || badge.state === "done" || counts
+    text: counts ? (badge.count > 9 ? "9+" : String(badge.count)) : badge.state === "waiting" ? "!" : "✓"
     color: badge.tone
-    font.pixelSize: Math.round(badge.size * 0.7)
+    font.pixelSize: Math.round(badge.size * (counts && badge.count > 9 ? 0.45 : counts ? 0.58 : 0.7))
     font.bold: true
   }
 }

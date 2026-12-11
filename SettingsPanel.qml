@@ -234,6 +234,18 @@ PanelWindow {
             options: ["bounce", "pulse", "off"]
             onPicked: function(v) { panel.dock.setOption("attention", v) }
           }
+          SwitchRow {
+            label: panel.t("settings.agentStatus")
+            hint: panel.t("settings.agentStatusHint")
+            checked: panel.config.agentStatus
+            onToggled: panel.dock.setOption("agentStatus", !panel.config.agentStatus)
+          }
+          SwitchRow {
+            label: panel.t("settings.agentIcons")
+            hint: panel.t("settings.agentIconsHint")
+            checked: panel.config.agentIcons
+            onToggled: panel.dock.setOption("agentIcons", !panel.config.agentIcons)
+          }
         }
 
         // ---- behaviour

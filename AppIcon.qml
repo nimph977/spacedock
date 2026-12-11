@@ -131,8 +131,28 @@ Item {
     Behavior on opacity { NumberAnimation { duration: icon.dockWindow.dock.duration(160) } }
   }
 
+  // The coding agents in this app's windows: their state on a badge, and
+  // the agent's own icon in the corner, unless the app is that agent.
+  readonly property var agent: icon.dockWindow.dock.agentSummary(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
+  readonly property bool agentMark: !!agent.agent && icon.key !== "omarchy-agent-" + agent.agent && icon.key !== "org.omarchy." + agent.agent
+
+  Image {
+    visible: icon.agentMark
+    source: icon.agentMark ? icon.dockWindow.dock.agentLogo(icon.agent.agent) : ""
+    width: Math.round(icon.size * 0.46)
+    height: width
+    sourceSize.width: width * 2
+    sourceSize.height: height * 2
+    x: image.x - width * 0.2
+    y: image.y + image.height - height * 0.8
+    z: 2
+    asynchronous: true
+    smooth: true
+  }
+
   AgentBadge {
-    state: icon.dockWindow.dock.agentState(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
+    state: icon.agent.state
+    count: icon.agent.count
     size: Math.round(icon.size * 0.42)
     motion: icon.dockWindow.dock.animates
     x: image.x + image.width - width * 0.7

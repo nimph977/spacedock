@@ -66,7 +66,8 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
 - **Previews.** Rest the pointer on another workspace to see it live; click
   a window to jump to it.
 - **Agent badges.** A terminal running a coding agent shows whether it works,
-  waits for you, or is done (see [Agent badges](#agent-badges)).
+  waits for you, or is done, with the agent's icon in its corner; T3 Code
+  shows its threads the same way (see [Agent badges](#agent-badges)).
 - **Settings** (right-click the apps button or the dock's empty space, or
   `omarchy-shell spacedock settings`): pages for appearance, icons,
   behavior, workspaces, the shelf, folders, the tailnet and About.
@@ -132,7 +133,26 @@ node --test tests/
 
 ## Agent badges
 
-Add the reporter to Claude Code's hooks in `~/.claude/settings.json` (merge
+Nothing to set up for the agents Omarchy installs from its menu (Claude Code,
+Codex, Grok, OpenCode, Pi, Copilot, Antigravity, Cursor, Qwen, Kimi and the
+rest):
+
+- **The agent's icon** sits in the corner of any terminal it runs in, found
+  among the terminal's processes, drawn by the icon set in use.
+- **Its state** comes from [herdr](https://herdr.dev), which Omarchy hooks
+  into every agent it installs: a terminal showing a herdr session takes the
+  state of its most urgent agent (waiting on you, then done and not yet seen,
+  then working). Right-click it for its agents; one opens in its pane.
+- **T3 Code** gets a badge for its threads: a "!" when one asks a question
+  or an approval, or failed; a spinning arc while they work, with their
+  count past one; a check when one finished and you have not opened it in
+  T3 Code yet. Right-click it for the latest threads and their states. The
+  threads are read from T3 Code's database, read-only, every 3 seconds.
+
+"Agent status" and "Agent icons" on the Icons settings page turn either off.
+
+An agent run outside herdr shows its icon, and its state only when it
+reports it. For Claude Code, add the reporter to its hooks in `~/.claude/settings.json` (merge
 with the hooks you have):
 
 ```json

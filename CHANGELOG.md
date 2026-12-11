@@ -4,6 +4,22 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Every coding agent Omarchy installs from its menu is recognised, not only
+  Claude Code: a terminal running one carries the agent's icon in its corner,
+  drawn by the icon set in use, and the agent's state on its badge as herdr
+  reports it (Omarchy hooks herdr into each agent it installs), with nothing
+  to set up. Right-clicking a terminal showing a herdr session lists its
+  agents with their states; one opens in its pane.
+- T3 Code's threads on its icon: a "!" while one asks a question or an
+  approval, or failed; a spinning arc while they work, counting them past
+  one; a check when one finished and has not been opened since. Its
+  right-click menu lists the latest threads with their states.
+- "Agent status" and "Agent icons" switches on the Icons settings page.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added

@@ -116,5 +116,11 @@
   "settings.drivesHint": "Pendrive'y, dyski USB i karty SD są na końcu docka, póki są zamontowane, i działają jak foldery. Prawy klik pozwala je wysunąć.",
   "drive.eject": "Wysuń",
   "drive.ejected": "%1 można już odłączyć",
-  "drive.ejectFailed": "Nie udało się wysunąć %1"
+  "drive.ejectFailed": "Nie udało się wysunąć %1",
+  "menu.agents": "Agenci",
+  "menu.threads": "Wątki",
+  "settings.agentStatus": "Stan agentów",
+  "settings.agentStatusHint": "Odznaki na terminalach z agentami i na T3 Code: pracuje, czeka na ciebie, skończył. Prawy przycisk pokazuje ich agentów albo wątki.",
+  "settings.agentIcons": "Ikony agentów",
+  "settings.agentIconsHint": "Ikona agenta w rogu terminala, w którym działa Claude, Codex, OpenCode lub inny agent instalowany przez Omarchy."
 }

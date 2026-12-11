@@ -116,5 +116,11 @@
   "settings.drivesHint": "USB sticks, drives and SD cards sit at the dock's end while mounted, and work as folders do. Right-click one to eject it.",
   "drive.eject": "Eject",
   "drive.ejected": "%1 can be removed",
-  "drive.ejectFailed": "Could not eject %1"
+  "drive.ejectFailed": "Could not eject %1",
+  "menu.agents": "Agents",
+  "menu.threads": "Threads",
+  "settings.agentStatus": "Agent status",
+  "settings.agentStatusHint": "Badges on terminals running coding agents and on T3 Code: working, waiting for you, done. Right-click lists their agents or threads.",
+  "settings.agentIcons": "Agent icons",
+  "settings.agentIconsHint": "The agent's icon in the corner of a terminal running Claude, Codex, OpenCode or any other agent Omarchy installs."
 }

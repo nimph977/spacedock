@@ -99,6 +99,9 @@ function normalizeConfig(raw) {
     // A section with one app folds too; off, that app shows full size.
     collapseSingle: c.collapseSingle === true,
     previews: c.previews !== false,
+    // Coding agents: their state as a badge, their logo on the terminal.
+    agentStatus: c.agentStatus !== false,
+    agentIcons: c.agentIcons !== false,
     // Each workspace's layout (tiling, scrolling, floating) under its number.
     layoutIcons: c.layoutIcons === true,
     // The tailnet's machines, as a group at the dock's end.
@@ -667,6 +670,130 @@ function parseAgentReport(session, state, pids) {
   return { session: session, state: state, pids: list.slice(0, 32) }
 }
 
+// The coding agents Omarchy installs from its menu, by the command each runs
+// as (omarchy-agent). Their launchers' icons are "omarchy-agent-<id>".
+var AGENT_IDS = ["claude", "codex", "grok", "opencode", "agy", "copilot", "crush", "cursor-agent", "hermes",
+  "muse", "omp", "ori", "pi", "kimi", "qwen", "dsh", "mcode", "freebuff", "kilo", "devin", "amp", "openclaw"]
+// A script's interpreter hides the command: node runs copilot as
+// ["node", "/usr/bin/copilot"], so the script is the name then.
+var INTERPRETERS = ["node", "bun", "deno", "python", "python3"]
+// herdr's names for agents whose command is named otherwise.
+var HERDR_AGENTS = { "antigravity-cli": "agy", cursor: "cursor-agent" }
+
+function baseName(path) {
+  return String(path || "").split("/").pop()
+}
+
+// The agent among a terminal's processes ([comm, argv0, argv1] each), or "".
+function agentOfProcs(procs) {
+  for (var i = 0; i < (procs || []).length; i++) {
+    var p = procs[i]
+    var names = [p[0], baseName(p[1])]
+    if (INTERPRETERS.indexOf(names[1]) >= 0 || INTERPRETERS.indexOf(p[0]) >= 0) names.push(baseName(p[2]))
+    for (var j = 0; j < names.length; j++) if (AGENT_IDS.indexOf(names[j]) >= 0) return names[j]
+  }
+  return ""
+}
+
+// herdr's agent_status as a badge: "blocked" waits on an answer, "done" has
+// not been looked at yet, "idle" says nothing.
+function herdrState(status) {
+  return status === "working" ? "working" : status === "blocked" ? "waiting" : status === "done" ? "done" : ""
+}
+
+function clip(s, n) {
+  s = String(s || "").replace(/\s+/g, " ").trim()
+  return s.length > n ? s.slice(0, n - 1) + "…" : s
+}
+
+// scripts/agents.py's output: null when it does not parse.
+function parseAgentScan(text) {
+  var raw
+  try { raw = JSON.parse(text) } catch (e) { return null }
+  if (!raw || typeof raw !== "object") return null
+  function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : {} }
+  return {
+    procs: obj(raw.procs),
+    herdr: obj(raw.herdr),
+    sessions: obj(raw.sessions),
+    t3: Array.isArray(raw.t3) ? raw.t3 : null
+  }
+}
+
+// A T3 Code thread as T3's own awareness reads it: a pending question or
+// approval waits on you, a live run works, a finished or failed run you have
+// not opened since is "done" or "waiting", and a settled thread is quiet.
+var T3_LIVE = ["queued", "preparing", "starting", "running", "waiting"]
+function t3ThreadState(t) {
+  if (t.pending > 0 || t.run === "waiting") return "waiting"
+  if (T3_LIVE.indexOf(t.run) >= 0) return "working"
+  if (t.settledAt || !t.completedAt || (t.lastVisitedAt && t.lastVisitedAt >= t.completedAt)) return ""
+  return t.run === "failed" ? "waiting" : t.run === "completed" ? "done" : ""
+}
+
+// { address: { agent, state, count, rows } } for windows with an agent in
+// them. `reports` is agentWindows' { address: state } from the hooks; rows
+// are what the window's menu lists (herdr's agents, T3 Code's threads). T3
+// Code's windows (com.t3tools.T3Code, t3code) all show every thread.
+var MENU_ROWS = 8
+function agentInfo(scan, windows, reports) {
+  var out = {}
+  function put(address, agent, state) {
+    var cur = out[address] || (out[address] = { agent: "", state: "", count: 0, rows: [] })
+    if (agent && (!cur.agent || strongerAgentState(cur.state, state) !== cur.state)) cur.agent = agent
+    cur.state = strongerAgentState(cur.state, state)
+    return cur
+  }
+  for (var address in reports || {}) put(address, "", reports[address])
+  if (!scan) return out
+  var threads = (scan.t3 || []).map(function(t) {
+    return { id: String(t.id || ""), text: clip(t.title, 48), state: t3ThreadState(t) }
+  })
+  windows.forEach(function(w) {
+    var key = String(w.pid)
+    var t3 = /t3code/i.test(w.key)
+    // T3 Code runs its agents as its own children: they are its threads.
+    var procs = t3 ? null : scan.procs[key]
+    var agent = Array.isArray(procs) ? agentOfProcs(procs) : ""
+    if (agent) put(w.address, agent, "")
+    var session = scan.herdr[key]
+    var list = typeof session === "string" && Array.isArray(scan.sessions[session]) ? scan.sessions[session] : []
+    list.forEach(function(a) {
+      if (!a || typeof a !== "object") return
+      var id = String(a.agent || "")
+      var cur = put(w.address, HERDR_AGENTS[id] || id, herdrState(a.agent_status))
+      if (cur.rows.length < MENU_ROWS)
+        cur.rows.push({ text: clip(a.terminal_title_stripped || baseName(a.cwd) || id, 48), state: herdrState(a.agent_status),
+          session: session, pane: String(a.pane_id || ""), address: w.address })
+    })
+    if (t3 && scan.t3) {
+      var cur = put(w.address, "", "")
+      threads.forEach(function(t) {
+        cur.state = strongerAgentState(cur.state, t.state)
+        if (t.state === "working") cur.count++
+      })
+      cur.rows = threads.slice(0, MENU_ROWS).map(function(t) { return Object.assign({ address: w.address }, t) })
+    }
+  })
+  return out
+}
+
+// What an icon standing for some windows shows: the strongest state, the
+// agent of the window that has it, the count of T3 Code's working threads
+// and the first window's menu rows.
+function agentSummary(windows, info) {
+  var out = { agent: "", state: "", count: 0, rows: [] }
+  ;(windows || []).forEach(function(w) {
+    var i = info[w.address]
+    if (!i) return
+    if (i.agent && (!out.agent || strongerAgentState(out.state, i.state) !== out.state)) out.agent = i.agent
+    out.state = strongerAgentState(out.state, i.state)
+    out.count = Math.max(out.count, i.count)
+    if (!out.rows.length) out.rows = i.rows
+  })
+  return out
+}
+
 // Omarchy's dock visibility modes that show it. Turning it back on restores
 // the saved one; anything else read from the config falls back to Omarchy's default.
 var omarchyDockModes = ["always", "first-app", "hidden"]
@@ -853,5 +980,6 @@ if (typeof module !== "undefined") module.exports = {
   monitorArea: monitorArea, coversBottom: coversBottom,
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
   splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
-  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
+  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentOfProcs: agentOfProcs, herdrState: herdrState,
+  parseAgentScan: parseAgentScan, t3ThreadState: t3ThreadState, agentInfo: agentInfo, agentSummary: agentSummary, corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
 }

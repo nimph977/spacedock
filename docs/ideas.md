@@ -4,7 +4,6 @@ Not promised, roughly in order of value.
 
 ## Next
 
-- **Reporters for more agents** (OpenCode, Codex) next to `hooks/agent-hook`.
 - **Drag onto a preview** to move a window to that workspace.
 - **Launch on the right workspace without switching** (an exec rule for apps
   that start their own process), so starting a set does not depend on what is
