@@ -4,6 +4,23 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Plugged-in drives on the dock: USB sticks, drives and SD cards show up
+  in a section of their own at the dock's very end as soon as Omarchy
+  mounts them, as a USB stick in the
+  theme's accent, and work as folders do: a click shows their contents,
+  files dropped on one are copied onto it, and the right-click menu sorts
+  and shows them as a folder's does (one choice for every drive). The menu
+  also opens a drive in Files and ejects it: everything on it is unmounted,
+  locked if encrypted and the disk powered off, and a notification says it
+  can be pulled out, or why it could not be ejected. A switch on the
+  Folders settings page hides them. A drive comes in as if plugged in, its
+  room opening and the stick rising into it; ejected or pulled out, it sinks
+  into the dock and its room closes after it.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added

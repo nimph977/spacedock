@@ -61,14 +61,11 @@ function normalizeConfig(raw) {
   var folders = Array.isArray(c.folders) ? c.folders.filter(function(f) {
     return f && typeof f.path === "string" && f.path.length > 0
   }).map(function(f) {
-    return {
+    return Object.assign({
       path: f.path,
       name: typeof f.name === "string" && f.name ? f.name : f.path.replace(/\/+$/, "").split("/").pop(),
-      icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder",
-      sort: FOLDER_SORTS.indexOf(f.sort) >= 0 ? f.sort : FOLDER_SORTS[0],
-      view: FOLDER_VIEWS.indexOf(f.view) >= 0 ? f.view : FOLDER_VIEWS[0],
-      display: FOLDER_DISPLAYS.indexOf(f.display) >= 0 ? f.display : FOLDER_DISPLAYS[0]
-    }
+      icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
+    }, folderOptions(f))
   }) : [{ path: "~/Downloads", name: "Downloads", icon: "folder-download" }]
   function choice(v, list) { return list.indexOf(v) >= 0 ? v : list[0] }
   function number(v, lo, hi, def) {
@@ -107,6 +104,10 @@ function normalizeConfig(raw) {
     // The tailnet's machines, as a group at the dock's end.
     tailnet: c.tailnet !== false,
     tailnetFold: choice(c.tailnetFold, TAILNET_FOLDS),
+    // Plugged-in drives, as folders after the folders; one set of folder
+    // options for them all.
+    drives: c.drives !== false,
+    driveFolder: folderOptions(c.driveFolder),
     pins: pins,
     folders: folders
   }
@@ -246,6 +247,16 @@ var FAN_MAX = 10
 // The most entries a folder popup shows; the rest are in the file manager.
 var SHOWN_MAX = 120
 
+// A folder's sort, view and display, each its default when unset or unknown.
+function folderOptions(f) {
+  f = f && typeof f === "object" ? f : {}
+  return {
+    sort: FOLDER_SORTS.indexOf(f.sort) >= 0 ? f.sort : FOLDER_SORTS[0],
+    view: FOLDER_VIEWS.indexOf(f.view) >= 0 ? f.view : FOLDER_VIEWS[0],
+    display: FOLDER_DISPLAYS.indexOf(f.display) >= 0 ? f.display : FOLDER_DISPLAYS[0]
+  }
+}
+
 // Lists a folder's entries for parseListing, symlinks followed, hidden ones left out.
 function listCommand(dir) {
   return ["find", "-L", dir, "-mindepth", "1", "-maxdepth", "1", "-not", "-name", ".*",
@@ -384,6 +395,7 @@ function glyphPath(name) {
   case "package": return "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"
   case "executable": return glyphBox(3, 4, 18, 16, 2) + "M7 10l3 2.5L7 15M12 15h5"
   case "play": return "M8 5v14l11-7z"
+  case "usb": return "M12 3v15M9.5 5.5L12 3l2.5 2.5M12 15.5l-5-3V9.5M12 13l5-3V8" + glyphBox(5.5, 7, 3, 2.5, 0) + glyphCircle(17, 6.8, 1.3) + glyphCircle(12, 19.8, 1.8)
   default: return GLYPH_PAGE
   }
 }
@@ -476,6 +488,7 @@ function kindArt(kind, ext, name, pal) {
 
 // The glyph a folder's freedesktop icon name stands for ("folder-download"
 // is "downloads"), "" for a plain folder.
+var DRIVE_ICON = "drive-removable-media"
 var PLACE_GLYPHS = { "folder-download": "downloads", "folder-documents": "documents", "folder-pictures": "pictures",
   "folder-music": "music", "folder-videos": "videos" }
 function placeGlyph(icon) {
@@ -789,6 +802,35 @@ function osGlyph(os) {
   return "󰟀"
 }
 
+// A drive on 128×92, as a folder on the dock is drawn: a USB stick in the
+// accent, its plug paler, the USB mark cut into it in the background colour.
+function driveArt(pal) {
+  var r = pal.radius
+  return svgArt(svgEl("rect", { x: 0.5, y: 14.5, width: 103, height: 63, rx: r, fill: pal.accent })
+    + svgEl("rect", { x: 103.5, y: 28.5, width: 24, height: 35, rx: Math.min(r, 3), fill: pal.accent, "fill-opacity": ".6" })
+    + svgGlyph("usb", 52, 46, 44, pal.background, 3))
+}
+
+// The mounted filesystems of hot-plugged disks (USB sticks and drives, SD
+// cards), from `lsblk -J -l -p -o PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG`:
+// { dev, disk, path, name }, disk the whole disk an eject powers off.
+function parseDrives(raw) {
+  var list
+  try { list = JSON.parse(raw).blockdevices } catch (e) { return [] }
+  if (!Array.isArray(list)) return []
+  var byPath = {}
+  list.forEach(function(b) { if (b && b.path) byPath[b.path] = b })
+  function top(b) {
+    for (var n = 0; b.pkname && byPath[b.pkname] && n < 8; n++) b = byPath[b.pkname]
+    return b
+  }
+  return list.filter(function(b) {
+    return b && typeof b.mountpoint === "string" && b.mountpoint.charAt(0) === "/" && top(b).hotplug === true
+  }).map(function(b) {
+    return { dev: b.path, disk: top(b).path, path: b.mountpoint, name: b.label || b.mountpoint.split("/").pop() || b.path }
+  })
+}
+
 // A tailnet machine on 128×92, as a folder on the dock is drawn: a screen
 // card in the accent on a stand, the machine's OS glyph cut into it in the
 // background colour. pal as for folderArt, plus glyphFont (a Nerd Font).
@@ -802,6 +844,7 @@ function deviceArt(glyph, pal) {
 }
 
 if (typeof module !== "undefined") module.exports = {
+  driveArt: driveArt, parseDrives: parseDrives, DRIVE_ICON: DRIVE_ICON,
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, osGlyph: osGlyph,
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,

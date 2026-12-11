@@ -131,8 +131,38 @@ PanelWindow {
     target: window.dock
     function onSectionsChanged() { window.syncModels() }
     function onShelfChanged() { window.syncModels() }
+    function onDriveFoldersChanged() { window.syncDrives() }
   }
-  Component.onCompleted: { syncModels(); dock.registerDock(window, screen ? screen.name : "", true) }
+  Component.onCompleted: { syncModels(); syncDrives(); dock.registerDock(window, screen ? screen.name : "", true) }
+
+  // Drives by their device: one that went stays on the dock, marked as
+  // leaving, until it has sunk away (DriveSlot), then forgetDrive drops it.
+  ListModel { id: driveKeys }
+  property var driveByDev: ({})
+  function syncDrives() {
+    var map = Object.assign({}, window.driveByDev)
+    var keys = window.dock.driveFolders.map(function(d) { map[d.dev] = d; return d.dev })
+    // Before any row is added, so a new icon starts with its drive.
+    window.driveByDev = map
+    for (var i = 0; i < driveKeys.count; i++) {
+      var k = driveKeys.get(i).key
+      driveKeys.setProperty(i, "leaving", keys.indexOf(k) < 0)
+    }
+    keys.forEach(function(k) {
+      for (var j = 0; j < driveKeys.count; j++) if (driveKeys.get(j).key === k) return
+      driveKeys.append({ key: k, leaving: false })
+    })
+  }
+  function forgetDrive(key) {
+    for (var i = 0; i < driveKeys.count; i++) {
+      if (driveKeys.get(i).key !== key || !driveKeys.get(i).leaving) continue
+      driveKeys.remove(i)
+      var map = Object.assign({}, window.driveByDev)
+      delete map[key]
+      window.driveByDev = map
+      return
+    }
+  }
   Component.onDestruction: dock.registerDock(window, screen ? screen.name : "", false)
 
   // ---- name above the hovered icon ---------------------------------------
@@ -467,15 +497,17 @@ PanelWindow {
     window.openFolderItem = null
   }
 
-  // Sort, how the icon shows, how the contents show, as macOS's dock does.
+  // Sort, how the icon shows, how the contents show, as macOS's dock does;
+  // a drive's options are those of every drive, and it ejects.
   function openFolderMenu(item) {
     var d = window.dock
     var f = item.folder
     var i = item.index
+    var drive = item.drive
     function pick(name, values) {
       return values.map(function(v) {
         return { text: d.t("folder." + name + "." + v), checked: f[name] === v,
-                 run: function() { d.setFolderOption(i, name, v) } }
+                 run: function() { if (drive) d.setDriveOption(name, v); else d.setFolderOption(i, name, v) } }
       })
     }
     window.closeFolder()
@@ -487,7 +519,8 @@ PanelWindow {
       [{ header: d.t("folder.viewAs") }], pick("view", Model.FOLDER_VIEWS),
       [{ header: "" },
        { text: d.t("folder.openInFiles"), run: function() { d.openFolder(f) } },
-       { text: d.t("folder.remove"), run: function() { d.removeFolder(i) } }])
+       drive ? { text: d.t("drive.eject"), run: function() { d.eject(f) } }
+             : { text: d.t("folder.remove"), run: function() { d.removeFolder(i) } }])
     window.menuAnchor = item
   }
 
@@ -719,6 +752,55 @@ PanelWindow {
         id: tailnetGroup
         dockWindow: window
       }
+
+      // Plugged-in drives, always last.
+      Divider { visible: driveKeys.count > 0 }
+
+      Repeater {
+        model: driveKeys
+        delegate: DriveSlot {}
+      }
+    }
+  }
+
+  // A drive comes in as if plugged in: its room opens, then it rises into
+  // it. Ejected or pulled out, it sinks away first and its room closes after.
+  component DriveSlot: Item {
+    id: slot
+    required property string key
+    required property bool leaving
+    required property int index
+    // 0 gone, 1 in place: the first half opens the room, the second moves the icon.
+    property real shown: 0
+    Behavior on shown { NumberAnimation { duration: window.dock.duration(520); easing.type: Easing.InOutSine } }
+    Component.onCompleted: shown = Qt.binding(function() { return slot.leaving ? 0 : 1 })
+    onShownChanged: if (leaving && shown === 0) window.forgetDrive(key)
+    onLeavingChanged: if (leaving) {
+      if (window.openFolderItem === icon) window.closeFolder()
+      if (window.menuAnchor === icon) window.closeMenu()
+    }
+
+    function ease(t) { return 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3) }
+    readonly property real room: ease(shown * 2)
+    readonly property real rise: ease(shown * 2 - 1)
+
+    width: Math.round(window.slotSize * room)
+    height: window.slotSize
+    visible: width > 0
+    // It sinks into the dock as into a slot, not out under its edge.
+    clip: shown < 1
+
+    FolderIcon {
+      id: icon
+      dockWindow: window
+      modelData: window.driveByDev[slot.key] || ({ path: "", disk: slot.key })
+      index: slot.index
+      enabled: !slot.leaving
+      x: Math.round((slot.width - width) / 2)
+      y: Math.round((1 - slot.rise) * window.slotSize * 0.7)
+      opacity: slot.rise
+      scale: 0.6 + 0.4 * slot.rise
+      transformOrigin: Item.Bottom
     }
   }
 

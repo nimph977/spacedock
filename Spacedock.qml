@@ -509,6 +509,7 @@ Item {
   }
   // A folder's own icon on the dock, from its freedesktop name.
   function folderIconSource(icon) {
+    if (icon === Model.DRIVE_ICON) return root.svgSource(Model.driveArt(root.raisedPalette))
     return root.svgSource(Model.folderArt(Model.placeGlyph(icon), root.raisedPalette, true))
   }
 
@@ -616,6 +617,54 @@ Item {
 
   function openPath(path) {
     Quickshell.execDetached(["xdg-open", path])
+  }
+
+  // ---- drives --------------------------------------------------------------
+
+  // Mounted filesystems of plugged-in disks (Model.parseDrives), as folders
+  // with the shared options. Omarchy mounts them; the mount table changing
+  // reads the disks again.
+  property var drives: []
+  readonly property var driveFolders: root.config.drives ? root.drives.map(function(d) {
+    return Object.assign({ icon: Model.DRIVE_ICON }, root.config.driveFolder, d)
+  }) : []
+  Process {
+    id: driveProc
+    command: ["lsblk", "-J", "-l", "-p", "-o", "PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG"]
+    // Unchanged, the drives keep their icons (a popup may be open on one).
+    stdout: StdioCollector {
+      id: driveOut
+      onStreamFinished: {
+        var next = Model.parseDrives(driveOut.text)
+        if (JSON.stringify(next) !== JSON.stringify(root.drives)) root.drives = next
+      }
+    }
+  }
+  Process {
+    running: root.config.drives
+    command: ["findmnt", "--poll", "-n", "-o", "ACTION"]
+    onRunningChanged: if (running) driveRead.restart()
+    stdout: SplitParser { onRead: driveRead.restart() }
+  }
+  Timer {
+    id: driveRead
+    interval: 300
+    onTriggered: { driveProc.running = false; driveProc.running = true }
+  }
+
+  // Unmounts the drive's disk, locks it if encrypted, powers it off; a
+  // notification says when it can be pulled out, or why not.
+  function eject(drive) {
+    Quickshell.execDetached(["bash", Qt.resolvedUrl("scripts/eject.sh").toString().replace(/^file:\/\//, ""),
+      drive.disk, root.t("drive.ejected", drive.name), root.t("drive.ejectFailed", drive.name)])
+  }
+
+  // name: "sort", "view" or "display", for every drive.
+  function setDriveOption(name, value) {
+    root.writeConfig(function(raw) {
+      raw.driveFolder = Object.assign({}, root.config.driveFolder)
+      raw.driveFolder[name] = value
+    })
   }
 
   // ---- tailnet -------------------------------------------------------------

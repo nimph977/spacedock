@@ -8,6 +8,7 @@ import "Model.js" as Model
 // A folder on the dock: its icon, or with "stack" its newest files piled up.
 // It lists the folder when it loads, when its popup opens and, as a stack,
 // every half minute. Left click shows the contents, right click the menu.
+// A plugged-in drive is one too, which stays put: it leaves when ejected.
 Item {
   id: folderIcon
 
@@ -15,6 +16,7 @@ Item {
   required property var modelData
   required property int index
   readonly property var folder: modelData
+  readonly property bool drive: !!folder.disk
   readonly property var dock: dockWindow.dock
   readonly property string path: dock.expandPath(folder.path)
 
@@ -74,7 +76,7 @@ Item {
     anchors.centerIn: parent
     width: folderIcon.dockWindow.iconSize
     height: width
-    opacity: folderIcon.dockWindow.dragging && folderIcon.dockWindow.dragFolder === folderIcon.index ? 0.25 : 1
+    opacity: !folderIcon.drive && folderIcon.dockWindow.dragging && folderIcon.dockWindow.dragFolder === folderIcon.index ? 0.25 : 1
     scale: folderIcon.dropOver ? 1.15 : folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
     Behavior on scale { NumberAnimation { duration: folderIcon.dock.duration(120); easing.type: Easing.OutCubic } }
@@ -150,7 +152,7 @@ Item {
       moved = false
     }
     onPositionChanged: function(event) {
-      if (!pressed || !(pressedButtons & Qt.LeftButton)) return
+      if (!pressed || !(pressedButtons & Qt.LeftButton) || folderIcon.drive) return
       var p = mapToItem(folderIcon.dockWindow.contentItem, event.x, event.y)
       if (!moved && Math.hypot(event.x - pressAt.x, event.y - pressAt.y) > 6) {
         moved = true

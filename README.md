@@ -40,6 +40,12 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   its newest files. Click a subfolder to step into it; the path on top,
   Backspace, Alt+Left or the mouse's back button lead back. Drag a file out
   onto an app's window, a folder or an app on the dock.
+- **Drives.** USB sticks, drives and SD cards sit at the dock's end while
+  Omarchy has them mounted, drawn as a USB stick in the theme's accent, and
+  work as folders do: their contents, drops, sort and view (shared by all
+  drives). Right-click to open one in Files or eject it: it is unmounted,
+  locked if encrypted and powered off, and a notification says when it can
+  be pulled out.
 - **Quick Look.** Space over a file in a folder shows it; Space or Escape
   closes it.
 - **Drop files** on an app that opens their types to open them with it, or
@@ -106,7 +112,8 @@ triangle floats. A folder's `icon` is `folder`,
 `folder-download`, `folder-documents`, `folder-pictures`, `folder-music` or
 `folder-videos`, drawn in the theme's accent; its `sort` is `added`,
 `modified`, `created`, `name` or `kind`, its `view` `auto`, `fan`, `grid` or
-`list`, its `display` `folder` or `stack`. `tailnet: false` hides the
+`list`, its `display` `folder` or `stack`. `drives: false` hides plugged-in
+drives; `driveFolder` holds their `sort`, `view` and `display`. `tailnet: false` hides the
 tailnet's machines; `tailnetFold` is `auto` (fold above three), `open` or
 `folded`.
 Everything else has a row in the settings.

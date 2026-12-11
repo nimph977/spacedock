@@ -375,3 +375,33 @@ test("dockRadius follows Omarchy on Theme, the slider on Rounded", () => {
   assert.equal(M.dockRadius(M.normalizeConfig({ corners: "square", radius: 20 }), 10), 0)
   assert.equal(M.normalizeConfig({ corners: "bogus" }).corners, "theme")
 })
+
+test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
+  const raw = JSON.stringify({ blockdevices: [
+    { path: "/dev/sda", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true },
+    { path: "/dev/sda1", pkname: "/dev/sda", type: "part", label: "A&Ł all", mountpoint: "/run/media/u/A&Ł all", hotplug: true },
+    { path: "/dev/sda2", pkname: "/dev/sda", type: "part", label: null, mountpoint: null, hotplug: true },
+    { path: "/dev/sdb", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true },
+    { path: "/dev/sdb1", pkname: "/dev/sdb", type: "part", label: null, mountpoint: null, hotplug: true },
+    // An unlocked LUKS stick: the cleartext device is not marked hot-plugged.
+    { path: "/dev/mapper/luks-1", pkname: "/dev/sdb1", type: "crypt", label: null, mountpoint: "/run/media/u/secret", hotplug: false },
+    { path: "/dev/zram0", pkname: null, type: "disk", label: "zram0", mountpoint: "[SWAP]", hotplug: false },
+    { path: "/dev/nvme0n1p1", pkname: "/dev/nvme0n1", type: "part", label: null, mountpoint: "/boot", hotplug: false },
+    { path: "/dev/nvme0n1", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: false }
+  ] })
+  assert.deepEqual(M.parseDrives(raw), [
+    { dev: "/dev/sda1", disk: "/dev/sda", path: "/run/media/u/A&Ł all", name: "A&Ł all" },
+    { dev: "/dev/mapper/luks-1", disk: "/dev/sdb", path: "/run/media/u/secret", name: "secret" }
+  ])
+  assert.deepEqual(M.parseDrives(""), [])
+  assert.deepEqual(M.parseDrives("{}"), [])
+})
+
+test("drives are on by default and share one set of folder options", () => {
+  const c = M.normalizeConfig({})
+  assert.equal(c.drives, true)
+  assert.deepEqual(c.driveFolder, { sort: "added", view: "auto", display: "folder" })
+  assert.deepEqual(M.normalizeConfig({ drives: false, driveFolder: { sort: "name", view: "bad" } }).driveFolder,
+    { sort: "name", view: "auto", display: "folder" })
+  assert.match(M.driveArt({ accent: "#d4a", background: "#111", radius: 6 }), /fill="#d4a"/)
+})

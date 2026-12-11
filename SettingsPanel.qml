@@ -343,6 +343,12 @@ PanelWindow {
         // ---- folders
         Page {
           name: "folders"
+          SwitchRow {
+            label: panel.t("settings.drives")
+            hint: panel.t("settings.drivesHint")
+            checked: panel.config.drives
+            onToggled: panel.dock.setOption("drives", !panel.config.drives)
+          }
           Repeater {
             model: panel.config.folders
             delegate: Item {

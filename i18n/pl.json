@@ -111,5 +111,10 @@
   "settings.option.folded": "Zawsze",
   "tailnet.open": "Otwórz w Plikach",
   "tailnet.send": "Wyślij pliki…",
-  "tailnet.copy": "Kopiuj do schowka"
+  "tailnet.copy": "Kopiuj do schowka",
+  "settings.drives": "Pokazuj podłączone dyski",
+  "settings.drivesHint": "Pendrive'y, dyski USB i karty SD są na końcu docka, póki są zamontowane, i działają jak foldery. Prawy klik pozwala je wysunąć.",
+  "drive.eject": "Wysuń",
+  "drive.ejected": "%1 można już odłączyć",
+  "drive.ejectFailed": "Nie udało się wysunąć %1"
 }

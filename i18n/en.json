@@ -111,5 +111,10 @@
   "settings.option.folded": "Always",
   "tailnet.open": "Open in Files",
   "tailnet.send": "Send files…",
-  "tailnet.copy": "Copy to clipboard"
+  "tailnet.copy": "Copy to clipboard",
+  "settings.drives": "Show plugged-in drives",
+  "settings.drivesHint": "USB sticks, drives and SD cards sit at the dock's end while mounted, and work as folders do. Right-click one to eject it.",
+  "drive.eject": "Eject",
+  "drive.ejected": "%1 can be removed",
+  "drive.ejectFailed": "Could not eject %1"
 }
