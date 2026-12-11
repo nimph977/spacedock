@@ -44,19 +44,26 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   closes it.
 - **Drop files** on an app that opens their types to open them with it, or
   on a folder to copy them in.
+- **Tailnet.** While Tailscale runs, its online machines sit at the dock's
+  end (folded into the Tailscale mark when there are more than three, or as
+  set). Drop files or folders on one to send them with Taildrop (a folder
+  goes as a .zip); click it to open it in Omarchy's Files over sftp, send
+  files or copy its name, DNS name or addresses. Each machine is a screen
+  in the theme's accent with its OS on it, drawn as the folders are.
 - **Appearance**: background, opacity, blur, border, corners, icon size,
   hover effect (grow, lift, glow), an icon set for the dock alone or the
   Theme's (Omarchy's menu, Look > Icons), and apps asking for attention
   bounce or pulse.
 - **Auto-hide**: always, or smart (only while a window reaches under the
-  dock); the bottom edge brings it back.
+  dock); the bottom edge brings it back. Smart auto-hide is also a switch in
+  the apps button's right-click menu.
 - **Previews.** Rest the pointer on another workspace to see it live; click
   a window to jump to it.
 - **Agent badges.** A terminal running a coding agent shows whether it works,
   waits for you, or is done (see [Agent badges](#agent-badges)).
 - **Settings** (right-click the apps button or the dock's empty space, or
   `omarchy-shell spacedock settings`): pages for appearance, icons,
-  behavior, workspaces, the shelf, folders and About.
+  behavior, workspaces, the shelf, folders, the tailnet and About.
 - **Your language**: follows Omarchy's display language (English, Polish).
 
 ![The settings panel in Polish](docs/screenshots/settings-pl.png)
@@ -81,21 +88,26 @@ writes the same file:
   "shelf": true,
   "collapse": true,
   "pins": { "shelf": ["zen"], "3": ["org.mozilla.Thunderbird", "mattermost-desktop"] },
-  "labels": { "3": "✉" },
+  "layoutIcons": true,
   "folders": [{ "path": "~/Downloads", "name": "Downloads", "icon": "folder-download",
                 "sort": "added", "view": "auto", "display": "stack" }],
   "autohide": "smart",
-  "background": "theme", "opacity": 85, "blur": true, "radius": 12,
+  "background": "theme", "opacity": 85, "blur": true, "corners": "theme",
   "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid"
 }
 ```
 
 Pins are desktop ids. `shelf: false` hides the shelf (its pins are kept),
 `collapse: false` shows every section open; `defaultSpaces: false` drops
-empty workspaces 1–5. `labels` replaces a workspace's
-number (up to 4 characters). Folder icons are Adwaita `places` names; a
-folder's `sort` is `added`, `modified`, `created`, `name` or `kind`, its
-`view` `auto`, `fan`, `grid` or `list`, its `display` `folder` or `stack`.
+empty workspaces 1–5. `layoutIcons: true` marks each workspace's layout
+under its number, as Omarchy's bar does: a square tiles, a circle scrolls, a
+triangle floats. A folder's `icon` is `folder`,
+`folder-download`, `folder-documents`, `folder-pictures`, `folder-music` or
+`folder-videos`, drawn in the theme's accent; its `sort` is `added`,
+`modified`, `created`, `name` or `kind`, its `view` `auto`, `fan`, `grid` or
+`list`, its `display` `folder` or `stack`. `tailnet: false` hides the
+tailnet's machines; `tailnetFold` is `auto` (fold above three), `open` or
+`folded`.
 Everything else has a row in the settings.
 
 ## Install

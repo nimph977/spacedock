@@ -29,23 +29,54 @@ QtObject {
     return src.indexOf(lib.userIcons) === 0 && src.indexOf("?") < 0 ? src + "?set=" + rev : src
   }
 
+  // The first of an app's names (Model.iconNames) the set in use draws in
+  // the theme's colours, else its own icon. "original" never swaps names.
+  function appIconSource(names) {
+    if (lib.iconSet !== "original")
+      for (var i = 0; i < names.length; i++) if (lib.draws(names[i])) return lib.iconSource(names[i])
+    return lib.iconSource(names[0])
+  }
+  function draws(name) {
+    // The overrides hold the chosen set, or the dock's own glyphs alone.
+    if (String(lib.overrides[name] || "").indexOf("/spacedock/icons/") >= 0) return true
+    return !lib.iconSet && !!lib.desktopDrawn[name]
+  }
+  // The set's drawing of a glyph the dock also draws itself, else "".
+  function glyphSource(name) {
+    return lib.draws(name) ? lib.iconSource(name) : ""
+  }
+
+  // { name: true } of what the desktop's set draws.
+  property var desktopDrawn: ({})
+  property Process drawnProc: Process {
+    command: ["bash", lib.script, "drawn"]
+    stdout: StdioCollector {
+      id: drawnOut
+      onStreamFinished: {
+        var next = {}
+        String(drawnOut.text || "").split("\n").forEach(function(n) { if (n) next[n] = true })
+        lib.desktopDrawn = next
+      }
+    }
+  }
+
   // The set the running draw is for, and whether another is due after it.
   property string drawing: ""
   property bool drawAgain: false
   property var drawn: ({})
 
   function redraw() {
-    if (!lib.iconSet) { lib.overrides = ({}); return }
     if (drawProc.running) { lib.drawAgain = true; return }
     lib.drawing = lib.iconSet
     drawProc.running = true
   }
 
   onIconSetChanged: redraw()
-  Component.onCompleted: listProc.running = true
+  Component.onCompleted: { listProc.running = true; drawnProc.running = true; redraw() }
 
   property Process drawProc: Process {
-    command: ["timeout", "20", "bash", lib.script, lib.drawing]
+    // With no set of its own the dock still draws its glyphs in the desktop's.
+    command: ["timeout", "20", "bash", lib.script, lib.drawing || "own"]
     onStarted: lib.drawn = ({})
     stdout: StdioCollector {
       id: drawOut
@@ -84,6 +115,6 @@ QtObject {
   }
   property Timer settle: Timer {
     interval: 1500
-    onTriggered: { lib.revision++; lib.redraw(); listProc.running = true }
+    onTriggered: { lib.revision++; lib.redraw(); listProc.running = true; drawnProc.running = true }
   }
 }

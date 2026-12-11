@@ -10,6 +10,24 @@
 
 var SHELF = "shelf"
 
+// Omarchy squares its whole UI when Hyprland's rounding is 0; round to at
+// least `min` only when the user keeps rounded corners.
+function corner(rounding, min) {
+  return rounding > 0 ? Math.max(rounding, min) : 0
+}
+
+// The dock's own corners: Theme takes Hyprland's rounding, Rounded the
+// radius set in the settings, Square none.
+function dockRadius(config, rounding) {
+  return config.corners === "square" ? 0 : config.corners === "rounded" ? config.radius : Math.max(0, rounding)
+}
+
+// A shape inset by `pad` inside one rounded by `outer`: concentric corners,
+// so the gap between the two curves stays `pad` all the way round.
+function innerRadius(outer, pad) {
+  return Math.max(0, outer - pad)
+}
+
 function isSpaceId(id) {
   return /^[1-9][0-9]?$/.test(String(id))
 }
@@ -32,12 +50,6 @@ function normalizeConfig(raw) {
     })
     if (list.length) pins[t] = list
   })
-  var labels = {}
-  if (c.labels && typeof c.labels === "object") {
-    Object.keys(c.labels).forEach(function(id) {
-      if (isSpaceId(id) && typeof c.labels[id] === "string") labels[id] = c.labels[id].slice(0, 4)
-    })
-  }
   var folders = Array.isArray(c.folders) ? c.folders.filter(function(f) {
     return f && typeof f.path === "string" && f.path.length > 0
   }).map(function(f) {
@@ -60,6 +72,7 @@ function normalizeConfig(raw) {
     opacity: number(c.opacity, 0, 100, 100),
     blur: c.blur === true,
     border: c.border !== false,
+    corners: choice(c.corners, ["theme", "rounded", "square"]),
     radius: number(c.radius, 0, 32, 12),
     // Icons.
     iconSize: number(c.iconSize, 24, 64, 36),
@@ -79,10 +92,45 @@ function normalizeConfig(raw) {
     // A section with one app folds too; off, that app shows full size.
     collapseSingle: c.collapseSingle === true,
     previews: c.previews !== false,
+    // Each workspace's layout (tiling, scrolling, floating) under its number.
+    layoutIcons: c.layoutIcons === true,
+    // The tailnet's machines, as a group at the dock's end.
+    tailnet: c.tailnet !== false,
+    tailnetFold: choice(c.tailnetFold, TAILNET_FOLDS),
     pins: pins,
-    labels: labels,
     folders: folders
   }
+}
+
+// "<id> <mode>" lines, one per workspace, as
+// omarchy-hyprland-workspace-layout-current prints each mode: { id: mode }.
+function parseLayouts(text) {
+  var out = {}
+  String(text || "").split("\n").forEach(function(line) {
+    var m = /^(\d+) (dwindle|scrolling|floating)$/.exec(line.trim())
+    if (m) out[m[1]] = m[2]
+  })
+  return out
+}
+
+// The mark under a workspace's number, as Omarchy's bar marks a layout: a
+// square tiles, a circle scrolls, a triangle floats. A solid SVG 24 units
+// across; the stroke rounds the triangle's corners.
+function layoutMark(mode, color) {
+  var a = { fill: color, stroke: color, "stroke-width": 1.6, "stroke-linejoin": "round" }
+  var shape = mode === "scrolling" ? svgEl("circle", Object.assign({ cx: 12, cy: 12, r: 10.6 }, a))
+    : mode === "floating" ? svgEl("path", Object.assign({ d: "M12 1.6L23 21.4H1Z" }, a))
+    : svgEl("rect", Object.assign({ x: 1.6, y: 1.6, width: 20.8, height: 20.8, rx: 4 }, a))
+  return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\">" + shape + "</svg>"
+}
+
+// Each layout's colour from the theme's colors.toml (tiling blue, scrolling
+// green, floating magenta), nudged to read 3:1 on bg as a mark; "" when the
+// theme has no such colour.
+function layoutColor(mode, colors, bg) {
+  var name = mode === "scrolling" ? "green" : mode === "floating" ? "magenta" : "blue"
+  var c = parseCss((colors || {})[name])
+  return c ? toCss(readable(c, bg, 3)) : ""
 }
 
 // Where key is pinned: "shelf", a workspace id as a string, or "".
@@ -165,6 +213,18 @@ function nextWindow(list) {
   return list[0]
 }
 
+// Names an app's icon may go by in an Omarchy icon set, best first: its own
+// icon, then its id and the id's last part, lowercased, as the sets name
+// apps ("com.t3tools.T3Code" is drawn as "t3code").
+function iconNames(icon, key) {
+  var out = []
+  key = String(key || "")
+  ;[icon, key, key.split(".").pop().toLowerCase(), key.toLowerCase()].forEach(function(n) {
+    if (n && out.indexOf(n) < 0) out.push(n)
+  })
+  return out
+}
+
 // ---- folders ----------------------------------------------------------------
 
 // The first of each is the default.
@@ -244,23 +304,172 @@ function thumbKind(entry) {
   return ""
 }
 
-// A freedesktop icon name for an entry.
-function fileIcon(entry) {
+// An entry's kind, in the words of Omarchy's Files.
+function fileKind(entry) {
   if (entry.dir) return "folder"
   var e = entry.ext
-  if (PICTURES.indexOf(e) >= 0 || RAW_PICTURES.indexOf(e) >= 0) return "image-x-generic"
-  if (VIDEOS.indexOf(e) >= 0) return "video-x-generic"
-  if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio-x-generic"
-  if (["pdf", "epub"].indexOf(e) >= 0) return "x-office-document"
-  if (["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml"].indexOf(e) >= 0) return "text-x-script"
-  if (["ttf", "otf", "woff", "woff2"].indexOf(e) >= 0) return "font-x-generic"
-  if (["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"].indexOf(e) >= 0) return "package-x-generic"
-  if (["deb", "rpm", "appimage", "exe", "msi"].indexOf(e) >= 0) return "application-x-executable"
-  if (["html", "htm"].indexOf(e) >= 0) return "text-html"
-  if (["doc", "docx", "odt", "rtf"].indexOf(e) >= 0) return "x-office-document"
-  if (["xls", "xlsx", "ods", "csv"].indexOf(e) >= 0) return "x-office-spreadsheet"
-  if (["ppt", "pptx", "odp"].indexOf(e) >= 0) return "x-office-presentation"
-  return "text-x-generic"
+  if (PICTURES.indexOf(e) >= 0 || RAW_PICTURES.indexOf(e) >= 0) return "image"
+  if (VIDEOS.indexOf(e) >= 0) return "video"
+  if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio"
+  if (e === "pdf") return "pdf"
+  if (["txt", "md", "log", "rrdata"].indexOf(e) >= 0) return "text"
+  if (["epub", "doc", "docx", "odt", "rtf"].indexOf(e) >= 0) return "document"
+  if (["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml", "html", "htm", "json", "css", "toml", "yaml", "yml"].indexOf(e) >= 0) return "code"
+  if (["ttf", "otf", "woff", "woff2"].indexOf(e) >= 0) return "font"
+  if (["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"].indexOf(e) >= 0) return "archive"
+  if (["deb", "rpm", "pkg"].indexOf(e) >= 0) return "package"
+  if (["appimage", "exe", "msi", "bin"].indexOf(e) >= 0) return "executable"
+  if (["iso", "img", "dmg"].indexOf(e) >= 0) return "disc"
+  if (["db", "sqlite", "sqlite3"].indexOf(e) >= 0) return "database"
+  if (["xls", "xlsx", "ods", "csv"].indexOf(e) >= 0) return "spreadsheet"
+  if (["ppt", "pptx", "odp"].indexOf(e) >= 0) return "presentation"
+  return "file"
+}
+
+// The theme colour (colors.toml) each kind is drawn in, as in Files.
+function kindColorName(kind) {
+  if (kind === "pdf") return "red"
+  if (kind === "text" || kind === "document") return "blue"
+  if (["code", "image", "disc", "database"].indexOf(kind) >= 0) return "cyan"
+  if (kind === "audio" || kind === "font") return "magenta"
+  if (kind === "video" || kind === "presentation") return "orange"
+  if (kind === "archive" || kind === "package") return "yellow"
+  if (kind === "spreadsheet" || kind === "executable") return "green"
+  return "muted"
+}
+
+// `key = "#hex"` lines of a theme's colors.toml.
+function parseThemeColors(text) {
+  var out = {}
+  String(text || "").split("\n").forEach(function(line) {
+    var m = line.match(/^\s*([a-z_]+)\s*=\s*"(#[0-9a-fA-F]{6})"/)
+    if (m) out[m[1]] = m[2]
+  })
+  return out
+}
+
+// Line glyphs on a 24-unit grid; these and the art below follow Omarchy's
+// Files (folio, MIT).
+function glyphBox(x, y, w, h, r) {
+  return "M" + (x + r) + " " + y + "H" + (x + w - r) + "Q" + (x + w) + " " + y + " " + (x + w) + " " + (y + r)
+    + "V" + (y + h - r) + "Q" + (x + w) + " " + (y + h) + " " + (x + w - r) + " " + (y + h)
+    + "H" + (x + r) + "Q" + x + " " + (y + h) + " " + x + " " + (y + h - r) + "V" + (y + r) + "Q" + x + " " + y + " " + (x + r) + " " + y + "Z"
+}
+function glyphCircle(x, y, r) {
+  return "M" + (x - r) + " " + y + "a" + r + " " + r + " 0 1 0 " + 2 * r + " 0a" + r + " " + r + " 0 1 0 " + -2 * r + " 0"
+}
+var GLYPH_PAGE = "M8 3H14L18 7V19Q18 21 16 21H8Q6 21 6 19V5Q6 3 8 3ZM14 3v4h4"
+function glyphPath(name) {
+  switch (name) {
+  case "documents": return GLYPH_PAGE + "M9 12h6M9 16h6"
+  case "downloads": return "M12 4v11M7 10l5 5 5-5M4 20h16"
+  case "pictures": return glyphBox(3, 5, 18, 14, 2) + "M3 16l5-5 4 4 3-3 6 6" + glyphCircle(16, 9, 1.5)
+  case "music": return "M9 17V5l11-2v12" + glyphCircle(6.5, 17, 2.5) + glyphCircle(17.5, 15, 2.5)
+  case "videos": return glyphBox(3, 5, 18, 14, 2) + "M10 9v6l5-3z"
+  case "archive": return glyphBox(3, 4, 18, 16, 2) + "M3 9h18M12 9v8M9.5 12h2.5M12 15h2.5"
+  case "spreadsheet": return glyphBox(3, 4, 18, 16, 2) + "M3 9.5h18M3 14.5h18M9 9.5v10.5M15 9.5v10.5"
+  case "presentation": return glyphBox(3, 4, 18, 12, 2) + "M12 16v3M8 21l4-2 4 2M7.5 13v-2M12 13v-5M16.5 13v-3.5"
+  case "font": return "M5.5 20L12 4l6.5 16M7.5 15h9M4 20h3.5M16.5 20h3.5"
+  case "database": return "M4.5 6.5a7.5 2.5 0 1 0 15 0a7.5 2.5 0 1 0 -15 0M4.5 6.5v11M19.5 6.5v11M4.5 12a7.5 2.5 0 0 0 15 0M4.5 17.5a7.5 2.5 0 0 0 15 0"
+  case "package": return "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"
+  case "executable": return glyphBox(3, 4, 18, 16, 2) + "M7 10l3 2.5L7 15M12 15h5"
+  case "play": return "M8 5v14l11-7z"
+  default: return GLYPH_PAGE
+  }
+}
+
+// SVG pieces; colours are "#rrggbb" or "rgb(…)", opacity separate.
+function svgAttrs(a) {
+  var out = ""
+  for (var k in a) out += " " + k + "=\"" + a[k] + "\""
+  return out
+}
+function svgEl(tag, a) { return "<" + tag + svgAttrs(a) + "/>" }
+// A glyph `size` units across, centred on (cx, cy).
+function svgGlyph(name, cx, cy, size, color, stroke) {
+  var k = size / 24
+  return "<g transform=\"translate(" + (cx - size / 2) + " " + (cy - size / 2) + ") scale(" + k + ")\">"
+    + svgEl("path", { d: glyphPath(name), fill: "none", stroke: color, "stroke-width": stroke / k,
+      "stroke-linecap": "round", "stroke-linejoin": "round" }) + "</g>"
+}
+// The extension on a strip of the kind's colour, its left edge or centre at x.
+function svgBadge(ext, x, bottom, pal, color, centred) {
+  var text = String(ext || "").toUpperCase().slice(0, 4)
+  if (!text) return ""
+  var w = text.length * 5.6 + 8, h = 12
+  var left = centred ? x - w / 2 : x
+  return svgEl("rect", { x: left, y: bottom - h, width: w, height: h, fill: color })
+    + "<text x=\"" + (left + w / 2) + "\" y=\"" + (bottom - 3) + "\" text-anchor=\"middle\" font-family=\"" + pal.font
+    + "\" font-size=\"9\" font-weight=\"bold\" fill=\"" + pal.background + "\">" + text + "</text>"
+}
+function svgArt(body) {
+  return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 128 92\" width=\"128\" height=\"92\">" + body + "</svg>"
+}
+
+// A folder: a card with a tab on its top left edge, corners rounded by r.
+function folderPath(r) {
+  if (r <= 0) return "M4.5 88.5V0.5H46L50 6.5H123.5V88.5Z"
+  var t = Math.min(r, 3)
+  return "M4.5 " + (88.5 - r) + "V" + (0.5 + r) + "Q4.5 0.5 " + (4.5 + r) + " 0.5"
+    + "H" + (46 - t) + "Q46 0.5 " + (46 + t * 0.6) + " " + (0.5 + t * 0.9) + "L" + (50 - t * 0.6) + " " + (6.5 - t * 0.9)
+    + "Q50 6.5 " + (50 + t) + " 6.5H" + (123.5 - r) + "Q123.5 6.5 123.5 " + (6.5 + r)
+    + "V" + (88.5 - r) + "Q123.5 88.5 " + (123.5 - r) + " 88.5H" + (4.5 + r) + "Q4.5 88.5 4.5 " + (88.5 - r) + "Z"
+}
+
+// A folder's picture on 128×92: a quiet card, as in Files, or `solid` in
+// the accent, as a folder on the dock stands among app icons. Its place's
+// glyph ("downloads") sits on it when it has one. pal: { background,
+// lighter, dark, foreground, muted, accent, colors: colors.toml, radius, font }.
+function folderArt(place, pal, solid) {
+  return svgArt(svgEl("path", { d: folderPath(pal.radius), fill: solid ? pal.accent : pal.lighter })
+    + (place ? svgGlyph(place, 64, 47.5, 36, solid ? pal.background : pal.accent, 2.6) : ""))
+}
+
+// A stand-in for a file with no thumbnail, on 128×92: a page with text
+// lines, a card with its kind's glyph, a disc, a waveform or a reel, as
+// Files draws them, with its extension on a badge.
+function kindArt(kind, ext, name, pal) {
+  if (kind === "folder") return folderArt("", pal)
+  var color = (pal.colors || {})[kindColorName(kind)] || pal.muted
+  var r = pal.radius
+  var edge = { fill: pal.lighter, stroke: pal.foreground, "stroke-opacity": ".16", "stroke-width": 1, rx: r }
+  if (kind === "audio") {
+    var bars = ""
+    for (var i = 0; i < 18; i++) {
+      var h = 0
+      for (var j = 0; j < name.length; j++) h = (h * 31 + name.charCodeAt(j) + i * 7) % 997
+      var bh = 10 + h % 40
+      bars += svgEl("rect", { x: 11.5 + i * 6, y: 46 - bh / 2, width: 3, height: bh, fill: color })
+    }
+    return svgArt(svgEl("rect", { width: 128, height: 92, fill: pal.lighter, rx: r }) + bars)
+  }
+  if (kind === "video")
+    return svgArt(svgEl("rect", { width: 128, height: 92, fill: pal.dark, rx: r }) + svgGlyph("play", 64, 46, 22, color, 1.6))
+  if (kind === "disc")
+    return svgArt(svgEl("circle", { cx: 64, cy: 46, r: 44, fill: pal.lighter, stroke: color, "stroke-opacity": ".55", "stroke-width": 1.5 })
+      + "<g transform=\"translate(20 2)\">" + svgEl("path", { d: "M17.1 41.6A27 27 0 0 1 32.6 19.5M70.6 39.3A27 27 0 0 1 63.1 63.1",
+        fill: "none", stroke: color, "stroke-opacity": ".45", "stroke-width": 2, "stroke-linecap": "round" }) + "</g>"
+      + svgEl("circle", { cx: 64, cy: 46, r: 16, fill: "none", stroke: color, "stroke-opacity": ".45", "stroke-width": 1 })
+      + svgEl("circle", { cx: 64, cy: 46, r: 8, fill: pal.background, stroke: pal.foreground, "stroke-opacity": ".22", "stroke-width": 1.5 })
+      + svgBadge(ext, 64, 83, pal, color, true))
+  var symbol = { archive: "archive", spreadsheet: "spreadsheet", presentation: "presentation", font: "font",
+    database: "database", package: "package", executable: "executable" }[kind]
+  if (symbol)
+    return svgArt(svgEl("rect", Object.assign({ x: 22.5, y: 0.5, width: 83, height: 91 }, edge))
+      + svgGlyph(symbol, 64, ext ? 38 : 46, 40, color, 2.3) + svgBadge(ext, 22, 86, pal, color))
+  var lines = [[21, 48], [29, 48], [37, 40], [45, 48], [53, 30]].map(function(l) {
+    return svgEl("rect", { x: 40, y: l[0], width: l[1], height: 2, fill: pal.foreground, "fill-opacity": ".3" })
+  }).join("")
+  return svgArt(svgEl("rect", Object.assign({ x: 31.5, y: 0.5, width: 65, height: 91 }, edge))
+    + svgEl("rect", { x: 40, y: 11, width: 34, height: 4, fill: color }) + lines + svgBadge(ext, 31, 86, pal, color))
+}
+
+// The glyph a folder's freedesktop icon name stands for ("folder-download"
+// is "downloads"), "" for a plain folder.
+var PLACE_GLYPHS = { "folder-download": "downloads", "folder-documents": "documents", "folder-pictures": "pictures",
+  "folder-music": "music", "folder-videos": "videos" }
+function placeGlyph(icon) {
+  return PLACE_GLYPHS[icon] || ""
 }
 
 // ---- dropping files ----------------------------------------------------------
@@ -444,12 +653,152 @@ function omarchyDockMode(on, saved) {
   return omarchyDockModes.indexOf(saved) >= 0 ? saved : "first-app"
 }
 
+// ---- contrast ---------------------------------------------------------------
+// Colours are { r, g, b[, a] } in 0..1, as QML's color gives them.
+
+// WCAG 2 relative luminance and contrast ratio (1..21).
+function luminance(c) {
+  function channel(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+  return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+}
+function contrast(a, b) {
+  var x = luminance(a), y = luminance(b)
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+
+function mix(a, b, t) {
+  return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+// What shows for a see-through fill laid over the colour under it.
+function over(fill, under) {
+  return mix(under, fill, fill.a === undefined ? 1 : fill.a)
+}
+
+// The colour itself when it reads on bg at the ratio given, else the least
+// step of it toward white or black (whichever bg leaves more room for) that
+// does, so a theme's hue survives wherever it can.
+function readable(fg, bg, ratio) {
+  if (contrast(fg, bg) >= ratio) return fg
+  var white = { r: 1, g: 1, b: 1 }, black = { r: 0, g: 0, b: 0 }
+  var to = contrast(white, bg) >= contrast(black, bg) ? white : black
+  var lo = 0, hi = 1
+  for (var i = 0; i < 16; i++) {
+    var t = (lo + hi) / 2
+    if (contrast(mix(fg, to, t), bg) >= ratio) hi = t
+    else lo = t
+  }
+  return mix(fg, to, hi)
+}
+
+// "#rrggbb" or "rgb(r,g,b)" (0..255) to a colour, and back to "#rrggbb".
+function parseCss(s) {
+  s = String(s || "")
+  var m = s.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i)
+  if (m) return { r: parseInt(m[1], 16) / 255, g: parseInt(m[2], 16) / 255, b: parseInt(m[3], 16) / 255 }
+  m = s.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/)
+  return m ? { r: m[1] / 255, g: m[2] / 255, b: m[3] / 255 } : null
+}
+function toCss(c) {
+  return "#" + [c.r, c.g, c.b].map(function(v) {
+    var h = Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16)
+    return h.length < 2 ? "0" + h : h
+  }).join("")
+}
+
+// The art palette (folderArt, kindArt) fitted to the surface it lies on:
+// the paper (lighter, dark) stands off it at 2:1, so a folder or a card
+// keeps its shape, and the accent and kind colours drawn on the paper read
+// there at 3:1.
+function fitPalette(pal, surface) {
+  function fit(css, bg, ratio) {
+    var c = parseCss(css)
+    return c ? toCss(readable(c, bg, ratio)) : css
+  }
+  var out = Object.assign({}, pal)
+  out.lighter = fit(pal.lighter, surface, 2)
+  out.dark = fit(pal.dark, surface, 2)
+  var paper = parseCss(out.lighter) || surface
+  out.accent = fit(pal.accent, paper, 3)
+  out.muted = fit(pal.muted, paper, 3)
+  out.colors = {}
+  for (var k in pal.colors || {}) out.colors[k] = fit(pal.colors[k], paper, 3)
+  return out
+}
+
+// ---- tailnet ----------------------------------------------------------------
+
+// "auto" folds the group once it holds more than TAILNET_FOLD_OVER machines.
+var TAILNET_FOLDS = ["auto", "open", "folded"]
+var TAILNET_FOLD_OVER = 3
+
+function tailnetFolded(mode, count) {
+  return mode === "folded" || (mode === "auto" && count > TAILNET_FOLD_OVER)
+}
+
+// The online machines of `tailscale status --json`, by name, and whether
+// Taildrop is on for this tailnet; nothing when Tailscale is not running.
+function parseTailnet(raw) {
+  var none = { devices: [], fileSharing: false }
+  var s
+  try { s = JSON.parse(raw || "") } catch (e) { return none }
+  if (!s || s.BackendState !== "Running") return none
+  var self = s.Self || {}
+  var cap = "https://tailscale.com/cap/file-sharing"
+  var fileSharing = !!(self.CapMap && self.CapMap[cap] !== undefined) || (self.Capabilities || []).indexOf(cap) >= 0
+  var devices = []
+  for (var id in s.Peer || {}) {
+    var p = s.Peer[id] || {}
+    var dns = String(p.DNSName || "").replace(/\.$/, "")
+    if (!p.Online || /\.mullvad\.ts\.net$/i.test(dns)) continue
+    var ips = p.TailscaleIPs || []
+    var host = String(p.HostName || "")
+    // Tailscale grades each peer for Taildrop; older daemons say nothing, then same owner.
+    var target = typeof p.TaildropTarget === "number" && p.TaildropTarget !== 0 ? p.TaildropTarget === 1
+      : String(p.UserID || "") !== "" && String(p.UserID) === String(self.UserID || "")
+    devices.push({
+      id: id,
+      name: host && host.toLowerCase() !== "localhost" ? host : dns.split(".")[0] || host,
+      dns: dns,
+      ipv4: ips.filter(function(ip) { return /^100\./.test(ip) })[0] || "",
+      ipv6: ips.filter(function(ip) { return /^fd7a:115c:a1e0:/i.test(ip) })[0] || "",
+      os: String(p.OS || "").toLowerCase(),
+      canSend: fileSharing && target
+    })
+  }
+  devices.sort(function(a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()) })
+  return { devices: devices, fileSharing: fileSharing }
+}
+
+// A machine's OS as a Nerd Font glyph, as Omarchy's Tailscale panel shows it.
+function osGlyph(os) {
+  if (os === "linux") return "󰌽"
+  if (os === "macos" || os === "ios") return "󰀵"
+  if (os === "windows") return "󰍲"
+  if (os === "android") return "󰀲"
+  return "󰟀"
+}
+
+// A tailnet machine on 128×92, as a folder on the dock is drawn: a screen
+// card in the accent on a stand, the machine's OS glyph cut into it in the
+// background colour. pal as for folderArt, plus glyphFont (a Nerd Font).
+function deviceArt(glyph, pal) {
+  var r = pal.radius
+  return svgArt(svgEl("rect", { x: 6.5, y: 0.5, width: 115, height: 70, rx: r, fill: pal.accent })
+    + svgEl("rect", { x: 56, y: 70.5, width: 16, height: 13, fill: pal.accent, "fill-opacity": ".6" })
+    + svgEl("rect", { x: 36.5, y: 83.5, width: 55, height: 8, rx: Math.min(r, 4), fill: pal.accent })
+    + "<text x=\"64\" y=\"55\" text-anchor=\"middle\" font-family=\"" + pal.glyphFont
+    + "\" font-size=\"56\" fill=\"" + pal.background + "\">" + glyph + "</text>")
+}
+
 if (typeof module !== "undefined") module.exports = {
+  deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, osGlyph: osGlyph,
+  contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
-  SHELF: SHELF, normalizeConfig: normalizeConfig, pinTarget: pinTarget, placePin: placePin,
+  SHELF: SHELF, normalizeConfig: normalizeConfig, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
-  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, fileIcon: fileIcon, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
-  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport
+  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
+  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
 }

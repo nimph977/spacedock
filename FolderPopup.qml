@@ -180,7 +180,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(fan.labelMax, bladeName.implicitWidth + Style.spacing.lg * 2)
             height: bladeName.implicitHeight + Style.spacing.sm * 2
-            radius: height / 2
+            radius: Style.cornerRadius > 0 ? height / 2 : 0
             color: bladeMouse.containsMouse ? Commons.Color.menu.selectedBackground : Commons.Color.popups.background
             border.width: Style.normalBorderWidth
             border.color: Commons.Color.popups.border
@@ -261,7 +261,7 @@ Item {
     readonly property real viewH: n === 0 ? rowH * 2 : grid ? shownRows * cellH : shownLines * rowH
     width: (grid ? cols * cell : Math.round(pop.fontSize * 30)) + pad * 2
     height: header.height + viewH + footer.height + pad * 3
-    radius: Math.max(Style.cornerRadius, 12)
+    radius: Model.corner(Style.cornerRadius, 12)
     color: Commons.Color.popups.background
     border.width: Style.normalBorderWidth
     border.color: Commons.Color.popups.border
@@ -394,7 +394,7 @@ Item {
         required property var modelData
         width: card.cell
         height: card.cellH
-        radius: Math.max(Style.cornerRadius, 8)
+        radius: Model.corner(Style.cornerRadius, 8)
         color: cellMouse.containsMouse ? Style.hoverFill : "transparent"
         FileThumb {
           id: cellIcon
@@ -453,7 +453,7 @@ Item {
         required property var modelData
         width: listView.width
         height: card.rowH
-        radius: Math.max(Style.cornerRadius, 6)
+        radius: Model.corner(Style.cornerRadius, 6)
         color: rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
         FileThumb {
           id: rowIcon
@@ -504,7 +504,7 @@ Item {
       y: view.y + view.height * view.visibleArea.yPosition
       width: 3
       height: Math.max(12, view.height * view.visibleArea.heightRatio)
-      radius: 1.5
+      radius: Style.cornerRadius > 0 ? 1.5 : 0
       color: Util.alpha(pop.text, 0.3)
     }
 

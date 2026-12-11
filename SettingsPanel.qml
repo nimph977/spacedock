@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // Settings and About, a card in the middle of the focused screen. Opened from
 // the menu button's right-click menu or `omarchy-shell spacedock settings`;
@@ -53,13 +54,13 @@ PanelWindow {
 
   // The page shown on the right; the sidebar picks it.
   property string page: "appearance"
-  readonly property var pages: ["appearance", "icons", "behavior", "workspaces", "shelf", "folders", "about"]
+  readonly property var pages: ["appearance", "icons", "behavior", "workspaces", "shelf", "folders", "tailnet", "about"]
 
   Rectangle {
     id: card
     width: Math.round(820 * Style.fontScale)
     height: Math.round(580 * Style.fontScale)
-    radius: Math.max(Style.cornerRadius, 12)
+    radius: Model.corner(Style.cornerRadius, 12)
     color: Commons.Color.popups.background
     border.width: Style.normalBorderWidth
     border.color: Commons.Color.popups.border
@@ -93,7 +94,7 @@ PanelWindow {
             readonly property bool current: panel.page === modelData
             width: parent.width
             height: Math.round(panel.fontSize * 2.3)
-            radius: Math.max(Style.cornerRadius, 6)
+            radius: Model.corner(Style.cornerRadius, 6)
             color: current ? Style.selectedAccentFill : navMouse.containsMouse ? Style.hoverFill : "transparent"
             Text {
               anchors.verticalCenter: parent.verticalCenter
@@ -182,7 +183,15 @@ PanelWindow {
             checked: panel.config.border
             onToggled: panel.dock.setOption("border", !panel.config.border)
           }
+          ChoiceRow {
+            label: panel.t("settings.corners")
+            hint: panel.t("settings.cornersHint")
+            value: panel.config.corners
+            options: ["theme", "rounded", "square"]
+            onPicked: function(v) { panel.dock.setOption("corners", v) }
+          }
           SliderRow {
+            visible: panel.config.corners === "rounded"
             label: panel.t("settings.radius")
             value: panel.config.radius
             from: 0; to: 32; unit: " px"
@@ -280,40 +289,11 @@ PanelWindow {
             checked: panel.config.previews
             onToggled: panel.dock.setOption("previews", !panel.config.previews)
           }
-          Column {
-            width: column.width
-            spacing: Style.spacing.sm
-            Text { text: panel.t("settings.labels"); color: panel.text; font.pixelSize: panel.fontSize }
-            Hint { text: panel.t("settings.labelsHint") }
-            Grid {
-              topPadding: Style.spacing.xs
-              columns: 5
-              columnSpacing: Style.spacing.lg
-              rowSpacing: Style.spacing.md
-              Repeater {
-                model: 10
-                delegate: Row {
-                  required property int index
-                  readonly property int ws: index + 1
-                  spacing: Style.spacing.sm
-                  Text {
-                    width: panel.fontSize * 1.4
-                    anchors.verticalCenter: parent.verticalCenter
-                    horizontalAlignment: Text.AlignRight
-                    text: parent.ws
-                    color: panel.muted
-                    font.pixelSize: panel.fontSize
-                  }
-                  Field {
-                    width: panel.fontSize * 4
-                    maximumLength: 4
-                    horizontalAlignment: TextInput.AlignHCenter
-                    value: panel.config.labels[String(parent.ws)] || ""
-                    onCommitted: function(text) { panel.dock.setLabel(parent.ws, text.trim()) }
-                  }
-                }
-              }
-            }
+          SwitchRow {
+            label: panel.t("settings.layoutIcons")
+            hint: panel.t("settings.layoutIconsHint")
+            checked: panel.config.layoutIcons
+            onToggled: panel.dock.setOption("layoutIcons", !panel.config.layoutIcons)
           }
         }
 
@@ -334,6 +314,25 @@ PanelWindow {
           }
         }
 
+        // ---- tailnet
+        Page {
+          name: "tailnet"
+          SwitchRow {
+            label: panel.t("settings.tailnet")
+            hint: panel.t("settings.tailnetHint")
+            checked: panel.config.tailnet
+            onToggled: panel.dock.setOption("tailnet", !panel.config.tailnet)
+          }
+          ChoiceRow {
+            visible: panel.config.tailnet
+            label: panel.t("settings.tailnetFold")
+            hint: panel.t("settings.tailnetFoldHint")
+            value: panel.config.tailnetFold
+            options: ["auto", "open", "folded"]
+            onPicked: function(v) { panel.dock.setOption("tailnetFold", v) }
+          }
+        }
+
         // ---- folders
         Page {
           name: "folders"
@@ -351,7 +350,8 @@ PanelWindow {
                 height: parent.height
                 sourceSize.width: width * 2
                 sourceSize.height: height * 2
-                source: "file:///usr/share/icons/Adwaita/scalable/places/" + modelData.icon + ".svg"
+                fillMode: Image.PreserveAspectFit
+                source: panel.dock.folderIconSource(modelData.icon)
               }
               Text {
                 anchors.left: folderIcon.right
@@ -491,19 +491,19 @@ PanelWindow {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
         height: 4
-        radius: 2
+        radius: Style.cornerRadius > 0 ? 2 : 0
         color: Util.alpha(panel.text, 0.15)
         Rectangle {
           width: parent.width * (slider.live - slider.from) / (slider.to - slider.from)
           height: parent.height
-          radius: 2
+          radius: Style.cornerRadius > 0 ? 2 : 0
           color: Commons.Color.accent
         }
       }
       Rectangle {
         width: Math.round(panel.fontSize * 1.1)
         height: width
-        radius: width / 2
+        radius: Style.cornerRadius > 0 ? width / 2 : 0
         anchors.verticalCenter: parent.verticalCenter
         x: (parent.width - width) * (slider.live - slider.from) / (slider.to - slider.from)
         color: Commons.Color.accent
@@ -554,13 +554,13 @@ PanelWindow {
       anchors.verticalCenter: parent.verticalCenter
       width: Math.round(panel.fontSize * 2.6)
       height: Math.round(panel.fontSize * 1.4)
-      radius: height / 2
+      radius: Style.cornerRadius > 0 ? height / 2 : 0
       color: row.checked ? Commons.Color.accent : Util.alpha(panel.text, 0.2)
       Behavior on color { ColorAnimation { duration: Style.duration(150) } }
       Rectangle {
         width: parent.height - 4
         height: width
-        radius: width / 2
+        radius: Style.cornerRadius > 0 ? width / 2 : 0
         y: 2
         x: row.checked ? parent.width - width - 2 : 2
         color: Commons.Color.popups.background
@@ -585,7 +585,7 @@ PanelWindow {
     signal committed(string text)
     function clear() { input.text = "" }
     height: Math.round(panel.fontSize * 2)
-    radius: Math.max(Style.cornerRadius, 6)
+    radius: Model.corner(Style.cornerRadius, 6)
     color: Util.alpha(panel.text, 0.06)
     border.width: 1
     border.color: input.activeFocus ? Commons.Color.accent : Util.alpha(panel.text, 0.15)
@@ -622,7 +622,7 @@ PanelWindow {
     signal clicked()
     width: buttonText.implicitWidth + Style.spacing.xl * 2
     height: Math.round(panel.fontSize * 2)
-    radius: Math.max(Style.cornerRadius, 6)
+    radius: Model.corner(Style.cornerRadius, 6)
     color: button.selected ? Style.selectedAccentFill : buttonMouse.containsMouse ? Style.hoverFill : Util.alpha(panel.text, 0.06)
     border.width: 1
     border.color: button.selected ? Commons.Color.accent : Util.alpha(panel.text, 0.15)

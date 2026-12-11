@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
 // Entry point: the dock's state and what its clicks and drags do. The dock
@@ -23,6 +24,7 @@ Item {
 
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/spacedock.json"
   property var config: Model.normalizeConfig({})
+  readonly property real radius: Model.dockRadius(config, Style.cornerRadius)
   // A drag shows its result at once; the file catches up.
   property var pins: config.pins
 
@@ -75,8 +77,35 @@ Item {
   readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs, root.config.defaultSpaces ? 5 : 0)
   readonly property var shelf: root.config.shelf ? Model.shelfItems(root.shownPins, root.windows, root.activeWs) : []
 
-  function label(id) {
-    return root.config.labels[String(id)] || String(id)
+  // ---- workspace layouts --------------------------------------------------
+
+  // { id: "dwindle" | "scrolling" | "floating" } for the sections, read as
+  // Omarchy's bar reads them. Super + L rewrites a file in layoutDir, which
+  // the watcher sees.
+  property var layouts: ({})
+  readonly property string layoutDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/workspace-layouts"
+  readonly property string layoutIds: root.config.layoutIcons ? root.sections.map(function(s) { return s.id }).join(" ") : ""
+  onLayoutIdsChanged: layoutRead.restart()
+
+  Timer {
+    id: layoutRead
+    interval: 150
+    onTriggered: {
+      if (!root.layoutIds) return
+      if (layoutProc.running) { restart(); return }
+      layoutProc.command = ["sh", "-c", "for id; do echo \"$id $(omarchy-hyprland-workspace-layout-current \"$id\")\"; done", "sh"]
+        .concat(root.layoutIds.split(" "))
+      layoutProc.running = true
+    }
+  }
+  Process {
+    id: layoutProc
+    stdout: StdioCollector { onStreamFinished: root.layouts = Model.parseLayouts(this.text) }
+  }
+  Process {
+    running: root.config.layoutIcons
+    command: ["sh", "-c", "mkdir -p \"$1\" && exec inotifywait -m -q -e close_write,delete,moved_to \"$1\"", "sh", root.layoutDir]
+    stdout: SplitParser { onRead: layoutRead.restart() }
   }
 
   function entry(key) {
@@ -89,10 +118,11 @@ Item {
     iconSet: root.config.iconSet
   }
   readonly property var iconSets: iconSet.sets
+  function glyphSource(name) { return iconSet.glyphSource(name) }
 
   function iconFor(key) {
     var e = root.entry(key)
-    return iconSet.iconSource(e && e.icon ? e.icon : key)
+    return iconSet.appIconSource(Model.iconNames(e && e.icon ? e.icon : "", key))
   }
 
   // ---- attention ----------------------------------------------------------
@@ -117,6 +147,8 @@ Item {
         root.urgent = next
       } else if (event.name === "configreloaded") {
         root.applyBlur()
+        // Workspaces with no layout of their own follow Hyprland's.
+        layoutRead.restart()
       }
       // Smart auto-hide needs window places, which Hyprland's data holds
       // only as of the last refresh.
@@ -142,6 +174,59 @@ Item {
   readonly property bool blurWanted: config.blur
   onBlurWantedChanged: applyBlur()
   Component.onCompleted: applyBlur()
+
+  // ---- contrast -----------------------------------------------------------
+
+  // The dock is see-through, so its text and accents are read against its
+  // fill laid over the wallpaper's tone under it, and nudged lighter or
+  // darker where a theme's own colour would not read there.
+  readonly property color fill: {
+    var c = root.config
+    var base = c.background === "bar" ? Commons.Color.bar.background
+      : c.background === "black" ? Qt.rgba(0, 0, 0, 1)
+      : c.background === "accent" ? Qt.tint(Commons.Color.popups.background, Util.alpha(Commons.Color.accent, 0.22))
+      : c.background === "none" ? Qt.rgba(0, 0, 0, 0)
+      : Commons.Color.popups.background
+    return Qt.rgba(base.r, base.g, base.b, base.a * c.opacity / 100)
+  }
+  // The theme's background until the wallpaper is sampled, and for a video.
+  property color wallpaperTone: Commons.Color.background
+  readonly property var backdrop: Model.over(root.fill, root.wallpaperTone)
+  function readable(c, bg, ratio) {
+    var r = Model.readable(c, bg, ratio)
+    return Qt.rgba(r.r, r.g, r.b, c.a)
+  }
+  readonly property QtObject ink: QtObject {
+    // Text 4.5:1 and marks 3:1, as WCAG asks; the accent also sits on the
+    // active workspace's accent-tinted highlight, so it is read against that.
+    readonly property color text: root.readable(Commons.Color.bar.text, root.backdrop, 4.5)
+    readonly property color accent: root.readable(Commons.Color.accent, Model.over(Style.selectedAccentFill, root.backdrop), 3)
+    readonly property color warning: root.readable(Commons.Color.warning, root.backdrop, 3)
+  }
+
+  // shortcut: polls the wallpaper link every few seconds (the shell has no
+  // signal for it) and samples the first screen only; watch the link instead
+  // if Omarchy ever announces a wallpaper change.
+  Process {
+    id: backdropProc
+    command: ["bash", decodeURIComponent(Qt.resolvedUrl("scripts/backdrop.sh").toString().replace(/^file:\/\//, "")),
+      String(Quickshell.screens.length ? Quickshell.screens[0].width : 1920),
+      String(Quickshell.screens.length ? Quickshell.screens[0].height : 1080)]
+    stdout: StdioCollector {
+      id: backdropOut
+      onStreamFinished: {
+        var m = String(backdropOut.text || "").match(/^(\d+) (\d+) (\d+)/)
+        root.wallpaperTone = m ? Qt.rgba(m[1] / 255, m[2] / 255, m[3] / 255, 1) : Commons.Color.background
+      }
+    }
+  }
+  Timer {
+    interval: 4000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: if (!backdropProc.running) backdropProc.running = true
+  }
 
   function nameFor(key) {
     var e = root.entry(key)
@@ -352,11 +437,10 @@ Item {
     Quickshell.execDetached(["xdg-open", root.expandPath(folder.path)])
   }
 
-  // Thumbnails and kind icons live in our own disk cache, made in the
+  // Thumbnails live in our own disk cache, made in the
   // background by scripts/thumbs.sh: a key names a file's version, so an
   // edited file gets a new thumbnail and the old one ages out.
   readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/spacedock/thumbs/"
-  readonly property string adwaita: "file:///usr/share/icons/Adwaita/scalable/"
   function thumbKey(entry) {
     return Qt.md5(entry.path + "\n" + entry.modified + "\n" + entry.size)
   }
@@ -370,11 +454,62 @@ Item {
     return args
   }
 
-  // The icon for a file's kind: Adwaita's, drawn to PNG by librsvg in
-  // thumbs.sh, as Qt draws some of them wrong (black squares).
-  function kindIconSource(entry) {
-    var name = Model.fileIcon(entry)
-    return name === "folder" ? root.adwaita + "places/folder.svg" : "file://" + root.thumbDir + "kinds/" + name + ".png"
+  // Files with no thumbnail and folders are drawn as Omarchy's Files draws
+  // them, in the theme's colors.toml. Built as SVG data URLs so drags and
+  // Quick Look can take them like any picture.
+  readonly property string themeDir: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme"
+  property var themeColors: ({})
+  FileView {
+    path: root.themeDir + "/colors.toml"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.themeColors = Model.parseThemeColors(text())
+  }
+  function css(c) {
+    return "rgb(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + ")"
+  }
+  // Square on Omarchy's default, softly rounded on themes that round windows.
+  readonly property real artRadius: Math.min(10, Style.cornerRadius)
+  // Fitted to the folder popups' card (Model.fitPalette), so folders and
+  // file cards stand off it on any theme.
+  readonly property var artPalette: Model.fitPalette(root.basePalette, Commons.Color.popups.background)
+  readonly property var basePalette: {
+    var c = root.themeColors
+    var fg = Commons.Color.foreground, bg = Commons.Color.background
+    return {
+      background: c.background || root.css(bg),
+      foreground: c.foreground || root.css(fg),
+      lighter: c.lighter_background || root.css(Qt.tint(bg, Qt.rgba(fg.r, fg.g, fg.b, 0.12))),
+      dark: c.dark_background || root.css(Qt.darker(bg, 1.3)),
+      muted: c.muted || root.css(Commons.Color.muted),
+      accent: root.css(Commons.Color.accent),
+      colors: c,
+      radius: root.artRadius,
+      font: "monospace"
+    }
+  }
+  function svgSource(svg) {
+    return "data:image/svg+xml;utf8," + encodeURIComponent(svg)
+  }
+  // On the dock (`raised`) the paper is lighter, or it sinks into the dock.
+  // Fitted to what shows through the dock.
+  readonly property var raisedPalette: {
+    var fg = Commons.Color.foreground
+    return Model.fitPalette(Object.assign({}, root.basePalette, { lighter: root.css(Qt.tint(Commons.Color.background, Qt.rgba(fg.r, fg.g, fg.b, 0.3))) }), root.backdrop)
+  }
+  function kindIconSource(entry, raised) {
+    return root.svgSource(Model.kindArt(Model.fileKind(entry), entry.dir ? "" : entry.ext, String(entry.name || ""),
+      raised ? root.raisedPalette : root.artPalette))
+  }
+  // A folder's own icon on the dock, from its freedesktop name.
+  function folderIconSource(icon) {
+    return root.svgSource(Model.folderArt(Model.placeGlyph(icon), root.raisedPalette, true))
+  }
+
+  // A tailnet machine on the dock, in the same paper as a folder there.
+  function deviceIconSource(os) {
+    return root.svgSource(Model.deviceArt(Model.osGlyph(os), Object.assign({ glyphFont: Style.font.family }, root.raisedPalette)))
   }
 
   function fileUrl(path) {
@@ -400,14 +535,12 @@ Item {
     }
   }
 
-  // Where FileThumb looks, in order: the file's thumbnail, its kind's icon,
-  // and that icon's SVG until thumbs.sh has first run.
-  function thumbSources(entry) {
+  // Where FileThumb looks, in order: the file's thumbnail, then its kind's icon.
+  function thumbSources(entry, raised) {
     var out = []
     var key = root.thumbKey(entry)
     if (root.thumbs[key]) out.push("file://" + root.thumbDir + key + ".png")
-    out.push(root.kindIconSource(entry))
-    if (!entry.dir) out.push(root.adwaita + "mimetypes/" + Model.fileIcon(entry) + ".svg")
+    out.push(root.kindIconSource(entry, raised))
     return out
   }
 
@@ -480,6 +613,54 @@ Item {
     Quickshell.execDetached(["xdg-open", path])
   }
 
+  // ---- tailnet -------------------------------------------------------------
+
+  // The tailnet's online machines while Tailscale runs (Model.parseTailnet).
+  // shortcut: polls every 30 s like Omarchy's own panel; it has no event to watch.
+  property var tailnet: ({ devices: [], fileSharing: false })
+  Process {
+    id: tailnetProc
+    command: ["tailscale", "status", "--json"]
+    // Unchanged, the group keeps its icons (a drag may be resting on one).
+    stdout: StdioCollector {
+      id: tailnetOut
+      onStreamFinished: {
+        var next = Model.parseTailnet(tailnetOut.text)
+        if (JSON.stringify(next) !== JSON.stringify(root.tailnet)) root.tailnet = next
+      }
+    }
+    onExited: function(code) { if (code !== 0) root.tailnet = Model.parseTailnet("") }
+  }
+  Timer {
+    interval: 30000
+    repeat: true
+    running: root.config.tailnet
+    triggeredOnStart: true
+    onTriggered: if (!tailnetProc.running) tailnetProc.running = true
+  }
+
+  // Omarchy's Files opens a machine over sftp; without it a click copies.
+  property bool hasFiles: false
+  Process {
+    running: true
+    command: ["bash", "-c", "command -v folio"]
+    onExited: function(code) { root.hasFiles = code === 0 }
+  }
+
+  function openDevice(device) {
+    Quickshell.execDetached(["folio", "sftp://" + device.dns + "/"])
+  }
+
+  // No paths: Omarchy's sender asks which files.
+  function sendTo(device, paths) {
+    if (!paths || !paths.length) Quickshell.execDetached(["omarchy-tailscale-send", device.dns])
+    else Quickshell.execDetached(["bash", Qt.resolvedUrl("scripts/tailnet-send.sh").toString().replace(/^file:\/\//, ""), device.dns].concat(paths))
+  }
+
+  function copyText(text) {
+    if (text) Quickshell.execDetached(["wl-copy", "--", text])
+  }
+
   // name: "sort", "view" or "display".
   function setFolderOption(index, name, value) {
     root.writeConfig(function(raw) {
@@ -550,15 +731,6 @@ Item {
   Process {
     id: omarchyDockSet
     onExited: root.refreshOmarchyDock()
-  }
-
-  function setLabel(id, text) {
-    root.writeConfig(function(raw) {
-      var labels = raw.labels && typeof raw.labels === "object" ? raw.labels : {}
-      if (text) labels[String(id)] = text
-      else delete labels[String(id)]
-      raw.labels = labels
-    })
   }
 
   function addFolder(path) {

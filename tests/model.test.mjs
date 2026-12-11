@@ -24,16 +24,38 @@ test("normalizeConfig keeps one pin per app and drops bad targets", () => {
   assert.equal(c.folders[0].path, "~/Downloads")
 })
 
-test("normalizeConfig reads switches, labels and folders", () => {
-  const c = M.normalizeConfig({ shelf: false, collapse: false, labels: { "3": "mail!", x: "y" },
+test("normalizeConfig reads switches and folders", () => {
+  const c = M.normalizeConfig({ shelf: false, collapse: false, layoutIcons: true,
     folders: [{ path: "~/omazen/" }, { name: "no path" }, { path: "~/Videos", icon: "../x" }] })
   assert.equal(c.shelf, false)
   assert.equal(c.collapse, false)
-  assert.deepEqual(c.labels, { "3": "mail" })
+  assert.equal(c.layoutIcons, true)
+  assert.equal(M.normalizeConfig({}).layoutIcons, false)
   assert.deepEqual(c.folders, [
     { path: "~/omazen/", name: "omazen", icon: "folder", sort: "added", view: "auto", display: "folder" },
     { path: "~/Videos", name: "Videos", icon: "folder", sort: "added", view: "auto", display: "folder" }
   ])
+})
+
+test("parseLayouts reads each workspace's mode and skips the rest", () => {
+  assert.deepEqual(M.parseLayouts("1 dwindle\n3 scrolling\n4 floating\nx dwindle\n5 \n6 monocle\n"),
+    { "1": "dwindle", "3": "scrolling", "4": "floating" })
+  assert.deepEqual(M.parseLayouts(""), {})
+  assert.match(M.layoutMark("scrolling", "#fff"), /<circle /)
+  assert.match(M.layoutMark("floating", "#fff"), /<path d="M12 1.6L23 21.4H1Z"/)
+  assert.match(M.layoutMark(undefined, "#f00"), /<rect .*fill="#f00" stroke="#f00"/)
+})
+
+test("layoutColor takes the layout's theme colour and keeps it readable", () => {
+  const colors = { blue: "#009eda", green: "#4bb249", magenta: "#0a0a0a" }
+  const dark = { r: 0.2, g: 0.17, b: 0.12 }
+  assert.equal(M.layoutColor("dwindle", colors, dark), "#009eda")
+  assert.equal(M.layoutColor("scrolling", colors, dark), "#4bb249")
+  // Too dark to read on the dock: lifted until it does.
+  const floating = M.layoutColor("floating", colors, dark)
+  assert.notEqual(floating, "#0a0a0a")
+  assert.ok(M.contrast(M.parseCss(floating), dark) >= 3)
+  assert.equal(M.layoutColor("dwindle", {}, dark), "")
 })
 
 test("placePin moves an app to one place and unpins it", () => {
@@ -177,8 +199,8 @@ test("folder listings parse, sort and pick a view", () => {
   assert.equal(M.folderView("fan", 3, true), "grid")
   assert.equal(M.folderView("auto", 3, true), "grid")
   assert.equal(M.folderView("list", 3, true), "list")
-  assert.equal(M.fileIcon(list[0]), "x-office-document")
-  assert.equal(M.fileIcon(list[1]), "folder")
+  assert.equal(M.fileKind(list[0]), "pdf")
+  assert.equal(M.fileKind(list[1]), "folder")
   assert.equal(M.thumbKind(list[0]), "image")
   assert.equal(M.thumbKind(list[1]), "")
   assert.equal(M.thumbKind({ dir: false, ext: "heic" }), "image")
@@ -210,4 +232,135 @@ test("omarchyDockMode restores a saved mode and refuses anything else", () => {
   assert.equal(M.omarchyDockMode(true, "always"), "always")
   assert.equal(M.omarchyDockMode(true, ""), "first-app")
   assert.equal(M.omarchyDockMode(true, "off; rm -rf ~"), "first-app")
+})
+
+test("files and folders are drawn as Files draws them, in the theme's colours", () => {
+  assert.equal(M.fileKind({ dir: false, ext: "mkv" }), "video")
+  assert.equal(M.fileKind({ dir: false, ext: "xyz" }), "file")
+  assert.equal(M.kindColorName("archive"), "yellow")
+  const colors = M.parseThemeColors('# c\nred = "#d12625"\nyellow = "#f1cb29"\nbad = "red"\n')
+  assert.deepEqual(colors, { red: "#d12625", yellow: "#f1cb29" })
+  const pal = { background: "#000", lighter: "#111", dark: "#222", foreground: "#fff", muted: "#888", accent: "#f00", colors, radius: 0, font: "monospace" }
+  const zip = M.kindArt("archive", "zip", "a.zip", pal)
+  assert.match(zip, /^<svg [^>]*viewBox="0 0 128 92"[^>]*>.*<\/svg>$/)
+  assert.ok(zip.includes(">ZIP</text>") && zip.includes('fill="#f1cb29"'))
+  assert.ok(M.kindArt("file", "", "x", pal).includes('fill="#888"'))
+  assert.equal(M.placeGlyph("folder-download"), "downloads")
+  assert.equal(M.placeGlyph("folder"), "")
+  assert.ok(M.folderArt("downloads", pal).includes("<g "))
+  assert.ok(!M.folderArt("", pal).includes("<g "))
+})
+
+test("an app unpinned while it runs stays in its workspace, unpinned", () => {
+  const pins = M.placePin({ shelf: ["zen"], "2": ["mail"] }, "zen", "")
+  const s2 = M.buildSections(M.placePin(pins, "mail", ""), [win("zen", 2), win("mail", 2)], 2, 0)
+  assert.deepEqual(s2[0].items.map(i => [i.key, i.pinned]), [["zen", false], ["mail", false]])
+})
+
+test("an app's icon is looked for under the names icon sets give it", () => {
+  assert.deepEqual(M.iconNames("/x/T3.png", "com.t3tools.T3Code"), ["/x/T3.png", "com.t3tools.T3Code", "t3code", "com.t3tools.t3code"])
+  assert.deepEqual(M.iconNames("", "unlost"), ["unlost"])
+  assert.deepEqual(M.iconNames("Spotify", "Spotify"), ["Spotify", "spotify"])
+})
+
+test("readable keeps a colour that reads and nudges one that does not", () => {
+  const rgb = hex => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
+  const white = { r: 1, g: 1, b: 1 }, black = { r: 0, g: 0, b: 0 }
+  assert.equal(Math.round(M.contrast(white, black)), 21)
+  // Already readable: unchanged.
+  const beige = rgb("#d3ccb9"), keycap = rgb("#312b20")
+  assert.deepEqual(M.readable(beige, keycap, 4.5), beige)
+  // A yellow accent on a pale ground goes darker, just enough.
+  const yellow = rgb("#f1cb29"), pale = rgb("#f0ead6")
+  const dark = M.readable(yellow, pale, 3)
+  assert.ok(M.contrast(dark, pale) >= 3 && M.contrast(dark, pale) < 3.1)
+  assert.ok(dark.r < yellow.r && dark.r > dark.b, "keeps its hue")
+  // On a dark ground the same nudge goes lighter.
+  const grey = rgb("#444444")
+  assert.ok(M.readable(grey, keycap, 4.5).r > grey.r)
+  // A see-through fill shows what is under it.
+  assert.deepEqual(M.over({ r: 1, g: 0, b: 0, a: 0.25 }, black), { r: 0.25, g: 0, b: 0 })
+  assert.deepEqual(M.over({ r: 1, g: 0, b: 0 }, black), { r: 1, g: 0, b: 0 })
+})
+
+test("fitPalette lifts the paper off its surface and the colours off the paper", () => {
+  const surface = M.parseCss("#312b20")
+  const pal = { background: "#312b20", lighter: "#494335", dark: "#251d0e", accent: "rgb(73,67,53)", muted: "#948d73",
+    colors: { yellow: "#f1cb29", blue: "#3a3a4a" }, radius: 4 }
+  const out = M.fitPalette(pal, surface)
+  const paper = M.parseCss(out.lighter)
+  // Within what rounding to 8-bit channels takes off.
+  const near = (c, bg, ratio) => M.contrast(M.parseCss(c), bg) > ratio - 0.05 && M.contrast(M.parseCss(c), bg) < ratio + 0.05
+  assert.ok(near(out.lighter, surface, 2))
+  assert.ok(near(out.dark, surface, 2))
+  assert.ok(near(out.accent, paper, 3))
+  assert.ok(near(out.colors.blue, paper, 3))
+  assert.equal(out.colors.yellow, "#f1cb29", "a colour that reads is left alone")
+  assert.equal(out.background, pal.background)
+  assert.equal(pal.lighter, "#494335", "the palette given is not touched")
+})
+
+test("parseTailnet keeps online machines by name, and who takes Taildrop", () => {
+  const peer = (HostName, extra = {}) => ({ HostName, DNSName: HostName.toLowerCase().replace(/ /g, "-") + ".tail.ts.net.",
+    OS: "linux", Online: true, TaildropTarget: 1, TailscaleIPs: ["100.1.2.3", "fd7a:115c:a1e0::1"], ...extra })
+  const status = {
+    BackendState: "Running",
+    Self: { UserID: 7, CapMap: { "https://tailscale.com/cap/file-sharing": null } },
+    Peer: {
+      a: peer("WM-DATA"),
+      b: peer("Mac Studio", { OS: "macOS" }),
+      c: peer("old", { Online: false }),
+      d: peer("se-got", { DNSName: "se-got.mullvad.ts.net." }),
+      e: peer("shared", { TaildropTarget: 5 }),
+      f: peer("localhost", { DNSName: "phone.tail.ts.net.", TaildropTarget: 0, UserID: 7 })
+    }
+  }
+  const t = M.parseTailnet(JSON.stringify(status))
+  assert.equal(t.fileSharing, true)
+  assert.deepEqual(t.devices.map(d => [d.name, d.canSend]), [["Mac Studio", true], ["phone", true], ["shared", false], ["WM-DATA", true]])
+  assert.deepEqual(t.devices[0], { id: "b", name: "Mac Studio", dns: "mac-studio.tail.ts.net", ipv4: "100.1.2.3",
+    ipv6: "fd7a:115c:a1e0::1", os: "macos", canSend: true })
+  // Taildrop off for the tailnet: nothing takes files.
+  delete status.Self.CapMap
+  assert.ok(M.parseTailnet(JSON.stringify(status)).devices.every(d => !d.canSend))
+  assert.deepEqual(M.parseTailnet(JSON.stringify({ ...status, BackendState: "Stopped" })).devices, [])
+  assert.deepEqual(M.parseTailnet("not json").devices, [])
+})
+
+test("tailnet group folds as set", () => {
+  assert.equal(M.normalizeConfig({}).tailnet, true)
+  assert.equal(M.normalizeConfig({}).tailnetFold, "auto")
+  assert.equal(M.normalizeConfig({ tailnetFold: "nope" }).tailnetFold, "auto")
+  assert.equal(M.tailnetFolded("auto", 3), false)
+  assert.equal(M.tailnetFolded("auto", 4), true)
+  assert.equal(M.tailnetFolded("open", 9), false)
+  assert.equal(M.tailnetFolded("folded", 1), true)
+})
+
+test("deviceArt draws the screen in the accent with the OS glyph cut in", () => {
+  const svg = M.deviceArt(M.osGlyph("macos"), { accent: "#d4a", background: "#111", radius: 6, glyphFont: "Nerd" })
+  assert.match(svg, /fill="#d4a"/)
+  assert.match(svg, /font-family="Nerd"[^>]*fill="#111">󰀵<\/text>/)
+})
+
+test("corner squares everything when Hyprland rounding is off", () => {
+  assert.equal(M.corner(0, 8), 0)
+  assert.equal(M.corner(4, 8), 8)
+  assert.equal(M.corner(14, 8), 14)
+})
+
+test("innerRadius keeps corners concentric, square once the inset eats them", () => {
+  assert.equal(M.innerRadius(12, 4), 8)
+  assert.equal(M.innerRadius(4, 4), 0)
+  assert.equal(M.innerRadius(0, 4), 0)
+})
+
+test("dockRadius follows Omarchy on Theme, the slider on Rounded", () => {
+  const c = M.normalizeConfig({})
+  assert.equal(c.corners, "theme")
+  assert.equal(M.dockRadius(c, 0), 0)
+  assert.equal(M.dockRadius(c, 10), 10)
+  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "rounded", radius: 20 }), 0), 20)
+  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "square", radius: 20 }), 10), 0)
+  assert.equal(M.normalizeConfig({ corners: "bogus" }).corners, "theme")
 })

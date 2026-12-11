@@ -193,6 +193,7 @@ PanelWindow {
 
   // The pointer is on the dock, or on something it opened.
   readonly property bool engaged: bodyHover.hovered || preview.visible || menu.visible || folderPopup.visible || window.dragging || window.gridDragging
+    || window.dropHover
   onEngagedChanged: {
     settle.stop()
     if (!engaged) settle.restart()
@@ -242,10 +243,13 @@ PanelWindow {
   property string dragKey: ""
   property int dragFromWs: -1
   property point dragAt
+  // The folder being dragged, by its index, or -1 for an app.
+  property int dragFolder: -1
   // "shelf", a workspace id, "" (off the dock: unpin) or null (no change).
   property var dropTarget: null
 
-  function startDrag(key, fromWs, at) {
+  // folder: the index of a folder dragged instead of an app.
+  function startDrag(key, fromWs, at, folder) {
     window.closeMenu()
     window.closeFolder()
     window.closePreview()
@@ -253,6 +257,7 @@ PanelWindow {
     window.dragKey = key
     window.dragFromWs = fromWs
     window.dragAt = at
+    window.dragFolder = folder === undefined ? -1 : folder
     window.dragging = true
     window.dropTarget = window.targetAt(at)
   }
@@ -262,17 +267,22 @@ PanelWindow {
     window.dropTarget = window.targetAt(at)
   }
 
+  // Let go off the dock, a pin or a folder goes up in a puff of smoke.
   function endDrag() {
     var target = window.dropTarget
     var key = window.dragKey
     var from = window.dragFromWs
+    var folder = window.dragFolder
+    if (target === "" && (folder >= 0 || window.dock.pinnedAt(key))) poof.play(Qt.point(window.dragAt.x, Math.max(window.dragAt.y, window.iconSize)), dragGhost.source)
     window.cancelDrag()
-    if (target !== null) window.dock.drop(key, from, target)
+    if (folder >= 0) { if (target === "") window.dock.removeFolder(folder) }
+    else if (target !== null) window.dock.drop(key, from, target)
   }
 
   function cancelDrag() {
     window.dragging = false
     window.dragKey = ""
+    window.dragFolder = -1
     window.dropTarget = null
   }
 
@@ -285,6 +295,7 @@ PanelWindow {
   function targetAt(at) {
     // Well above the dock: taken off it.
     if (at.y < body.y - window.slotSize) return ""
+    if (window.dragFolder >= 0) return null
     var item = window.targetItem(at)
     return item ? item.dropKey : null
   }
@@ -388,7 +399,7 @@ PanelWindow {
     var pinned = d.pinnedAt(item.key)
     var out = []
     if (ws >= 1 && pinned !== String(ws))
-      out.push({ text: d.t("menu.pinHere", d.label(ws)), run: function() { d.pin(item.key, String(ws)) } })
+      out.push({ text: d.t("menu.pinHere", String(ws)), run: function() { d.pin(item.key, String(ws)) } })
     if (d.config.shelf && pinned !== "shelf")
       out.push({ text: d.t("menu.pinShelf"), run: function() { d.pin(item.key, "shelf") } })
     if (pinned)
@@ -399,6 +410,37 @@ PanelWindow {
     window.closePreview()
     window.menuEntries = out
     window.menuWs = ws
+    window.menuAnchor = anchor
+  }
+
+  // A tailnet machine: open it in Files, send it files, copy its names and
+  // addresses (a submenu).
+  function openDeviceMenu(anchor, device) {
+    var d = window.dock
+    var copy = [device.name, device.dns, device.ipv6, device.ipv4]
+      .filter(function(v) { return !!v })
+      .map(function(v) { return { text: v, run: function() { d.copyText(v) } } })
+    window.hovered = null
+    window.closePreview()
+    window.closeFolder()
+    window.menuEntries = [].concat(
+      d.hasFiles ? [{ text: d.t("tailnet.open"), run: function() { d.openDevice(device) } }] : [],
+      device.canSend ? [{ text: d.t("tailnet.send"), run: function() { d.sendTo(device) } }] : [],
+      [{ text: d.t("tailnet.copy"), submenu: copy }])
+    window.menuWs = 0
+    window.menuAnchor = anchor
+  }
+
+  // The apps button's and the empty dock's menu: smart auto-hide at hand, and
+  // the settings.
+  function openSettingsMenu(anchor) {
+    var d = window.dock
+    window.hovered = null
+    window.menuEntries = [
+      { text: d.t("menu.autohideSmart"), checked: d.config.autohide === "smart",
+        run: function() { d.setOption("autohide", d.config.autohide === "smart" ? "off" : "smart") } },
+      { text: d.t("menu.settings"), run: function() { d.settingsOpen = true } }]
+    window.menuWs = 0
     window.menuAnchor = anchor
   }
 
@@ -457,16 +499,6 @@ PanelWindow {
 
   // ---- the dock -----------------------------------------------------------
 
-  readonly property color fill: {
-    var c = dock.config
-    var base = c.background === "bar" ? Commons.Color.bar.background
-      : c.background === "black" ? Qt.rgba(0, 0, 0, 1)
-      : c.background === "accent" ? Qt.tint(Commons.Color.popups.background, Util.alpha(Commons.Color.accent, 0.22))
-      : c.background === "none" ? Qt.rgba(0, 0, 0, 0)
-      : Commons.Color.popups.background
-    return Qt.rgba(base.r, base.g, base.b, base.a * c.opacity / 100)
-  }
-
   Rectangle {
     id: body
     readonly property real centredX: (window.width - width) / 2
@@ -475,8 +507,8 @@ PanelWindow {
     y: window.shown ? window.height - height - window.gap : window.height + 2
     width: strip.width + window.gap * 2
     height: window.slotSize + window.gap * 2
-    radius: dock.config.radius
-    color: window.fill
+    radius: dock.radius
+    color: window.dock.fill
     border.width: dock.config.border && dock.config.background !== "none" ? Style.normalBorderWidth : 0
     border.color: Style.normalBorderColor
     opacity: window.fullscreen ? 0 : 1
@@ -492,11 +524,8 @@ PanelWindow {
       anchors.fill: parent
       acceptedButtons: Qt.RightButton
       onClicked: function(event) {
-        window.hovered = null
-        window.menuEntries = [{ text: window.dock.t("menu.settings"), run: function() { window.dock.settingsOpen = true } }]
-        window.menuWs = 0
         menuSpot.x = event.x
-        window.menuAnchor = menuSpot
+        window.openSettingsMenu(menuSpot)
       }
       Item { id: menuSpot; width: 1; height: 1 }
     }
@@ -524,8 +553,20 @@ PanelWindow {
         visible: window.dock.config.menuButton !== "hidden"
         width: window.slotSize
         height: window.slotSize
+        readonly property string art: window.dock.glyphSource("spacedock-apps")
+        // The icon set's drawing in the theme's colours, where the set has one.
+        Image {
+          visible: appsButton.art !== ""
+          anchors.centerIn: parent
+          width: window.iconSize
+          height: width
+          sourceSize: Qt.size(width * 2, height * 2)
+          source: appsButton.art
+          scale: glyph.scale
+        }
         Grid {
           id: glyph
+          visible: appsButton.art === ""
           readonly property int square: Math.round(window.iconSize * 0.22)
           anchors.centerIn: parent
           columns: 3
@@ -537,8 +578,8 @@ PanelWindow {
             delegate: Rectangle {
               width: glyph.square
               height: glyph.square
-              radius: Math.max(1, Math.round(glyph.square * 0.2))
-              color: Commons.Color.bar.text
+              radius: Style.cornerRadius > 0 ? Math.max(1, Math.round(glyph.square * 0.2)) : 0
+              color: window.dock.ink.text
             }
           }
         }
@@ -549,10 +590,8 @@ PanelWindow {
           cursorShape: Qt.PointingHandCursor
           acceptedButtons: Qt.LeftButton | Qt.RightButton
           onClicked: function(event) {
-            if (event.button === Qt.LeftButton) { window.dock.openApps(); return }
-            window.hovered = null
-            window.menuEntries = [{ text: window.dock.t("menu.settings"), run: function() { window.dock.settingsOpen = true } }]
-            window.menuAnchor = parent
+            if (event.button === Qt.LeftButton) window.dock.openApps()
+            else window.openSettingsMenu(parent)
           }
         }
       }
@@ -574,10 +613,10 @@ PanelWindow {
           .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
         width: Math.max(shelfContent.width, window.slotSize)
         height: window.slotSize
-        radius: Math.max(Style.cornerRadius, 8)
+        radius: Model.corner(Style.cornerRadius, 8)
         color: window.dropTarget === "shelf" ? Style.hoverFill : "transparent"
         border.width: window.dropTarget === "shelf" ? 1 : 0
-        border.color: Commons.Color.accent
+        border.color: window.dock.ink.accent
 
         HoverHandler {
           onHoveredChanged: if (hovered) shelfTimer.restart(); else shelfTimer.stop()
@@ -587,7 +626,7 @@ PanelWindow {
         Item {
           id: shelfContent
           height: parent.height
-          clip: true
+          clip: unfold < 1
           // As in a section: only the folding animates here.
           property real unfold: shelfBox.collapsed ? 0 : 1
           Behavior on unfold { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
@@ -641,6 +680,7 @@ PanelWindow {
             items: shelfBox.stackItems
             running: shelfBox.stackItems.length > 0 && shelfBox.stackItems[0].windows.length > 0
             agentState: shelfBox.collapsed ? window.dock.agentState([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows }))) : ""
+            urgent: window.dock.config.attention === "bounce" && window.dock.isUrgent([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows })))
             enabled: shelfBox.collapsed
             opacity: shelfBox.collapsed ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
@@ -672,6 +712,13 @@ PanelWindow {
           dockWindow: window
         }
       }
+
+      Divider { visible: tailnetGroup.visible }
+
+      TailnetGroup {
+        id: tailnetGroup
+        dockWindow: window
+      }
     }
   }
 
@@ -679,22 +726,36 @@ PanelWindow {
     width: 1
     height: Math.round(window.slotSize * 0.6)
     y: Math.round((window.slotSize - height) / 2)
-    color: Commons.Color.bar.text
+    color: window.dock.ink.text
     opacity: 0.18
   }
 
   // ---- overlays -----------------------------------------------------------
 
-  // The dragged app under the pointer.
+  // The dragged app or folder under the pointer. Pulled off the dock, it
+  // shrinks and dims: let go now and it is unpinned.
   Image {
+    id: dragGhost
     visible: window.dragging
     x: window.dragAt.x - width / 2
     y: window.dragAt.y - height / 2
     width: window.iconSize
     height: window.iconSize
-    source: window.dragging ? window.dock.iconFor(window.dragKey) : ""
-    opacity: window.dropTarget === "" ? 0.4 : 0.9
+    sourceSize: Qt.size(width * 2, height * 2)
+    fillMode: Image.PreserveAspectFit
+    source: !window.dragging ? ""
+      : window.dragFolder >= 0 ? window.dock.folderIconSource((window.dock.config.folders[window.dragFolder] || {}).icon)
+      : window.dock.iconFor(window.dragKey)
+    readonly property bool armed: window.dropTarget === "" && (window.dragFolder >= 0 || !!window.dock.pinnedAt(window.dragKey))
+    opacity: armed ? 0.4 : 0.9
+    scale: armed ? 0.82 : 1
+    Behavior on scale { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
     z: 10
+  }
+
+  Poof {
+    id: poof
+    size: window.iconSize
   }
 
   Rectangle {
@@ -705,7 +766,7 @@ PanelWindow {
     y: body.y - height - window.gap
     width: tipText.implicitWidth + Style.spacing.lg * 2
     height: tipText.implicitHeight + Style.spacing.sm * 2
-    radius: Math.max(Style.cornerRadius, 6)
+    radius: Model.corner(Style.cornerRadius, 6)
     color: Commons.Color.tooltip.background
     border.width: Style.normalBorderWidth
     border.color: Commons.Color.tooltip.border
@@ -772,7 +833,7 @@ PanelWindow {
     }
     width: Math.max(Style.spacing.dropdownWidth * 0.75, widest + Style.spacing.rowPaddingX * 2) + Style.spacing.sm * 2
     height: menuColumn.implicitHeight + Style.spacing.sm * 2
-    radius: Math.max(Style.cornerRadius, 8)
+    radius: Model.corner(Style.cornerRadius, 8)
     color: Commons.Color.menu.background
     border.width: Style.normalBorderWidth
     border.color: Commons.Color.menu.border
@@ -792,7 +853,7 @@ PanelWindow {
           readonly property bool checks: window.menuEntries.some(function(e) { return e.checked !== undefined })
           width: menuColumn.width
           height: header ? (modelData.header ? Math.round(Style.spacing.popupRowHeight * 0.8) : Style.spacing.sm) : Style.spacing.popupRowHeight
-          radius: Math.max(Style.cornerRadius, 4)
+          radius: Model.corner(Style.cornerRadius, 4)
           color: !header && rowMouse.containsMouse ? Commons.Color.menu.selectedBackground : "transparent"
           Text {
             anchors.verticalCenter: parent.verticalCenter
@@ -803,6 +864,7 @@ PanelWindow {
             font.pixelSize: Math.round(window.iconSize * 0.36)
           }
           readonly property real textWidth: rowLabel.x + rowLabel.implicitWidth - Style.spacing.rowPaddingX
+            + (modelData.submenu ? arrow.implicitWidth + Style.spacing.lg : 0)
           Text {
             id: rowLabel
             anchors.verticalCenter: parent.verticalCenter
@@ -813,12 +875,32 @@ PanelWindow {
             font.pixelSize: Math.round(window.iconSize * (parent.header ? 0.3 : 0.36))
             font.bold: parent.header
           }
+          // An entry with a submenu opens it in the menu's place.
+          Text {
+            id: arrow
+            visible: !!modelData.submenu
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing.rowPaddingX
+            text: "›"
+            color: rowLabel.color
+            font.pixelSize: rowLabel.font.pixelSize
+          }
           MouseArea {
             id: rowMouse
             anchors.fill: parent
             enabled: !parent.header
             hoverEnabled: true
-            onClicked: { window.closeMenu(); modelData.run() }
+            onClicked: {
+              // A submenu opens under a row back to the menu it came from.
+              if (modelData.submenu) {
+                window.menuEntries = [{ text: "‹  " + modelData.text, back: window.menuEntries }, { header: "" }].concat(modelData.submenu)
+                return
+              }
+              if (modelData.back) { window.menuEntries = modelData.back; return }
+              window.closeMenu()
+              modelData.run()
+            }
           }
         }
       }

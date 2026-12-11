@@ -25,7 +25,7 @@ Item {
   width: dockWindow.slotSize
   height: dockWindow.slotSize
 
-  readonly property bool hovered: mouse.containsMouse
+  readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
   onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
 
   function refresh() {
@@ -74,6 +74,7 @@ Item {
     anchors.centerIn: parent
     width: folderIcon.dockWindow.iconSize
     height: width
+    opacity: folderIcon.dockWindow.dragging && folderIcon.dockWindow.dragFolder === folderIcon.index ? 0.25 : 1
     scale: folderIcon.dropOver ? 1.15 : folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
     Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -83,7 +84,8 @@ Item {
       visible: !folderIcon.stack
       sourceSize.width: width * 2
       sourceSize.height: height * 2
-      source: "file:///usr/share/icons/Adwaita/scalable/places/" + folderIcon.folder.icon + ".svg"
+      fillMode: Image.PreserveAspectFit
+      source: folderIcon.dock.folderIconSource(folderIcon.folder.icon)
     }
 
     // The newest three, the first on top, each turned a little.
@@ -93,9 +95,11 @@ Item {
         required property int index
         entry: folderIcon.entries[index]
         dock: folderIcon.dock
+        raised: true
         anchors.centerIn: parent
-        width: parent.width * 0.86
-        height: width
+        // As tall as an app icon; a wide picture may reach into the slot's margin.
+        width: parent.width * 1.2
+        height: parent.height
         z: 3 - index
         rotation: [0, -8, 7][index]
       }
@@ -125,22 +129,41 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    radius: Math.max(Style.cornerRadius, 8)
+    radius: Model.corner(Style.cornerRadius, 8)
     color: Style.hoverFill
     border.width: 1
-    border.color: Commons.Color.accent
+    border.color: folderIcon.dock.ink.accent
     visible: folderIcon.dropOver && folderIcon.dropPaths.length > 0
   }
 
+  // A press that moves becomes a drag: let go off the dock, the folder leaves it.
   MouseArea {
     id: mouse
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     acceptedButtons: Qt.LeftButton | Qt.RightButton
-    onClicked: function(event) {
+    property point pressAt
+    property bool moved: false
+    onPressed: function(event) {
+      pressAt = Qt.point(event.x, event.y)
+      moved = false
+    }
+    onPositionChanged: function(event) {
+      if (!pressed || !(pressedButtons & Qt.LeftButton)) return
+      var p = mapToItem(folderIcon.dockWindow.contentItem, event.x, event.y)
+      if (!moved && Math.hypot(event.x - pressAt.x, event.y - pressAt.y) > 6) {
+        moved = true
+        folderIcon.dockWindow.startDrag("", -1, p, folderIcon.index)
+      }
+      if (moved) folderIcon.dockWindow.moveDrag(p)
+    }
+    onReleased: function(event) {
+      if (moved) { folderIcon.dockWindow.endDrag(); moved = false; return }
+      if (!containsMouse) return
       if (event.button === Qt.RightButton) folderIcon.dockWindow.openFolderMenu(folderIcon)
       else folderIcon.dockWindow.toggleFolder(folderIcon)
     }
+    onCanceled: if (moved) { folderIcon.dockWindow.cancelDrag(); moved = false }
   }
 }

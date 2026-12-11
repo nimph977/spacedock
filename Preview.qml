@@ -65,7 +65,7 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    radius: Math.max(Style.cornerRadius, 10)
+    radius: Model.corner(Style.cornerRadius, 10)
     color: Commons.Color.popups.background
     border.width: Style.normalBorderWidth
     border.color: Commons.Color.popups.border
@@ -77,7 +77,7 @@ Item {
     y: preview.pad
     width: preview.boxWidth
     height: preview.boxHeight
-    radius: Math.max(Style.cornerRadius, 6)
+    radius: Model.corner(Style.cornerRadius, 6)
     color: Commons.Color.background
     clip: true
 
@@ -106,7 +106,7 @@ Item {
 
         Rectangle {
           anchors.fill: parent
-          radius: 3
+          radius: Style.cornerRadius > 0 ? 3 : 0
           color: Util.alpha(Commons.Color.foreground, 0.08)
           Image {
             anchors.centerIn: parent
@@ -134,7 +134,7 @@ Item {
 
         Rectangle {
           anchors.fill: parent
-          radius: 3
+          radius: Style.cornerRadius > 0 ? 3 : 0
           color: "transparent"
           border.width: tileMouse.containsMouse ? 2 : 1
           border.color: tileMouse.containsMouse ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.15)
@@ -195,7 +195,7 @@ Item {
     x: box.x + Style.spacing.md
     y: box.y + Style.spacing.sm
     z: 5
-    text: preview.dock.label(preview.ws)
+    text: preview.ws
     color: Commons.Color.foreground
     style: Text.Outline
     styleColor: Commons.Color.background

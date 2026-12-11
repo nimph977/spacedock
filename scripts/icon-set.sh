@@ -3,8 +3,14 @@
 # other than the one `omarchy icons set` put on the whole desktop.
 #
 #   icon-set.sh list        set names, one per line ("original" included)
+#   icon-set.sh drawn       icon names the desktop's set draws, one per line
 #   icon-set.sh <set>       "<icon name>\t<file>" lines the dock uses in place
 #                           of what the app library resolves
+#   icon-set.sh own         the same for the dock's own glyphs alone, in the
+#                           desktop's set (when the dock follows it)
+#
+# The dock's own glyphs (its apps button) are templates in the plugin's
+# icons/<set>, drawn with the set they belong to.
 #
 # A set is drawn like omarchy-theme-set-icons does it (the user's
 # ~/.config/omarchy/icons/<set> laid over the built-in one, *.svg.tpl rendered
@@ -20,24 +26,38 @@ OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 USER_SETS="$HOME/.config/omarchy/icons"
 CURRENT="$HOME/.local/state/omarchy/current"
 LINKS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+OWN_SETS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/icons"
 
 if [[ ${1:-} == "list" ]]; then
   { for d in "$OMARCHY_PATH/icons"/*/ "$USER_SETS"/*/; do d=${d%/}; echo "${d##*/}"; done; echo original; } | sort -u
   exit 0
 fi
 
+# Names the desktop's set draws in the theme's colours.
+if [[ ${1:-} == "drawn" ]]; then
+  for icon in "$CURRENT/icons"/*.svg; do name=${icon##*/}; echo "${name%.svg}"; done
+  exit 0
+fi
+
 SET=${1:-}
+OUT="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/icons/$SET"
+DIRS=("$OWN_SETS/$SET" "$OMARCHY_PATH/icons/$SET" "$USER_SETS/$SET")
+if [[ $SET == own ]]; then
+  SET=$(cat "$CURRENT/icons.name" 2>/dev/null)
+  # No desktop set: nothing of the dock's own to draw.
+  [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || exit 0
+  DIRS=("$OWN_SETS/$SET")
+fi
 # The name is joined into paths.
 [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || { echo "bad set name" >&2; exit 1; }
 
-OUT="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/icons/$SET"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 if [[ $SET != original ]]; then
   src=$(mktemp -d)
   trap 'rm -rf "$src"' EXIT
-  for dir in "$OMARCHY_PATH/icons/$SET" "$USER_SETS/$SET"; do
+  for dir in "${DIRS[@]}"; do
     for icon in "$dir"/*.svg "$dir"/*.svg.tpl; do
       # A set cloned from git keeps its symlinks out, as Omarchy does.
       [[ -f $icon && ! ( -L $icon && -e $dir/.git ) ]] || continue
@@ -54,6 +74,8 @@ for icon in "$OUT"/*.svg; do
   name=${icon##*/}
   printf '%s\t%s\n' "${name%.svg}" "$icon"
 done
+
+[[ ${1:-} == own ]] && exit 0
 
 # Icons the desktop set links over the packaged ones: the packaged file back.
 for link in "$LINKS"/*.svg; do

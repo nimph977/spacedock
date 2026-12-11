@@ -19,7 +19,6 @@ Item {
   // Windows the dots count: those on this workspace, or on the shelf those
   // on the one in front.
   readonly property var dotWindows: !item ? [] : ws >= 1 ? item.windows : (item.here || [])
-  readonly property bool running: !!item && item.windows.length > 0
   readonly property bool focused: dotWindows.some(function(w) { return w.focused })
 
   signal activated()
@@ -83,7 +82,7 @@ Item {
     width: icon.size * 1.2
     height: width
     radius: width / 2
-    color: icon.urgent && icon.attention === "pulse" ? Commons.Color.warning : Commons.Color.accent
+    color: icon.urgent && icon.attention === "pulse" ? icon.dockWindow.dock.ink.warning : icon.dockWindow.dock.ink.accent
     opacity: icon.dropOk ? 0.35
       : icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
       : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
@@ -101,18 +100,11 @@ Item {
     onRunningChanged: if (!running) icon.pulse = 0
   }
 
-  // Bounce while urgent: two hops, then a rest.
-  property real hop: 0
-  SequentialAnimation on hop {
-    running: icon.urgent && icon.attention === "bounce"
-    loops: Animation.Infinite
-    NumberAnimation { to: 1; duration: 180; easing.type: Easing.OutQuad }
-    NumberAnimation { to: 0; duration: 260; easing.type: Easing.OutBounce }
-    NumberAnimation { to: 0.6; duration: 150; easing.type: Easing.OutQuad }
-    NumberAnimation { to: 0; duration: 220; easing.type: Easing.OutBounce }
-    PauseAnimation { duration: 1400 }
-    onRunningChanged: if (!running) icon.hop = 0
+  Bounce {
+    id: bouncer
+    active: icon.urgent && icon.attention === "bounce"
   }
+  readonly property real hop: bouncer.hop
 
   Image {
     id: image
@@ -125,10 +117,10 @@ Item {
     asynchronous: true
     smooth: true
     mipmap: true
-    // A drag of files it cannot open dims it.
+    // A drag of files it cannot open dims it. Whether it runs is the dots'
+    // to say, as on macOS: a closed app is not dimmed.
     opacity: icon.dockWindow.dragKey === icon.key && icon.dockWindow.dragFromWs === icon.ws ? 0.25
-      : icon.dropOver && !icon.dropOk ? 0.3
-      : icon.running ? 1 : 0.5
+      : icon.dropOver && !icon.dropOk ? 0.3 : 1
     scale: icon.dropOk ? 1.2 : icon.hovered && icon.hoverStyle === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
     anchors.verticalCenterOffset: -(icon.hovered && icon.hoverStyle === "lift" ? Math.round(icon.size * 0.18) : 0)
@@ -159,8 +151,8 @@ Item {
         readonly property bool bar: icon.focused && index === 0
         width: bar ? 10 : 4
         height: 4
-        radius: 2
-        color: bar ? Commons.Color.accent : Commons.Color.bar.text
+        radius: icon.dockWindow.dock.radius > 0 ? 2 : 0
+        color: bar ? icon.dockWindow.dock.ink.accent : icon.dockWindow.dock.ink.text
         Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
       }
     }

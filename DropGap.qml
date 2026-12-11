@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // The room a row of icons opens for an app dragged in from the launcher: it
 // widens by one icon and its gap, the icons after it slide aside, and a soft
@@ -33,7 +34,7 @@ Item {
     // A hint of the place, smaller than an icon, so the room reads as room.
     width: Math.round(gap.dockWindow.iconSize * 0.6)
     height: width
-    radius: Math.max(Style.cornerRadius, Math.round(width * 0.25))
+    radius: Model.corner(Style.cornerRadius, Math.round(width * 0.25))
     color: Util.alpha(Commons.Color.accent, 0.07)
     border.width: Style.normalBorderWidth
     border.color: Util.alpha(Commons.Color.accent, 0.35)

@@ -4,14 +4,9 @@
 # is made, in the order given. kind is "image" (vips) or "video".
 set -u
 dir=$1 size=$2; shift 2
-mkdir -p "$dir/kinds"
-
-# Kind icons drawn once by librsvg: Qt's SVG renderer gets some of Adwaita's
-# masks and clip paths wrong (black squares, cut shapes).
-for svg in /usr/share/icons/Adwaita/scalable/mimetypes/*.svg; do
-  png="$dir/kinds/$(basename "$svg" .svg).png"
-  [[ -s $png ]] || rsvg-convert -w "$size" -h "$size" -o "$png" "$svg" 2>/dev/null
-done
+mkdir -p "$dir"
+# Kind icons were once drawn here; they are theme glyphs now.
+rm -rf "$dir/kinds"
 
 # Thumbnails older than two months go; those still needed are made again.
 find "$dir" -maxdepth 1 \( -name '*.png' -o -name '*.fail' \) -mtime +60 -delete 2>/dev/null

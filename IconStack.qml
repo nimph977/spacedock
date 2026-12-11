@@ -12,11 +12,15 @@ Item {
   // Dimmed while nothing in it runs.
   property bool running: true
   property string agentState: ""
+  // An app in it asks for attention: the whole stack hops.
+  property bool urgent: false
   signal clicked()
 
   readonly property int small: Math.round(dockWindow.iconSize * 0.62)
   readonly property int step: Math.round(small * 0.32)
   readonly property int shown: Math.min(3, items.length)
+  readonly property int lift: Math.round(small * 0.35 * bouncer.hop)
+  Bounce { id: bouncer; active: stack.urgent }
   width: shown ? small + step * (shown - 1) + Style.spacing.sm : 0
 
   Repeater {
@@ -25,7 +29,7 @@ Item {
       required property int index
       readonly property var entry: stack.items[index]
       x: index * stack.step
-      y: Math.round((stack.height - stack.small) / 2) - index * 2
+      y: Math.round((stack.height - stack.small) / 2) - index * 2 - stack.lift
       z: 3 - index
       width: stack.small
       height: stack.small
@@ -42,7 +46,7 @@ Item {
     state: stack.agentState
     size: Math.round(stack.dockWindow.iconSize * 0.36)
     x: stack.small + stack.step * Math.max(0, stack.shown - 1) - width * 0.6
-    y: Math.round((stack.height - stack.small) / 2) - height * 0.5
+    y: Math.round((stack.height - stack.small) / 2) - height * 0.5 - stack.lift
     z: 5
   }
 

@@ -4,6 +4,85 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The tailnet's online machines sit at the dock's end while Tailscale runs.
+  Files or folders dropped on one are sent with Taildrop (a folder as a
+  .zip, since Taildrop carries files only); a click shows its menu: open
+  it in Omarchy's Files over sftp, send files, or copy its name, DNS name,
+  IPv6 or IPv4. Each machine is drawn as the folders on the dock are, a
+  paper screen in the theme's accent with its OS cut into it. The group folds into the Tailscale mark above three machines, or
+  always or never, as set on the new Tailnet settings page.
+- The apps button and the folded tailnet's Tailscale mark are drawn by the
+  icon set in use, in the theme's colours, as the apps beside them are:
+  Papercraft gets a grid of paper squares and its Tailscale icon. Sets
+  without a drawing of their own keep the plain glyphs.
+- The apps button's right-click menu, and the dock's, switch smart
+  auto-hide on and off without opening the settings.
+- A menu entry can open a submenu in the menu's place, topped by a row
+  back to the menu it came from.
+
+- A pinned app or a folder pulled off the dock shrinks as it is let go of
+  and vanishes in a puff of smoke, as a widget pulled off Omarchy's bar
+  does. Folders can now be dragged off too; an unpinned app that still runs
+  stays on its workspace.
+- The dock's labels, dots, accents and warnings stay readable whatever the
+  theme and wallpaper: each colour is checked against the dock's see-through
+  fill laid over the wallpaper under it, and nudged lighter or darker only
+  as far as it takes to read (4.5:1 for text, 3:1 for marks).
+- Folders and file cards stand off the folder popup and the dock on any
+  theme: their paper keeps 2:1 against what it lies on, and the glyphs and
+  kind colours drawn on it 3:1 against the paper.
+- "Layout under the number" on the Workspaces settings page marks each
+  workspace's layout on the line of the apps' dots, as Omarchy's bar does:
+  a small square tiles, a circle scrolls, a triangle floats, each in its
+  theme colour (blue, green, magenta). It follows Super + L at once.
+
+### Changed
+
+- With Hyprland's rounding at 0 everything the dock draws goes square, as
+  Omarchy's own UI does: menus, popups, previews, Quick Look, the settings
+  card with its switches and sliders, labels and indicator dots. With
+  rounded corners nothing changes.
+- The dock's corners are a choice in the settings: Theme (the default)
+  follows Omarchy's window rounding, Rounded takes the radius slider, Square
+  has none. The active workspace's highlight is rounded with the dock, its
+  corners concentric with the dock's: the dock's radius less the padding
+  between them, so the two curves stay evenly apart and the highlight goes
+  square once the padding is as large as the dock's radius. The dots under
+  the icons follow the same choice, round on rounded corners and square on
+  square ones.
+- Files and folders in folder popups and stacks are drawn as Omarchy's Files
+  draws them, in the theme's colors.toml: a page with its extension on a
+  badge in the kind's colour, a card with the kind's glyph for archives and
+  programs, a disc, a waveform or a reel, and folders as a quiet card.
+  Thumbnails round their corners with the theme. A folder on the dock is a
+  full-size folder in the accent, and a stack's files are as tall as an app
+  icon, so both match the icons around them.
+- A pinned app that is not running is no longer dimmed; the dots under it
+  say whether it runs, as on macOS. A folded workspace, which has no dots,
+  still dims while nothing in it runs.
+- An app asking for attention bounces a few times and then rests, as on
+  macOS, instead of bouncing until it is seen; the workspace label stays in
+  the warning colour until then. A folded workspace or shelf bounces as a
+  whole, so the ask shows there too.
+
+### Fixed
+
+- Apps whose desktop entry names their icon differently from Omarchy's icon
+  set (T3 Code, herdr) take the set's icon in the theme's colours, found by
+  their app id.
+- A bouncing icon is no longer cut off at the top of its row.
+- A click on a folded workspace while it is still opening out goes to that
+  workspace, instead of being lost; its apps take clicks once it is open.
+
+### Removed
+
+- Workspace labels: a workspace always shows its number, as on Omarchy's
+  bar. `labels` in the config is ignored, and its settings are gone.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

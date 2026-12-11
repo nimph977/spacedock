@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell.Hyprland
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // One workspace: its label, then its apps. A collapsed section (not in front,
 // with collapsing on, more than one app unless those fold too) shows its apps
@@ -55,10 +56,10 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    radius: Math.max(Style.cornerRadius, 8)
+    radius: Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
     color: sec.dropTarget ? Style.hoverFill : sec.active ? Style.selectedAccentFill : "transparent"
     border.width: sec.dropTarget ? 1 : 0
-    border.color: Commons.Color.accent
+    border.color: sec.dock.ink.accent
     Behavior on color { ColorAnimation { duration: Style.duration(180) } }
   }
 
@@ -88,17 +89,39 @@ Item {
   Item {
     id: labelBox
     x: sec.pad
-    width: Math.max(label.implicitWidth, Math.round(sec.dockWindow.iconSize * 0.45)) + Style.spacing.sm
+    width: Math.max(digit.tightBoundingRect.width, Math.round(sec.dockWindow.iconSize * 0.45)) + Style.spacing.sm
     height: parent.height
 
-    Text {
-      id: label
-      anchors.centerIn: parent
-      text: sec.dock.label(sec.ws)
-      font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
-      font.bold: sec.active
-      color: sec.agentState === "waiting" || sec.urgent ? Commons.Color.warning : sec.active ? Commons.Color.accent : Commons.Color.bar.text
+    // The number in the middle, centred by the digits' own outline, not their
+    // text box: side bearings and the room for descenders would set it off.
+    // The workspace's layout, when shown, sits on the line of the apps' dots.
+    Item {
+      anchors.fill: parent
       opacity: sec.active || (sec.section && sec.section.running) ? 1 : 0.5
+
+      TextMetrics { id: digit; font: label.font; text: label.text }
+      Text {
+        id: label
+        readonly property rect tight: digit.tightBoundingRect
+        x: parent.width / 2 - (tight.x + tight.width / 2)
+        y: parent.height / 2 - (baselineOffset + tight.y + tight.height / 2)
+        text: sec.ws
+        font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
+        font.bold: sec.active
+        color: sec.agentState === "waiting" || sec.urgent ? sec.dock.ink.warning : sec.active ? sec.dock.ink.accent : sec.dock.ink.text
+      }
+      Image {
+        visible: sec.dock.config.layoutIcons
+        width: Math.round(sec.dockWindow.iconSize * 0.16)
+        height: width
+        x: (parent.width - width) / 2
+        // Centred on AppIcon's dots: 4 high, their margin off the bottom.
+        y: parent.height - Math.max(1, Math.round(sec.dockWindow.iconInset / 3)) - 2 - height / 2
+        readonly property string mode: sec.dock.layouts[sec.key] || ""
+        source: visible ? sec.dock.svgSource(Model.layoutMark(mode,
+          Model.layoutColor(mode, sec.dock.themeColors, sec.dock.backdrop) || sec.dock.css(label.color))) : ""
+        sourceSize: Qt.size(width * 2, height * 2)
+      }
     }
 
     MouseArea {
@@ -112,7 +135,8 @@ Item {
     id: content
     x: labelBox.x + labelBox.width
     height: parent.height
-    clip: true
+    // Not while open: an icon's hop rises above the row.
+    clip: unfold < 1
     // Only the folding animates here: room opening in the row is followed
     // frame by frame, or the clip would lag behind the icons it pushes.
     property real unfold: sec.collapsed ? 0 : 1
@@ -122,7 +146,8 @@ Item {
     Row {
       id: row
       spacing: sec.dockWindow.iconGap
-      enabled: !sec.collapsed
+      // Only once fully open: a click while it unfolds goes to the stack.
+      enabled: content.unfold === 1
       opacity: sec.collapsed ? 0 : 1
       Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
       Repeater {
@@ -140,7 +165,7 @@ Item {
             width: 1
             height: Math.round(sec.dockWindow.slotSize * 0.45)
             anchors.verticalCenter: parent.verticalCenter
-            color: Commons.Color.bar.text
+            color: sec.dock.ink.text
             opacity: 0.18
           }
           Item { visible: cell.split; width: Style.spacing.xs; height: 1 }
@@ -176,7 +201,8 @@ Item {
       items: sec.items
       running: !!sec.section && sec.section.running
       agentState: sec.collapsed ? sec.agentState : ""
-      enabled: sec.collapsed
+      urgent: sec.urgent && sec.dock.config.attention === "bounce"
+      enabled: sec.collapsed || content.unfold < 1
       opacity: sec.collapsed ? 1 : 0
       Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
       onClicked: if (sec.section) sec.dock.activateSpace(sec.section)

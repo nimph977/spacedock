@@ -47,7 +47,7 @@ Rectangle {
   color: Commons.Color.popups.background
   border.width: Style.normalBorderWidth
   border.color: Commons.Color.popups.border
-  radius: Math.max(Style.cornerRadius, 12)
+  radius: Model.corner(Style.cornerRadius, 12)
 
   // Pictures keep their aspect, at most their own size; text and icons
   // take a page-like box.
