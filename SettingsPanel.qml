@@ -253,6 +253,13 @@ PanelWindow {
             options: ["menu", "grid", "hidden"]
             onPicked: function(v) { panel.dock.setOption("menuButton", v) }
           }
+          ChoiceRow {
+            label: panel.t("settings.motion")
+            hint: panel.t("settings.motionHint")
+            value: panel.config.motion
+            options: ["theme", "reduced", "off"]
+            onPicked: function(v) { panel.dock.setOption("motion", v) }
+          }
           SwitchRow {
             visible: panel.dock.omarchyDockVisibility !== ""
             label: panel.t("settings.omarchyDock")
@@ -556,7 +563,7 @@ PanelWindow {
       height: Math.round(panel.fontSize * 1.4)
       radius: Style.cornerRadius > 0 ? height / 2 : 0
       color: row.checked ? Commons.Color.accent : Util.alpha(panel.text, 0.2)
-      Behavior on color { ColorAnimation { duration: Style.duration(150) } }
+      Behavior on color { ColorAnimation { duration: panel.dock.duration(150) } }
       Rectangle {
         width: parent.height - 4
         height: width
@@ -564,7 +571,7 @@ PanelWindow {
         y: 2
         x: row.checked ? parent.width - width - 2 : 2
         color: Commons.Color.popups.background
-        Behavior on x { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+        Behavior on x { NumberAnimation { duration: panel.dock.duration(150); easing.type: Easing.OutCubic } }
       }
     }
     MouseArea {

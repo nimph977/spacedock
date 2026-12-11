@@ -25,6 +25,11 @@ Item {
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/spacedock.json"
   property var config: Model.normalizeConfig({})
   readonly property real radius: Model.dockRadius(config, Style.cornerRadius)
+  // Every dock animation runs for duration(ms), as the shell's run for
+  // Style.duration(ms), but by the dock's own Animations setting.
+  function duration(ms) { return Model.motionDuration(root.config.motion, ms, Style.reduceMotion) }
+  // Looping cues (bounce, pulse, spinners) keep their tempo and only stop.
+  readonly property bool animates: duration(100) > 0
   // A drag shows its result at once; the file catches up.
   property var pins: config.pins
 

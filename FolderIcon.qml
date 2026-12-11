@@ -77,7 +77,7 @@ Item {
     opacity: folderIcon.dockWindow.dragging && folderIcon.dockWindow.dragFolder === folderIcon.index ? 0.25 : 1
     scale: folderIcon.dropOver ? 1.15 : folderIcon.hovered && folderIcon.dock.config.hover === "scale" ? 1.15 : 1
     transformOrigin: Item.Bottom
-    Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: folderIcon.dock.duration(120); easing.type: Easing.OutCubic } }
 
     Image {
       anchors.fill: parent

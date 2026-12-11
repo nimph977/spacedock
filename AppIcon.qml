@@ -47,7 +47,7 @@ Item {
     property: "scale"
     from: 0.3
     to: 1
-    duration: Style.duration(380)
+    duration: icon.dockWindow.dock.duration(380)
     easing.type: Easing.OutBack
     easing.overshoot: 2
   }
@@ -87,13 +87,13 @@ Item {
       : icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
       : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
     scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
-    Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
-    Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: Style.duration(160) } }
+    Behavior on scale { NumberAnimation { duration: icon.dockWindow.dock.duration(160); easing.type: Easing.OutCubic } }
+    Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: icon.dockWindow.dock.duration(160) } }
   }
 
   property real pulse: 0
   SequentialAnimation on pulse {
-    running: icon.urgent && icon.attention === "pulse"
+    running: icon.urgent && icon.attention === "pulse" && icon.dockWindow.dock.animates
     loops: Animation.Infinite
     NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
     NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
@@ -102,7 +102,7 @@ Item {
 
   Bounce {
     id: bouncer
-    active: icon.urgent && icon.attention === "bounce"
+    active: icon.urgent && icon.attention === "bounce" && icon.dockWindow.dock.animates
   }
   readonly property real hop: bouncer.hop
 
@@ -125,15 +125,16 @@ Item {
     transformOrigin: Item.Bottom
     anchors.verticalCenterOffset: -(icon.hovered && icon.hoverStyle === "lift" ? Math.round(icon.size * 0.18) : 0)
       - Math.round(icon.size * 0.35 * icon.hop)
-    Behavior on anchors.verticalCenterOffset { enabled: icon.hop === 0; NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+    Behavior on anchors.verticalCenterOffset { enabled: icon.hop === 0; NumberAnimation { duration: icon.dockWindow.dock.duration(140); easing.type: Easing.OutCubic } }
 
-    Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-    Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+    Behavior on scale { NumberAnimation { duration: icon.dockWindow.dock.duration(120); easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: icon.dockWindow.dock.duration(160) } }
   }
 
   AgentBadge {
     state: icon.dockWindow.dock.agentState(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
     size: Math.round(icon.size * 0.42)
+    motion: icon.dockWindow.dock.animates
     x: image.x + image.width - width * 0.7
     y: image.y - height * 0.3
     z: 2
@@ -153,7 +154,7 @@ Item {
         height: 4
         radius: icon.dockWindow.dock.radius > 0 ? 2 : 0
         color: bar ? icon.dockWindow.dock.ink.accent : icon.dockWindow.dock.ink.text
-        Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: icon.dockWindow.dock.duration(160); easing.type: Easing.OutCubic } }
       }
     }
   }

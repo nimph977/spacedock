@@ -53,7 +53,7 @@ Item {
   height: boxHeight + pad * 2
   visible: shown
   opacity: shown ? 1 : 0
-  Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+  Behavior on opacity { NumberAnimation { duration: preview.dock.duration(140); easing.type: Easing.OutCubic } }
 
   // Window places come from Hyprland's last report; ask for a fresh one.
   onShownChanged: if (shown) Hyprland.refreshToplevels()
@@ -128,7 +128,7 @@ Item {
           live: true
           // Fades in over the icon instead of popping.
           opacity: hasContent ? 1 : 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+          Behavior on opacity { NumberAnimation { duration: preview.dock.duration(160) } }
           constraintSize: Qt.size(Math.round(tile.width * 2), Math.round(tile.height * 2))
         }
 
@@ -143,6 +143,7 @@ Item {
         AgentBadge {
           state: tile.win ? preview.dock.agentState([tile.win]) : ""
           size: Math.round(preview.dockWindow.iconSize * 0.42)
+          motion: preview.dock.animates
           anchors.right: parent.right
           anchors.top: parent.top
           anchors.margins: 4

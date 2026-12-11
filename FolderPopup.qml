@@ -136,7 +136,7 @@ Item {
     pop.dockWindow.draggingOut = false
     pop.dockWindow.closeFolder()
   }
-  NumberAnimation { id: growAnim; target: pop; property: "grow"; to: 1; duration: Style.duration(220); easing.type: Easing.OutCubic }
+  NumberAnimation { id: growAnim; target: pop; property: "grow"; to: 1; duration: pop.dock.duration(220); easing.type: Easing.OutCubic }
 
   // ---- fan
 
@@ -203,7 +203,7 @@ Item {
               entry: blade.entry
               dock: pop.dock
               scale: bladeMouse.containsMouse ? 1.08 : 1
-              Behavior on scale { NumberAnimation { duration: Style.duration(100) } }
+              Behavior on scale { NumberAnimation { duration: pop.dock.duration(100) } }
             }
             Text {
               anchors.centerIn: parent

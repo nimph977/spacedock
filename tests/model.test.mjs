@@ -166,6 +166,17 @@ test("normalizeConfig clamps appearance and falls back on unknown choices", () =
   assert.equal(c.autohide, "smart")
   assert.equal(c.iconSet, "")
   assert.equal(c.blur, true)
+  assert.equal(d.motion, "theme")
+  assert.equal(M.normalizeConfig({ motion: "fast" }).motion, "theme")
+  assert.equal(M.normalizeConfig({ motion: "reduced" }).motion, "reduced")
+})
+
+test("motionDuration follows Omarchy only in theme mode", () => {
+  assert.equal(M.motionDuration("theme", 180, false), 180)
+  assert.equal(M.motionDuration("theme", 180, true), 0)
+  assert.equal(M.motionDuration("reduced", 180, false), 90)
+  assert.equal(M.motionDuration("reduced", 180, true), 90)
+  assert.equal(M.motionDuration("off", 180, false), 0)
 })
 
 test("coversBottom sees only windows that reach the strip", () => {

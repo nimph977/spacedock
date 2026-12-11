@@ -10,6 +10,8 @@ Item {
 
   property string state: ""
   property int size: 14
+  // Off with the dock's animations: the arc and the "!" hold still.
+  property bool motion: true
 
   width: size
   height: size
@@ -25,11 +27,11 @@ Item {
     border.color: badge.state === "working" ? Util.alpha(badge.tone, 0.3) : badge.tone
 
     SequentialAnimation on scale {
-      running: badge.state === "waiting" && badge.visible
+      running: badge.state === "waiting" && badge.visible && badge.motion
       loops: Animation.Infinite
       onRunningChanged: if (!running) parent.scale = 1
-      NumberAnimation { to: 1.25; duration: Style.duration(450); easing.type: Easing.InOutSine }
-      NumberAnimation { to: 1; duration: Style.duration(450); easing.type: Easing.InOutSine }
+      NumberAnimation { to: 1.25; duration: 450; easing.type: Easing.InOutSine }
+      NumberAnimation { to: 1; duration: 450; easing.type: Easing.InOutSine }
     }
   }
 
@@ -55,7 +57,7 @@ Item {
       function onToneChanged() { arc.requestPaint() }
     }
     RotationAnimator on rotation {
-      running: arc.visible
+      running: arc.visible && badge.motion
       from: 0
       to: 360
       duration: 1100

@@ -93,7 +93,8 @@ writes the same file:
                 "sort": "added", "view": "auto", "display": "stack" }],
   "autohide": "smart",
   "background": "theme", "opacity": 85, "blur": true, "corners": "theme",
-  "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid"
+  "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid",
+  "motion": "theme"
 }
 ```
 

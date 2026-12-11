@@ -169,7 +169,7 @@ PanelWindow {
     id: toCentre
     running: false
     to: 1
-    duration: Style.duration(220)
+    duration: window.dock.duration(220)
     easing.type: Easing.OutCubic
   }
 
@@ -539,7 +539,7 @@ PanelWindow {
 
     // No animation of its own: it follows its sections' frame by frame, so
     // the edges, the centring and the icons move as one.
-    Behavior on y { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: window.dock.duration(200); easing.type: Easing.OutCubic } }
 
     Row {
       id: strip
@@ -572,7 +572,7 @@ PanelWindow {
           columns: 3
           spacing: Math.round(window.iconSize * 0.1)
           scale: menuMouse.containsMouse ? 1.15 : 1
-          Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+          Behavior on scale { NumberAnimation { duration: window.dock.duration(120); easing.type: Easing.OutCubic } }
           Repeater {
             model: 9
             delegate: Rectangle {
@@ -629,7 +629,7 @@ PanelWindow {
           clip: unfold < 1
           // As in a section: only the folding animates here.
           property real unfold: shelfBox.collapsed ? 0 : 1
-          Behavior on unfold { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+          Behavior on unfold { NumberAnimation { duration: window.dock.duration(220); easing.type: Easing.OutCubic } }
           width: Math.round(shelfStack.width + (shelfRow.implicitWidth - shelfStack.width) * unfold)
 
           Row {
@@ -638,7 +638,7 @@ PanelWindow {
             // Folded, the icons under the stack take no hover or clicks.
             enabled: !shelfBox.collapsed
             opacity: shelfBox.collapsed ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+            Behavior on opacity { NumberAnimation { duration: window.dock.duration(180) } }
             Repeater {
               id: shelfCells
               model: shelfKeys
@@ -683,7 +683,7 @@ PanelWindow {
             urgent: window.dock.config.attention === "bounce" && window.dock.isUrgent([].concat.apply([], window.dock.shelf.map(function(i) { return i.windows })))
             enabled: shelfBox.collapsed
             opacity: shelfBox.collapsed ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+            Behavior on opacity { NumberAnimation { duration: window.dock.duration(180) } }
             onClicked: window.openItem(shelfBox)
           }
         }
@@ -749,12 +749,13 @@ PanelWindow {
     readonly property bool armed: window.dropTarget === "" && (window.dragFolder >= 0 || !!window.dock.pinnedAt(window.dragKey))
     opacity: armed ? 0.4 : 0.9
     scale: armed ? 0.82 : 1
-    Behavior on scale { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: window.dock.duration(140); easing.type: Easing.OutCubic } }
     z: 10
   }
 
   Poof {
     id: poof
+    dock: window.dock
     size: window.iconSize
   }
 

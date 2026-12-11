@@ -23,6 +23,10 @@ All notable changes to Spacedock. The format follows
   auto-hide on and off without opening the settings.
 - A menu entry can open a submenu in the menu's place, topped by a row
   back to the menu it came from.
+- Animations on the Behavior settings page: Theme (the default) follows
+  Omarchy, so `omarchy toggle animations` stills the dock too, now including
+  the attention bounce and pulse and the agent badges, which ignored it;
+  Reduced runs every transition in half the time; Off stops them all.
 
 - A pinned app or a folder pulled off the dock shrinks as it is let go of
   and vanishes in a puff of smoke, as a widget pulled off Omarchy's bar

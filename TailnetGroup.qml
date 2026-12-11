@@ -19,7 +19,7 @@ Item {
   height: dockWindow.slotSize
   // As on the shelf: only the folding animates.
   property real unfold: collapsed ? 0 : 1
-  Behavior on unfold { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+  Behavior on unfold { NumberAnimation { duration: group.dock.duration(220); easing.type: Easing.OutCubic } }
   width: Math.round(dockWindow.slotSize + (row.implicitWidth - dockWindow.slotSize) * unfold)
   clip: unfold < 1
 
@@ -34,7 +34,7 @@ Item {
     // Folded, the machines under the mark take no hover, clicks or drops.
     enabled: !group.collapsed
     opacity: group.collapsed ? 0 : 1
-    Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+    Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
     Repeater {
       model: group.devices
       delegate: Device {}
@@ -47,7 +47,7 @@ Item {
     height: group.dockWindow.slotSize
     enabled: group.collapsed
     opacity: group.collapsed ? 1 : 0
-    Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+    Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
     readonly property string art: group.dock.glyphSource("tailscale")
     // The icon set's Tailscale icon in the theme's colours, where the set has one.
     Image {
@@ -67,7 +67,7 @@ Item {
       columns: 3
       spacing: Math.round(group.dockWindow.iconSize * 0.1)
       scale: markMouse.containsMouse ? 1.15 : 1
-      Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+      Behavior on scale { NumberAnimation { duration: group.dock.duration(120); easing.type: Easing.OutCubic } }
       Repeater {
         model: [0.24, 0.24, 0.24, 1, 1, 1, 0.24, 1, 0.24]
         delegate: Rectangle {
@@ -134,8 +134,8 @@ Item {
       color: group.dock.ink.accent
       opacity: device.dropOk ? 0.35 : device.hovered && device.hoverStyle === "glow" ? 0.28 : 0
       scale: device.dropOk || (device.hovered && device.hoverStyle === "glow") ? 1 : 0.8
-      Behavior on scale { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
-      Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+      Behavior on scale { NumberAnimation { duration: group.dock.duration(160); easing.type: Easing.OutCubic } }
+      Behavior on opacity { NumberAnimation { duration: group.dock.duration(160) } }
     }
 
     Image {
@@ -150,9 +150,9 @@ Item {
       // A drag of files it cannot take (Taildrop off for it) dims it.
       opacity: device.dropOver && !device.dropOk ? 0.3 : 1
       scale: device.dropOk ? 1.2 : device.hovered && device.hoverStyle === "scale" ? 1.15 : 1
-      Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-      Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-      Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+      Behavior on scale { NumberAnimation { duration: group.dock.duration(120); easing.type: Easing.OutCubic } }
+      Behavior on opacity { NumberAnimation { duration: group.dock.duration(160) } }
+      Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: group.dock.duration(140); easing.type: Easing.OutCubic } }
     }
 
     MouseArea {

@@ -60,7 +60,7 @@ Item {
     color: sec.dropTarget ? Style.hoverFill : sec.active ? Style.selectedAccentFill : "transparent"
     border.width: sec.dropTarget ? 1 : 0
     border.color: sec.dock.ink.accent
-    Behavior on color { ColorAnimation { duration: Style.duration(180) } }
+    Behavior on color { ColorAnimation { duration: sec.dock.duration(180) } }
   }
 
   HoverHandler {
@@ -140,7 +140,7 @@ Item {
     // Only the folding animates here: room opening in the row is followed
     // frame by frame, or the clip would lag behind the icons it pushes.
     property real unfold: sec.collapsed ? 0 : 1
-    Behavior on unfold { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+    Behavior on unfold { NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic } }
     width: Math.round(stack.width + (row.implicitWidth - stack.width) * unfold)
 
     Row {
@@ -149,7 +149,7 @@ Item {
       // Only once fully open: a click while it unfolds goes to the stack.
       enabled: content.unfold === 1
       opacity: sec.collapsed ? 0 : 1
-      Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+      Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
       Repeater {
         id: cells
         model: keys
@@ -204,7 +204,7 @@ Item {
       urgent: sec.urgent && sec.dock.config.attention === "bounce"
       enabled: sec.collapsed || content.unfold < 1
       opacity: sec.collapsed ? 1 : 0
-      Behavior on opacity { NumberAnimation { duration: Style.duration(180) } }
+      Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
       onClicked: if (sec.section) sec.dock.activateSpace(sec.section)
     }
   }

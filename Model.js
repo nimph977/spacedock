@@ -33,6 +33,14 @@ function isSpaceId(id) {
 }
 
 // Config from disk: anything unexpected falls back to the default.
+// How long an animation meant to take `ms` runs: "theme" follows Omarchy's
+// animations toggle (`omarchy toggle animations`), "reduced" runs it in half
+// the time whatever Omarchy says, "off" skips it.
+function motionDuration(mode, ms, themeOff) {
+  if (mode === "off" || (mode === "theme" && themeOff)) return 0
+  return mode === "reduced" ? Math.round(ms / 2) : ms
+}
+
 function normalizeConfig(raw) {
   var c = raw && typeof raw === "object" ? raw : {}
   var pins = {}
@@ -79,6 +87,8 @@ function normalizeConfig(raw) {
     iconSet: typeof c.iconSet === "string" && /^[a-z0-9_][a-z0-9._+-]*$/.test(c.iconSet) ? c.iconSet : "",
     hover: choice(c.hover, ["scale", "lift", "glow", "none"]),
     attention: choice(c.attention, ["bounce", "pulse", "off"]),
+    // Animations: "theme" follows Omarchy's toggle, "reduced" shortens them.
+    motion: choice(c.motion, ["theme", "reduced", "off"]),
     // Behaviour: "smart" hides while a window reaches under the dock.
     autohide: choice(c.autohide, ["off", "smart", "always"]),
     // The button at the dock's start: "menu" (Omarchy menu), "grid"
@@ -795,7 +805,7 @@ if (typeof module !== "undefined") module.exports = {
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, osGlyph: osGlyph,
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
-  SHELF: SHELF, normalizeConfig: normalizeConfig, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
+  SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,

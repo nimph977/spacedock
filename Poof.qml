@@ -12,6 +12,7 @@ Item {
 
   // The icon's size, which the cloud takes.
   property real size: 48
+  property var dock
   property url image
   property real progress: 1
   property real seed: 0
@@ -22,7 +23,7 @@ Item {
 
   // Plays at a point of the parent; with motion reduced there is nothing to play.
   function play(at, source) {
-    if (Style.duration(560) === 0) return
+    if (poof.dock.duration(560) === 0) return
     poof.x = Math.round(at.x)
     poof.y = Math.round(at.y)
     poof.image = source
@@ -51,7 +52,7 @@ Item {
     property: "progress"
     from: 0
     to: 1
-    duration: Style.duration(560)
+    duration: poof.dock.duration(560)
   }
 
   // The icon, picking up as the drag left it.
