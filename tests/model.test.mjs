@@ -502,3 +502,23 @@ test("drives are on by default and share one set of folder options", () => {
     { sort: "name", view: "auto", display: "folder" })
   assert.match(M.driveArt({ accent: "#d4a", background: "#111", radius: 6 }), /fill="#d4a"/)
 })
+
+test("itemsAgentState and itemsUrgent scan items without intermediate arrays", () => {
+  const items = [
+    { key: "a", windows: [{ address: "0x1" }, { address: "0x2" }] },
+    { key: "b", windows: [] },
+    { key: "c", windows: [{ address: "0x3" }] }
+  ]
+  const info = { "0x1": { state: "done" }, "0x3": { state: "working" } }
+  assert.equal(M.itemsAgentState(items, info), "working")
+  assert.equal(M.itemsAgentState(items, { "0x1": { state: "waiting" }, "0x3": { state: "working" } }), "waiting")
+  assert.equal(M.itemsAgentState([], info), "")
+  assert.equal(M.itemsUrgent(items, { "0x2": true }), true)
+  assert.equal(M.itemsUrgent(items, { "0x9": true }), false)
+  assert.equal(M.itemsUrgent([], { "0x2": true }), false)
+})
+
+test("agentSpinnerSvg draws a rounded quarter arc in the given colour", () => {
+  const svg = M.agentSpinnerSvg("#4bb249")
+  assert.match(svg, /^<svg [^>]*viewBox="0 0 24 24"[^>]*><path [^>]*stroke="#4bb249"[^>]*\/><\/svg>$/)
+})

@@ -2,13 +2,14 @@
 """What coding agents the dock's windows hold, as one JSON object.
 
     agents.py [--t3] <window pid>...
+    agents.py --t3-only
 
-  procs     { pid: [[comm, argv0, argv1], ...] } the processes under each
-            window, for the dock to recognise an agent among them
+  procs     { pid: [[comm, argv0, argv1], ...] } matching agent processes
+            under each window
   herdr     { pid: session } windows showing a herdr session
   sessions  { session: [agent, ...] } each such session's agents, from its
             server's snapshot
-  t3        T3 Code's recent threads (with --t3), or null
+  t3        T3 Code's recent threads (with --t3 or --t3-only), or null
 
 Everything here is read, never written: /proc, herdr's socket API and T3
 Code's database, opened read-only. Values are printed as JSON strings and the
@@ -18,13 +19,18 @@ dock draws them as plain text.
 import json
 import os
 import re
-import sqlite3
-import subprocess
 import sys
 
 PROCS_PER_WINDOW = 256
 SNAPSHOT_CAP = 2 * 1024 * 1024
 SESSION_NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+AGENT_IDS = frozenset((
+    "claude", "codex", "grok", "opencode", "agy", "copilot", "crush",
+    "cursor-agent", "hermes", "muse", "omp", "ori", "pi", "kimi", "qwen",
+    "dsh", "mcode", "freebuff", "kilo", "devin", "amp", "openclaw",
+))
+INTERPRETERS = frozenset(("node", "bun", "deno", "python", "python3"))
 
 
 def read(path):
@@ -35,26 +41,59 @@ def read(path):
         return b""
 
 
-def processes():
-    """{ pid: (ppid, comm, argv) } for every process."""
-    out = {}
+def proc_tree():
+    """Return (children_by_ppid, comm_by_pid) from a single /proc/*/stat pass."""
+    children = {}
+    comms = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
-        stat = read(f"/proc/{name}/stat").decode(errors="replace")
-        # comm sits in parentheses and may hold spaces; ppid follows the state.
-        tail = stat.rpartition(") ")[2].split()
+        raw = read(f"/proc/{name}/stat")
+        if not raw:
+            continue
+        lpar = raw.find(b"(")
+        rpar = raw.rfind(b") ")
+        if lpar < 0 or rpar <= lpar:
+            continue
+        tail = raw[rpar + 2:].split(None, 2)
         if len(tail) < 2:
             continue
-        comm = read(f"/proc/{name}/comm").decode(errors="replace").strip()
-        argv = [a.decode(errors="replace") for a in read(f"/proc/{name}/cmdline").split(b"\0") if a]
-        out[int(name)] = (int(tail[1]), comm, argv)
-    return out
+        try:
+            pid = int(name)
+            ppid = int(tail[1])
+        except ValueError:
+            continue
+        comms[pid] = raw[lpar + 1:rpar].decode(errors="replace")
+        bucket = children.get(ppid)
+        if bucket is None:
+            children[ppid] = [pid]
+        else:
+            bucket.append(pid)
+    return children, comms
+
+
+def read_argv(pid):
+    raw = read(f"/proc/{pid}/cmdline")
+    if not raw:
+        return []
+    return [a.decode(errors="replace") for a in raw.split(b"\0") if a]
+
+
+def is_agent_proc(comm, argv0, argv1):
+    if comm in AGENT_IDS:
+        return True
+    b0 = os.path.basename(argv0) if argv0 else ""
+    if b0 in AGENT_IDS:
+        return True
+    if comm in INTERPRETERS or b0 in INTERPRETERS:
+        if argv1 and os.path.basename(argv1) in AGENT_IDS:
+            return True
+    return False
 
 
 def herdr_session(argv):
     """The session a herdr client shows, or None for anything else."""
-    if os.path.basename(argv[0]) != "herdr" or len(argv) > 1 and argv[1] in ("server", "api", "agent", "session"):
+    if not argv or os.path.basename(argv[0]) != "herdr" or (len(argv) > 1 and argv[1] in ("server", "api", "agent", "session")):
         return None
     if "--remote" in argv or "--machine" in argv:
         return None
@@ -66,6 +105,7 @@ def herdr_session(argv):
 
 
 def snapshot(session):
+    import subprocess
     cmd = ["herdr"] + ([] if session == "default" else ["--session", session]) + ["api", "snapshot"]
     try:
         raw = subprocess.run(cmd, capture_output=True, timeout=2).stdout[:SNAPSHOT_CAP]
@@ -103,6 +143,7 @@ def t3_threads():
     path = os.path.join(home, "userdata", "statev2.sqlite")
     if not os.path.exists(path):
         return None
+    import sqlite3
     try:
         db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
         try:
@@ -115,28 +156,40 @@ def t3_threads():
 
 
 def main(args):
+    if "--t3-only" in args:
+        json.dump(t3_threads(), sys.stdout)
+        return
+
     t3 = "--t3" in args
     pids = {int(a) for a in args if a.isdigit()}
-    table = processes()
-    children = {}
-    for pid, (ppid, _, _) in table.items():
-        children.setdefault(ppid, []).append(pid)
-
     procs, herdr, sessions = {}, {}, {}
-    for window in pids:
-        seen, stack = [], list(children.get(window, []))
-        while stack and len(seen) < PROCS_PER_WINDOW:
-            pid = stack.pop()
-            _, comm, argv = table[pid]
-            seen.append([comm, argv[0] if argv else "", argv[1] if len(argv) > 1 else ""])
-            session = herdr_session(argv) if argv else None
-            if session and str(window) not in herdr:
-                herdr[str(window)] = session
-            stack.extend(children.get(pid, []))
-        if seen:
-            procs[str(window)] = seen
-    for session in set(herdr.values()):
-        sessions[session] = snapshot(session)
+
+    if pids:
+        children, comms = proc_tree()
+        for window in pids:
+            matched = []
+            visited = 0
+            stack = list(children.get(window, ()))
+            while stack and visited < PROCS_PER_WINDOW:
+                pid = stack.pop()
+                visited += 1
+                comm = comms.get(pid, "")
+                argv = read_argv(pid)
+                argv0 = argv[0] if argv else ""
+                argv1 = argv[1] if len(argv) > 1 else ""
+                if is_agent_proc(comm, argv0, argv1):
+                    matched.append([comm, argv0, argv1])
+                if argv:
+                    session = herdr_session(argv)
+                    if session and str(window) not in herdr:
+                        herdr[str(window)] = session
+                kids = children.get(pid)
+                if kids:
+                    stack.extend(kids)
+            if matched:
+                procs[str(window)] = matched
+        for session in set(herdr.values()):
+            sessions[session] = snapshot(session)
 
     json.dump({"procs": procs, "herdr": herdr, "sessions": sessions, "t3": t3_threads() if t3 else None}, sys.stdout)
 

@@ -186,37 +186,67 @@ function spaceIds(pins, windows, activeWs, base) {
 // A section: its pins first, in pin order, then apps running there unpinned,
 // in window order. Each item carries its windows on that workspace.
 function buildSections(pins, windows, activeWs, base) {
-  return spaceIds(pins, windows, activeWs, base).map(function(id) {
-    var here = windows.filter(function(w) { return w.ws === id })
-    var keys = (pins[String(id)] || []).slice()
-    here.forEach(function(w) { if (keys.indexOf(w.key) < 0) keys.push(w.key) })
+  var byWs = {}
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    if (w.ws < 1) continue
+    var bucket = byWs[w.ws]
+    if (!bucket) bucket = byWs[w.ws] = { list: [], byKey: {} }
+    bucket.list.push(w)
+    var kw = bucket.byKey[w.key]
+    if (kw) kw.push(w)
+    else bucket.byKey[w.key] = [w]
+  }
+  var ids = spaceIds(pins, windows, activeWs, base)
+  var out = new Array(ids.length)
+  for (var s = 0; s < ids.length; s++) {
+    var id = ids[s]
+    var bucket = byWs[id]
+    var here = bucket ? bucket.list : []
+    var byKey = bucket ? bucket.byKey : {}
     var pinned = pins[String(id)] || []
-    return {
-      id: id,
-      active: id === activeWs,
-      running: here.length > 0,
-      items: keys.map(function(k) {
-        return {
-          key: k,
-          pinned: pinned.indexOf(k) >= 0,
-          windows: here.filter(function(w) { return w.key === k })
-        }
-      })
+    var pinnedSet = {}
+    var seen = {}
+    var keys = []
+    for (var p = 0; p < pinned.length; p++) {
+      var pk = pinned[p]
+      pinnedSet[pk] = true
+      if (!seen[pk]) { seen[pk] = true; keys.push(pk) }
     }
-  })
+    for (var h = 0; h < here.length; h++) {
+      var hk = here[h].key
+      if (!seen[hk]) { seen[hk] = true; keys.push(hk) }
+    }
+    var items = new Array(keys.length)
+    for (var k = 0; k < keys.length; k++) {
+      var key = keys[k]
+      items[k] = { key: key, pinned: !!pinnedSet[key], windows: byKey[key] || [] }
+    }
+    out[s] = { id: id, active: id === activeWs, running: here.length > 0, items: items }
+  }
+  return out
 }
 
 // The shelf: its pins, each with its windows anywhere and on the active one.
 function shelfItems(pins, windows, activeWs) {
-  return (pins[SHELF] || []).map(function(k) {
-    var all = windows.filter(function(w) { return w.key === k })
-    return {
-      key: k,
-      pinned: true,
-      windows: all,
-      here: all.filter(function(w) { return w.ws === activeWs })
-    }
-  })
+  var list = pins[SHELF] || []
+  if (!list.length) return []
+  var byKey = {}
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    var arr = byKey[w.key]
+    if (arr) arr.push(w)
+    else byKey[w.key] = [w]
+  }
+  var out = new Array(list.length)
+  for (var j = 0; j < list.length; j++) {
+    var k = list[j]
+    var all = byKey[k] || []
+    var here = []
+    for (var m = 0; m < all.length; m++) if (all[m].ws === activeWs) here.push(all[m])
+    out[j] = { key: k, pinned: true, windows: all, here: here }
+  }
+  return out
 }
 
 // The window a click on an app brings forward: the one after the focused one,
@@ -292,8 +322,12 @@ function parseListing(text, dir) {
   }).filter(function(e) { return e !== null })
 }
 
+var NAME_COLLATOR = typeof Intl !== "undefined" && Intl.Collator
+  ? new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }) : null
+
 function byName(a, b) {
-  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+  return NAME_COLLATOR ? NAME_COLLATOR.compare(a.name, b.name)
+    : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
 }
 
 // Dates newest first; kind puts folders first, then by extension.
@@ -315,51 +349,60 @@ function folderView(view, count, nested) {
   return count <= FAN_MAX ? "fan" : "grid"
 }
 
-var PICTURES = ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp"]
-var RAW_PICTURES = ["heic", "heif", "avif", "jxl", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"]
-var VIDEOS = ["mp4", "mkv", "webm", "mov", "avi"]
+function makeMap(groups) {
+  var map = {}
+  for (var k in groups) {
+    var list = groups[k]
+    for (var i = 0; i < list.length; i++) map[list[i]] = k
+  }
+  return map
+}
+
+var THUMB_KINDS = makeMap({
+  image: ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "heic", "heif", "avif", "jxl", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf", "pdf"],
+  video: ["mp4", "mkv", "webm", "mov", "avi"]
+})
+
+var FILE_KINDS = makeMap({
+  image: ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "heic", "heif", "avif", "jxl", "tif", "tiff", "raw", "cr2", "nef", "arw", "dng", "raf"],
+  video: ["mp4", "mkv", "webm", "mov", "avi"],
+  audio: ["mp3", "flac", "ogg", "opus", "wav", "m4a"],
+  pdf: ["pdf"],
+  text: ["txt", "md", "log", "rrdata"],
+  document: ["epub", "doc", "docx", "odt", "rtf"],
+  code: ["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml", "html", "htm", "json", "css", "toml", "yaml", "yml"],
+  font: ["ttf", "otf", "woff", "woff2"],
+  archive: ["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"],
+  package: ["deb", "rpm", "pkg"],
+  executable: ["appimage", "exe", "msi", "bin"],
+  disc: ["iso", "img", "dmg"],
+  database: ["db", "sqlite", "sqlite3"],
+  spreadsheet: ["xls", "xlsx", "ods", "csv"],
+  presentation: ["ppt", "pptx", "odp"]
+})
+
+var KIND_COLORS = {
+  pdf: "red", text: "blue", document: "blue", code: "cyan", image: "cyan", disc: "cyan", database: "cyan",
+  audio: "magenta", font: "magenta", video: "orange", presentation: "orange",
+  archive: "yellow", package: "yellow", spreadsheet: "green", executable: "green"
+}
 
 // How scripts/thumbs.sh makes a file's thumbnail: "image" (vips, which also
 // reads PDFs), "video", or "" for none.
 function thumbKind(entry) {
   if (entry.dir) return ""
-  if (PICTURES.indexOf(entry.ext) >= 0 || RAW_PICTURES.indexOf(entry.ext) >= 0 || entry.ext === "pdf") return "image"
-  if (VIDEOS.indexOf(entry.ext) >= 0) return "video"
-  return ""
+  return THUMB_KINDS[entry.ext] || ""
 }
 
 // An entry's kind, in the words of Omarchy's Files.
 function fileKind(entry) {
   if (entry.dir) return "folder"
-  var e = entry.ext
-  if (PICTURES.indexOf(e) >= 0 || RAW_PICTURES.indexOf(e) >= 0) return "image"
-  if (VIDEOS.indexOf(e) >= 0) return "video"
-  if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].indexOf(e) >= 0) return "audio"
-  if (e === "pdf") return "pdf"
-  if (["txt", "md", "log", "rrdata"].indexOf(e) >= 0) return "text"
-  if (["epub", "doc", "docx", "odt", "rtf"].indexOf(e) >= 0) return "document"
-  if (["sh", "bash", "zsh", "fish", "py", "js", "mjs", "ts", "rb", "pl", "lua", "qml", "html", "htm", "json", "css", "toml", "yaml", "yml"].indexOf(e) >= 0) return "code"
-  if (["ttf", "otf", "woff", "woff2"].indexOf(e) >= 0) return "font"
-  if (["zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2"].indexOf(e) >= 0) return "archive"
-  if (["deb", "rpm", "pkg"].indexOf(e) >= 0) return "package"
-  if (["appimage", "exe", "msi", "bin"].indexOf(e) >= 0) return "executable"
-  if (["iso", "img", "dmg"].indexOf(e) >= 0) return "disc"
-  if (["db", "sqlite", "sqlite3"].indexOf(e) >= 0) return "database"
-  if (["xls", "xlsx", "ods", "csv"].indexOf(e) >= 0) return "spreadsheet"
-  if (["ppt", "pptx", "odp"].indexOf(e) >= 0) return "presentation"
-  return "file"
+  return FILE_KINDS[entry.ext] || "file"
 }
 
 // The theme colour (colors.toml) each kind is drawn in, as in Files.
 function kindColorName(kind) {
-  if (kind === "pdf") return "red"
-  if (kind === "text" || kind === "document") return "blue"
-  if (["code", "image", "disc", "database"].indexOf(kind) >= 0) return "cyan"
-  if (kind === "audio" || kind === "font") return "magenta"
-  if (kind === "video" || kind === "presentation") return "orange"
-  if (kind === "archive" || kind === "package") return "yellow"
-  if (kind === "spreadsheet" || kind === "executable") return "green"
-  return "muted"
+  return KIND_COLORS[kind] || "muted"
 }
 
 // `key = "#hex"` lines of a theme's colors.toml.
@@ -677,23 +720,32 @@ function parseAgentReport(session, state, pids) {
 // as (omarchy-agent). Their launchers' icons are "omarchy-agent-<id>".
 var AGENT_IDS = ["claude", "codex", "grok", "opencode", "agy", "copilot", "crush", "cursor-agent", "hermes",
   "muse", "omp", "ori", "pi", "kimi", "qwen", "dsh", "mcode", "freebuff", "kilo", "devin", "amp", "openclaw"]
+var AGENT_SET = makeMap({ a: AGENT_IDS })
 // A script's interpreter hides the command: node runs copilot as
 // ["node", "/usr/bin/copilot"], so the script is the name then.
 var INTERPRETERS = ["node", "bun", "deno", "python", "python3"]
+var INTERPRETER_SET = makeMap({ i: INTERPRETERS })
 // herdr's names for agents whose command is named otherwise.
 var HERDR_AGENTS = { "antigravity-cli": "agy", cursor: "cursor-agent" }
 
 function baseName(path) {
-  return String(path || "").split("/").pop()
+  var s = String(path || "")
+  var slash = s.lastIndexOf("/")
+  return slash >= 0 ? s.slice(slash + 1) : s
 }
 
 // The agent among a terminal's processes ([comm, argv0, argv1] each), or "".
 function agentOfProcs(procs) {
-  for (var i = 0; i < (procs || []).length; i++) {
+  if (!procs) return ""
+  for (var i = 0; i < procs.length; i++) {
     var p = procs[i]
-    var names = [p[0], baseName(p[1])]
-    if (INTERPRETERS.indexOf(names[1]) >= 0 || INTERPRETERS.indexOf(p[0]) >= 0) names.push(baseName(p[2]))
-    for (var j = 0; j < names.length; j++) if (AGENT_IDS.indexOf(names[j]) >= 0) return names[j]
+    if (AGENT_SET[p[0]]) return p[0]
+    var b1 = baseName(p[1])
+    if (AGENT_SET[b1]) return b1
+    if (INTERPRETER_SET[b1] || INTERPRETER_SET[p[0]]) {
+      var b2 = baseName(p[2])
+      if (AGENT_SET[b2]) return b2
+    }
   }
   return ""
 }
@@ -784,17 +836,56 @@ function agentInfo(scan, windows, reports) {
 // What an icon standing for some windows shows: the strongest state, the
 // agent of the window that has it, the count of T3 Code's working threads
 // and the first window's menu rows.
+var EMPTY_AGENT = { agent: "", state: "", count: 0, rows: [] }
 function agentSummary(windows, info) {
-  var out = { agent: "", state: "", count: 0, rows: [] }
-  ;(windows || []).forEach(function(w) {
-    var i = info[w.address]
-    if (!i) return
+  if (!windows || !windows.length || !info) return EMPTY_AGENT
+  var out = null
+  for (var j = 0; j < windows.length; j++) {
+    var i = info[windows[j].address]
+    if (!i) continue
+    if (!out) out = { agent: "", state: "", count: 0, rows: [] }
     if (i.agent && (!out.agent || strongerAgentState(out.state, i.state) !== out.state)) out.agent = i.agent
     out.state = strongerAgentState(out.state, i.state)
-    out.count = Math.max(out.count, i.count)
+    if (i.count > out.count) out.count = i.count
     if (!out.rows.length) out.rows = i.rows
-  })
-  return out
+  }
+  return out || EMPTY_AGENT
+}
+
+// Strongest agent state across a list of section/shelf items without allocating.
+function itemsAgentState(items, info) {
+  if (!items || !items.length || !info) return ""
+  var state = ""
+  for (var i = 0; i < items.length; i++) {
+    var ws = items[i].windows
+    if (!ws) continue
+    for (var j = 0; j < ws.length; j++) {
+      var entry = info[ws[j].address]
+      if (entry && entry.state) {
+        state = strongerAgentState(state, entry.state)
+        if (state === "waiting") return state
+      }
+    }
+  }
+  return state
+}
+
+// Whether any window in a list of section/shelf items is marked urgent.
+function itemsUrgent(items, urgent) {
+  if (!items || !items.length || !urgent) return false
+  for (var i = 0; i < items.length; i++) {
+    var ws = items[i].windows
+    if (!ws) continue
+    for (var j = 0; j < ws.length; j++) if (urgent[ws[j].address]) return true
+  }
+  return false
+}
+
+// A 135-degree spinner arc on 24x24, replacing a per-badge Canvas buffer.
+function agentSpinnerSvg(color) {
+  return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\">"
+    + "<path d=\"M12 2.4A9.6 9.6 0 0 1 18.79 18.79\" fill=\"none\" stroke=\"" + color
+    + "\" stroke-width=\"3.2\" stroke-linecap=\"round\"/></svg>"
 }
 
 // Omarchy's dock visibility modes that show it. Turning it back on restores
@@ -1008,5 +1099,7 @@ if (typeof module !== "undefined") module.exports = {
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
   splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentOfProcs: agentOfProcs, herdrState: herdrState,
-  parseAgentScan: parseAgentScan, t3ThreadState: t3ThreadState, agentInfo: agentInfo, agentSummary: agentSummary, corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
+  parseAgentScan: parseAgentScan, t3ThreadState: t3ThreadState, agentInfo: agentInfo, agentSummary: agentSummary,
+  itemsAgentState: itemsAgentState, itemsUrgent: itemsUrgent, agentSpinnerSvg: agentSpinnerSvg,
+  corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
 }
