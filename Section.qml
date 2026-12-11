@@ -121,6 +121,8 @@ Item {
         source: visible ? sec.dock.svgSource(Model.layoutMark(mode,
           Model.layoutColor(mode, sec.dock.themeColors, sec.dock.backdrop) || sec.dock.css(label.color))) : ""
         sourceSize: Qt.size(width * 2, height * 2)
+        smooth: true
+        mipmap: true
       }
     }
 

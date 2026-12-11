@@ -51,12 +51,13 @@ fi
 # The name is joined into paths.
 [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || { echo "bad set name" >&2; exit 1; }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+mkdir -p "${OUT%/*}"
+stage=$(mktemp -d "${OUT%/*}/.stage.XXXXXX")
+src=""
+trap 'rm -rf "$stage" ${src:+"$src"}' EXIT
 
 if [[ $SET != original ]]; then
   src=$(mktemp -d)
-  trap 'rm -rf "$src"' EXIT
   for dir in "${DIRS[@]}"; do
     for icon in "$dir"/*.svg "$dir"/*.svg.tpl; do
       # A set cloned from git keeps its symlinks out, as Omarchy does.
@@ -66,9 +67,18 @@ if [[ $SET != original ]]; then
       cp "$icon" "$src/$name"
     done
   done
-  for icon in "$src"/*.svg; do mv "$icon" "$OUT/"; done
-  omarchy-theme-set-templates --icons "$CURRENT/theme" "$OUT" "$src" >/dev/null 2>&1
+  for icon in "$src"/*.svg; do mv "$icon" "$stage/"; done
+  omarchy-theme-set-templates --icons "$CURRENT/theme" "$stage" "$src" >/dev/null 2>&1
 fi
+
+old=""
+if [[ -e $OUT ]]; then
+  old="${OUT}.old.$$"
+  rm -rf "$old"
+  mv "$OUT" "$old"
+fi
+mv "$stage" "$OUT"
+[[ -n $old ]] && rm -rf "$old"
 
 for icon in "$OUT"/*.svg; do
   name=${icon##*/}

@@ -20,6 +20,25 @@ All notable changes to Spacedock. The format follows
   right-click menu lists the latest threads with their states.
 - "Agent status" and "Agent icons" switches on the Icons settings page.
 
+### Fixed
+
+- Solid dock icons (folders, drives and tailnet machines) now fit their accent
+  and cut-out glyph directly against the dock's backdrop instead of the file
+  card paper, so switching to a bright or warm wallpaper no longer turns them
+  dark-on-dark; file-extension badges keep readable text on darkened accents.
+- Theme and wallpaper switches resample the backdrop tone and reload
+  `colors.toml` at once instead of waiting on a four-second poll, and clear
+  the previous theme's tone immediately so light-to-dark switches do not leave
+  unreadable text or dots.
+- Icon set redraws stage into a temporary directory and swap atomically, with
+  separate cache revisions for desktop and dock-owned icons, preventing reload
+  races and the 1.5-second apps-button recolour lag on theme switches; dock
+  icons double-buffer async reloads so they never flash blank while decoding.
+- The Hyprland blur rule disables itself when the dock has no background card,
+  scales `ignore_alpha` with the dock's opacity to avoid corner fringe, and
+  avoids re-applying an unchanged rule after `configreloaded`; dock-drawn icons
+  enable smooth mipmapped scaling.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added

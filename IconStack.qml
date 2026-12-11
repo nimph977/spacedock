@@ -25,7 +25,7 @@ Item {
 
   Repeater {
     model: stack.shown
-    delegate: Image {
+    delegate: SmoothIcon {
       required property int index
       readonly property var entry: stack.items[index]
       x: index * stack.step
@@ -33,11 +33,8 @@ Item {
       z: 3 - index
       width: stack.small
       height: stack.small
-      sourceSize.width: stack.small * 2
-      sourceSize.height: stack.small * 2
+      sourceSize: Qt.size(stack.small * 2, stack.small * 2)
       source: entry ? stack.dockWindow.dock.iconFor(entry.key) : ""
-      asynchronous: true
-      mipmap: true
       opacity: (stack.running ? 1 : 0.45) * (1 - index * 0.18)
     }
   }

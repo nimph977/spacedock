@@ -106,17 +106,13 @@ Item {
   }
   readonly property real hop: bouncer.hop
 
-  Image {
+  SmoothIcon {
     id: image
     anchors.centerIn: parent
     width: icon.size
     height: icon.size
-    sourceSize.width: icon.size * 2
-    sourceSize.height: icon.size * 2
+    sourceSize: Qt.size(icon.size * 2, icon.size * 2)
     source: icon.dockWindow.dock.iconFor(icon.key)
-    asynchronous: true
-    smooth: true
-    mipmap: true
     // A drag of files it cannot open dims it. Whether it runs is the dots'
     // to say, as on macOS: a closed app is not dimmed.
     opacity: icon.dockWindow.dragKey === icon.key && icon.dockWindow.dragFromWs === icon.ws ? 0.25
@@ -136,18 +132,15 @@ Item {
   readonly property var agent: icon.dockWindow.dock.agentSummary(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
   readonly property bool agentMark: !!agent.agent && icon.key !== "omarchy-agent-" + agent.agent && icon.key !== "org.omarchy." + agent.agent
 
-  Image {
+  SmoothIcon {
     visible: icon.agentMark
     source: icon.agentMark ? icon.dockWindow.dock.agentLogo(icon.agent.agent) : ""
     width: Math.round(icon.size * 0.46)
     height: width
-    sourceSize.width: width * 2
-    sourceSize.height: height * 2
+    sourceSize: Qt.size(width * 2, height * 2)
     x: image.x - width * 0.2
     y: image.y + image.height - height * 0.8
     z: 2
-    asynchronous: true
-    smooth: true
   }
 
   AgentBadge {

@@ -596,7 +596,7 @@ PanelWindow {
         height: window.slotSize
         readonly property string art: window.dock.glyphSource("spacedock-apps")
         // The icon set's drawing in the theme's colours, where the set has one.
-        Image {
+        SmoothIcon {
           visible: appsButton.art !== ""
           anchors.centerIn: parent
           width: window.iconSize

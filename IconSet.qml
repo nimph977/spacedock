@@ -14,19 +14,20 @@ QtObject {
   // Set names for the settings page, "original" included.
   property var sets: []
   property var overrides: ({})
-  // Redraws reuse the same paths; a new query string reloads the image.
-  property int revision: 0
+  // Redraws reuse the same paths; separate query strings keep desktop icon
+  // reloads from racing an in-flight redraw of the dock's own cache.
+  property int desktopRevision: 0
+  property int overrideRevision: 0
 
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("scripts/icon-set.sh").toString().replace(/^file:\/\//, ""))
   // Where Omarchy links the icons it redraws in place on a theme switch.
   readonly property string userIcons: "file://" + (Quickshell.env("XDG_DATA_HOME") || Quickshell.env("HOME") + "/.local/share") + "/icons/"
 
   function iconSource(icon) {
-    var rev = lib.revision
     var file = lib.overrides[String(icon || "")]
-    if (file) return "file://" + file + "?set=" + rev
+    if (file) return "file://" + file + "?set=" + lib.overrideRevision
     var src = lib.appLibrary ? String(lib.appLibrary.iconSource(icon) || "") : String(Quickshell.iconPath(icon, true) || "")
-    return src.indexOf(lib.userIcons) === 0 && src.indexOf("?") < 0 ? src + "?set=" + rev : src
+    return src.indexOf(lib.userIcons) === 0 && src.indexOf("?") < 0 ? src + "?set=" + lib.desktopRevision : src
   }
 
   // The first of an app's names (Model.iconNames) the set in use draws in
@@ -92,7 +93,7 @@ QtObject {
     onExited: function(code) {
       if (lib.drawAgain) { lib.drawAgain = false; lib.redraw(); return }
       if (code !== 0 || lib.drawing !== lib.iconSet) return
-      lib.revision++
+      lib.overrideRevision++
       lib.overrides = lib.drawn
     }
   }
@@ -105,16 +106,26 @@ QtObject {
     }
   }
 
-  // Omarchy rewrites this after a theme or desktop-set switch. The library
-  // rescans its icons on the same change, so the redraw waits for it to settle.
+  function notifyRevision() {
+    refresh.restart()
+    settle.restart()
+  }
+
+  // Omarchy rewrites this after a theme or desktop-set switch. Redraw our own
+  // cache and reload in-place desktop icons right away; bump desktopRevision
+  // again once the app library has finished rescanning added or removed links.
   property FileView revisionFile: FileView {
     path: Quickshell.env("HOME") + "/.local/state/omarchy/current/icons.revision"
     watchChanges: true
     printErrors: false
-    onFileChanged: { reload(); settle.restart() }
+    onFileChanged: { reload(); lib.notifyRevision() }
+  }
+  property Timer refresh: Timer {
+    interval: 25
+    onTriggered: { lib.desktopRevision++; lib.redraw(); listProc.running = true; drawnProc.running = true }
   }
   property Timer settle: Timer {
     interval: 1500
-    onTriggered: { lib.revision++; lib.redraw(); listProc.running = true; drawnProc.running = true }
+    onTriggered: { lib.desktopRevision++; drawnProc.running = true }
   }
 }

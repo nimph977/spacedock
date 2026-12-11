@@ -26,7 +26,9 @@ Item {
     sourceSize.width: 128
     sourceSize.height: 128
     fillMode: Image.PreserveAspectFit
-    asynchronous: true
+    // Disk thumbnails decode off the GUI thread; inline SVG cards decode
+    // synchronously so a palette update never flashes the stack blank.
+    asynchronous: thumb.attempt === 0 && thumb.sources.length > 1
     smooth: true
     mipmap: true
     // Only a thumbnail is masked, with the theme's corners; drawn art has its own.

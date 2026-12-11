@@ -50,7 +50,7 @@ Item {
     Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
     readonly property string art: group.dock.glyphSource("tailscale")
     // The icon set's Tailscale icon in the theme's colours, where the set has one.
-    Image {
+    SmoothIcon {
       visible: parent.art !== ""
       anchors.centerIn: parent
       width: group.dockWindow.iconSize
@@ -138,7 +138,7 @@ Item {
       Behavior on opacity { NumberAnimation { duration: group.dock.duration(160) } }
     }
 
-    Image {
+    SmoothIcon {
       anchors.centerIn: parent
       anchors.verticalCenterOffset: device.hovered && device.hoverStyle === "lift" ? -Math.round(group.dockWindow.iconSize * 0.18) : 0
       width: group.dockWindow.iconSize

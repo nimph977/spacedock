@@ -423,9 +423,12 @@ function svgBadge(ext, x, bottom, pal, color, centred) {
   if (!text) return ""
   var w = text.length * 5.6 + 8, h = 12
   var left = centred ? x - w / 2 : x
+  var bg = parseCss(color)
+  var fg = parseCss(pal.background)
+  var ink = bg && fg ? toCss(readable(fg, bg, 4.5)) : pal.background
   return svgEl("rect", { x: left, y: bottom - h, width: w, height: h, fill: color })
     + "<text x=\"" + (left + w / 2) + "\" y=\"" + (bottom - 3) + "\" text-anchor=\"middle\" font-family=\"" + pal.font
-    + "\" font-size=\"9\" font-weight=\"bold\" fill=\"" + pal.background + "\">" + text + "</text>"
+    + "\" font-size=\"9\" font-weight=\"bold\" fill=\"" + ink + "\">" + text + "</text>"
 }
 function svgArt(body) {
   return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 128 92\" width=\"128\" height=\"92\">" + body + "</svg>"
@@ -876,6 +879,30 @@ function fitPalette(pal, surface) {
   return out
 }
 
+// Solid dock icons (folders, drives, tailnet machines) fill their shape in
+// the accent directly over the dock's backdrop, with their glyph cut out in
+// the background colour: fit the fill against the dock and the glyph against
+// the fill, so a bright wallpaper does not flip a solid folder dark-on-dark.
+function fitSolidPalette(pal, surface) {
+  function fit(css, bg, ratio) {
+    var c = parseCss(css)
+    return c ? toCss(readable(c, bg, ratio)) : css
+  }
+  var out = Object.assign({}, pal)
+  out.accent = fit(pal.accent, surface, 3)
+  var fill = parseCss(out.accent) || surface
+  out.background = fit(pal.background, fill, 3)
+  return out
+}
+
+// Hyprland's ignore_alpha threshold for the dock's blur rule: high enough to
+// keep anti-aliased rounded-corner pixels from catching blur fringe, yet
+// always well below the dock fill's own alpha so the card itself blurs.
+function blurIgnoreAlpha(fillAlpha) {
+  var a = typeof fillAlpha === "number" && isFinite(fillAlpha) ? fillAlpha : 0
+  return Math.round(Math.max(0.05, Math.min(0.45, a * 0.5)) * 100) / 100
+}
+
 // ---- tailnet ----------------------------------------------------------------
 
 // "auto" folds the group once it holds more than TAILNET_FOLD_OVER machines.
@@ -973,7 +1000,7 @@ function deviceArt(glyph, pal) {
 if (typeof module !== "undefined") module.exports = {
   driveArt: driveArt, parseDrives: parseDrives, DRIVE_ICON: DRIVE_ICON,
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, osGlyph: osGlyph,
-  contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette,
+  contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, blurIgnoreAlpha: blurIgnoreAlpha,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,

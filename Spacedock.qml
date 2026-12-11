@@ -168,16 +168,25 @@ Item {
   // ---- blur ---------------------------------------------------------------
 
   // A runtime layer rule for the dock's namespace, kept in a Lua global so a
-  // change replaces it instead of piling up rules.
+  // change replaces it instead of piling up rules. Only blurs while the dock
+  // actually has a visible background card, with ignore_alpha scaled below
+  // the card's own opacity to clip outer corner fringe.
   function applyBlur() {
-    var on = root.config.blur ? "true" : "false"
+    var on = root.blurWanted ? "true" : "false"
+    var alpha = Model.blurIgnoreAlpha(root.fill.a)
+    var sig = on + ":" + alpha
     Quickshell.execDetached(["hyprctl", "eval",
-      "if _G.spacedock_blur_rule then _G.spacedock_blur_rule:set_enabled(false) end "
+      "if _G.spacedock_blur_sig ~= \"" + sig + "\" then "
+      + "if _G.spacedock_blur_rule then _G.spacedock_blur_rule:set_enabled(false) end "
       + "_G.spacedock_blur_rule = hl.layer_rule({ match = { namespace = \"^spacedock$\" }, blur = " + on
-      + ", blur_popups = " + on + ", ignore_alpha = 0.05 })"])
+      + ", blur_popups = " + on + ", ignore_alpha = " + alpha + " }) "
+      + "_G.spacedock_blur_sig = \"" + sig + "\" end"])
   }
-  readonly property bool blurWanted: config.blur
+  readonly property bool blurWanted: config.blur && config.background !== "none" && config.opacity > 0
+  readonly property real blurAlpha: Model.blurIgnoreAlpha(root.fill.a)
   onBlurWantedChanged: applyBlur()
+  onBlurAlphaChanged: blurDebounce.restart()
+  Timer { id: blurDebounce; interval: 120; onTriggered: root.applyBlur() }
   Component.onCompleted: applyBlur()
 
   // ---- contrast -----------------------------------------------------------
@@ -209,9 +218,19 @@ Item {
     readonly property color warning: root.readable(Commons.Color.warning, root.backdrop, 3)
   }
 
-  // shortcut: polls the wallpaper link every few seconds (the shell has no
-  // signal for it) and samples the first screen only; watch the link instead
-  // if Omarchy ever announces a wallpaper change.
+  // Watches Omarchy's current-state directory so wallpaper and theme switches
+  // resample the tone under the dock at once instead of waiting on a poll.
+  readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/current"
+  property bool backdropAgain: false
+  function sampleBackdrop() {
+    if (backdropProc.running) { root.backdropAgain = true; return }
+    backdropProc.running = true
+  }
+  Timer {
+    id: backdropRead
+    interval: 25
+    onTriggered: root.sampleBackdrop()
+  }
   Process {
     id: backdropProc
     command: ["bash", decodeURIComponent(Qt.resolvedUrl("scripts/backdrop.sh").toString().replace(/^file:\/\//, "")),
@@ -224,13 +243,37 @@ Item {
         root.wallpaperTone = m ? Qt.rgba(m[1] / 255, m[2] / 255, m[3] / 255, 1) : Commons.Color.background
       }
     }
+    onExited: if (root.backdropAgain) { root.backdropAgain = false; root.sampleBackdrop() }
   }
+  Process {
+    running: true
+    command: ["sh", "-c", "mkdir -p \"$1\" && exec inotifywait -m -q -e create,moved_to,close_write --format '%f' \"$1\"", "sh", root.stateDir]
+    stdout: SplitParser {
+      onRead: function(name) {
+        name = String(name || "").trim()
+        if (name === "background") backdropRead.restart()
+        else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
+        else if (name === "icons.revision") iconSet.notifyRevision()
+      }
+    }
+  }
+  Connections {
+    target: Commons.Color
+    function onBackgroundChanged() {
+      // Drop the previous theme's wallpaper tone right away so light-to-dark
+      // switches never leave dark text on a dark dock while magick runs.
+      root.wallpaperTone = Commons.Color.background
+      themeColorsFile.reload()
+      backdropRead.restart()
+    }
+  }
+  // Fallback poll in case inotifywait is missing or the target file is overwritten in place.
   Timer {
-    interval: 4000
+    interval: 15000
     running: true
     repeat: true
     triggeredOnStart: true
-    onTriggered: if (!backdropProc.running) backdropProc.running = true
+    onTriggered: root.sampleBackdrop()
   }
 
   function nameFor(key) {
@@ -510,9 +553,10 @@ Item {
   // Files with no thumbnail and folders are drawn as Omarchy's Files draws
   // them, in the theme's colors.toml. Built as SVG data URLs so drags and
   // Quick Look can take them like any picture.
-  readonly property string themeDir: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme"
+  readonly property string themeDir: root.stateDir + "/theme"
   property var themeColors: ({})
   FileView {
+    id: themeColorsFile
     path: root.themeDir + "/colors.toml"
     watchChanges: true
     printErrors: false
@@ -531,8 +575,8 @@ Item {
     var c = root.themeColors
     var fg = Commons.Color.foreground, bg = Commons.Color.background
     return {
-      background: c.background || root.css(bg),
-      foreground: c.foreground || root.css(fg),
+      background: root.css(bg),
+      foreground: root.css(fg),
       lighter: c.lighter_background || root.css(Qt.tint(bg, Qt.rgba(fg.r, fg.g, fg.b, 0.12))),
       dark: c.dark_background || root.css(Qt.darker(bg, 1.3)),
       muted: c.muted || root.css(Commons.Color.muted),
@@ -551,19 +595,22 @@ Item {
     var fg = Commons.Color.foreground
     return Model.fitPalette(Object.assign({}, root.basePalette, { lighter: root.css(Qt.tint(Commons.Color.background, Qt.rgba(fg.r, fg.g, fg.b, 0.3))) }), root.backdrop)
   }
+  // Solid dock icons (folders, drives, tailnet machines) fill in the accent
+  // right on the dock, so their accent and cut-out glyph fit the dock backdrop.
+  readonly property var solidPalette: Model.fitSolidPalette(root.basePalette, root.backdrop)
   function kindIconSource(entry, raised) {
     return root.svgSource(Model.kindArt(Model.fileKind(entry), entry.dir ? "" : entry.ext, String(entry.name || ""),
       raised ? root.raisedPalette : root.artPalette))
   }
   // A folder's own icon on the dock, from its freedesktop name.
   function folderIconSource(icon) {
-    if (icon === Model.DRIVE_ICON) return root.svgSource(Model.driveArt(root.raisedPalette))
-    return root.svgSource(Model.folderArt(Model.placeGlyph(icon), root.raisedPalette, true))
+    if (icon === Model.DRIVE_ICON) return root.svgSource(Model.driveArt(root.solidPalette))
+    return root.svgSource(Model.folderArt(Model.placeGlyph(icon), root.solidPalette, true))
   }
 
   // A tailnet machine on the dock, in the same paper as a folder there.
   function deviceIconSource(os) {
-    return root.svgSource(Model.deviceArt(Model.osGlyph(os), Object.assign({ glyphFont: Style.font.family }, root.raisedPalette)))
+    return root.svgSource(Model.deviceArt(Model.osGlyph(os), Object.assign({ glyphFont: Style.font.family }, root.solidPalette)))
   }
 
   function fileUrl(path) {

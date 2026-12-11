@@ -81,11 +81,10 @@ Item {
     transformOrigin: Item.Bottom
     Behavior on scale { NumberAnimation { duration: folderIcon.dock.duration(120); easing.type: Easing.OutCubic } }
 
-    Image {
+    SmoothIcon {
       anchors.fill: parent
       visible: !folderIcon.stack
-      sourceSize.width: width * 2
-      sourceSize.height: height * 2
+      sourceSize: Qt.size(width * 2, height * 2)
       fillMode: Image.PreserveAspectFit
       source: folderIcon.dock.folderIconSource(folderIcon.folder.icon)
     }

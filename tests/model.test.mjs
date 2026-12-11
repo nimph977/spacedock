@@ -376,6 +376,38 @@ test("fitPalette lifts the paper off its surface and the colours off the paper",
   assert.equal(pal.lighter, "#494335", "the palette given is not touched")
 })
 
+test("fitSolidPalette keeps solid dock icons and their glyphs legible on any backdrop", () => {
+  // Medium-warm backdrop where fitPalette would push lighter bright and accent dark-on-dark.
+  const backdrop = M.parseCss("#8f5d32")
+  const pal = { background: "#2c2525", lighter: "#494335", accent: "#f38d70", radius: 0 }
+  const out = M.fitSolidPalette(pal, backdrop)
+  const fill = M.parseCss(out.accent)
+  const glyph = M.parseCss(out.background)
+  assert.ok(M.contrast(fill, backdrop) >= 2.95)
+  assert.ok(M.contrast(glyph, fill) >= 2.95)
+  // On a pale backdrop, the solid fill darkens and the glyph lifts so it never blends in.
+  const pale = M.parseCss("#f4f4f4")
+  const onPale = M.fitSolidPalette({ background: "#111111", accent: "#d0d0d0", radius: 0 }, pale)
+  assert.ok(M.contrast(M.parseCss(onPale.accent), pale) >= 2.95)
+  assert.ok(M.contrast(M.parseCss(onPale.background), M.parseCss(onPale.accent)) >= 2.95)
+})
+
+test("svgBadge keeps extension text readable even on a darkened badge", () => {
+  const pal = { background: "#1a1a1a", lighter: "#eeeeee", dark: "#222222", foreground: "#111111",
+    muted: "#444444", accent: "#333333", colors: { red: "#3a1010" }, radius: 0, font: "monospace" }
+  const svg = M.kindArt("pdf", "pdf", "a.pdf", pal)
+  const match = svg.match(/<text[^>]*fill="(#[0-9a-f]{6})">PDF<\/text>/)
+  assert.ok(match)
+  assert.ok(M.contrast(M.parseCss(match[1]), M.parseCss("#3a1010")) >= 4.4)
+})
+
+test("blurIgnoreAlpha stays below the dock fill while clipping outer corner fringe", () => {
+  assert.equal(M.blurIgnoreAlpha(0), 0.05)
+  assert.equal(M.blurIgnoreAlpha(0.08), 0.05)
+  assert.equal(M.blurIgnoreAlpha(0.36), 0.18)
+  assert.equal(M.blurIgnoreAlpha(1), 0.45)
+})
+
 test("parseTailnet keeps online machines by name, and who takes Taildrop", () => {
   const peer = (HostName, extra = {}) => ({ HostName, DNSName: HostName.toLowerCase().replace(/ /g, "-") + ".tail.ts.net.",
     OS: "linux", Online: true, TaildropTarget: 1, TailscaleIPs: ["100.1.2.3", "fd7a:115c:a1e0::1"], ...extra })
