@@ -4,7 +4,7 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-11
 
 ### Added
 
@@ -13,8 +13,9 @@ All notable changes to Spacedock. The format follows
   .zip, since Taildrop carries files only); a click shows its menu: open
   it in Omarchy's Files over sftp, send files, or copy its name, DNS name,
   IPv6 or IPv4. Each machine is drawn as the folders on the dock are, a
-  paper screen in the theme's accent with its OS cut into it. The group folds into the Tailscale mark above three machines, or
-  always or never, as set on the new Tailnet settings page.
+  paper screen in the theme's accent with its OS cut into it. The group
+  folds into the Tailscale mark above three machines, or always or never,
+  as set on the new Tailnet settings page.
 - The apps button and the folded tailnet's Tailscale mark are drawn by the
   icon set in use, in the theme's colours, as the apps beside them are:
   Papercraft gets a grid of paper squares and its Tailscale icon. Sets
@@ -27,7 +28,6 @@ All notable changes to Spacedock. The format follows
   Omarchy, so `omarchy toggle animations` stills the dock too, now including
   the attention bounce and pulse and the agent badges, which ignored it;
   Reduced runs every transition in half the time; Off stops them all.
-
 - A pinned app or a folder pulled off the dock shrinks as it is let go of
   and vanishes in a puff of smoke, as a widget pulled off Omarchy's bar
   does. Folders can now be dragged off too; an unpinned app that still runs

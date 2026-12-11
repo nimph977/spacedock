@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "author": "priard",
   "license": "MIT",
   "description": "A dock split into workspaces: each section holds the apps pinned to that workspace and those running there",
