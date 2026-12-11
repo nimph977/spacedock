@@ -34,7 +34,7 @@ Item {
   readonly property string hoverStyle: dockWindow.dock.config.hover
   readonly property string attention: dockWindow.dock.config.attention
   // A window of this app asked for attention and has not been seen since.
-  readonly property bool urgent: attention !== "off" && dockWindow.dock.isUrgent(item ? item.windows : [])
+  readonly property bool urgent: attention !== "off" && !!item && item.windows.length > 0 && dockWindow.dock.isUrgent(item.windows)
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, hovered ? dockWindow.dock.nameFor(key) : "")
 
   // Just dropped here from the launcher: it pops into the room it was given.
@@ -86,6 +86,7 @@ Item {
     opacity: icon.dropOk ? 0.35
       : icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
       : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
+    visible: opacity > 0
     scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
     Behavior on scale { NumberAnimation { duration: icon.dockWindow.dock.duration(160); easing.type: Easing.OutCubic } }
     Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: icon.dockWindow.dock.duration(160) } }
@@ -93,7 +94,7 @@ Item {
 
   property real pulse: 0
   SequentialAnimation on pulse {
-    running: icon.urgent && icon.attention === "pulse" && icon.dockWindow.dock.animates
+    running: icon.visible && icon.urgent && icon.attention === "pulse" && icon.dockWindow.dock.animates && icon.dockWindow.shown
     loops: Animation.Infinite
     NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
     NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
@@ -102,7 +103,7 @@ Item {
 
   Bounce {
     id: bouncer
-    active: icon.urgent && icon.attention === "bounce" && icon.dockWindow.dock.animates
+    active: icon.visible && icon.urgent && icon.attention === "bounce" && icon.dockWindow.dock.animates && icon.dockWindow.shown
   }
   readonly property real hop: bouncer.hop
 
@@ -129,7 +130,8 @@ Item {
 
   // The coding agents in this app's windows: their state on a badge, and
   // the agent's own icon in the corner, unless the app is that agent.
-  readonly property var agent: icon.dockWindow.dock.agentSummary(icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : []))
+  readonly property var agentWindows: icon.ws >= 1 ? icon.dotWindows : (icon.item ? icon.item.windows : [])
+  readonly property var agent: agentWindows.length > 0 ? icon.dockWindow.dock.agentSummary(agentWindows) : Model.EMPTY_AGENT
   readonly property bool agentMark: !!agent.agent && icon.key !== "omarchy-agent-" + agent.agent && icon.key !== "org.omarchy." + agent.agent
 
   SmoothIcon {
@@ -147,7 +149,7 @@ Item {
     state: icon.agent.state
     count: icon.agent.count
     size: Math.round(icon.size * 0.42)
-    motion: icon.dockWindow.dock.animates
+    motion: icon.visible && icon.dockWindow.dock.animates && icon.dockWindow.shown
     x: image.x + image.width - width * 0.7
     y: image.y - height * 0.3
     z: 2

@@ -77,6 +77,7 @@ Rectangle {
       sourceSize: Qt.size(Math.round(look.maxW * 2), Math.round(look.maxH * 2))
       fillMode: Image.PreserveAspectFit
       asynchronous: true
+      cache: false
       smooth: true
       mipmap: true
     }

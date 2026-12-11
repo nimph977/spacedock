@@ -35,13 +35,19 @@ Item {
   // Pins come first; a line parts them from apps that only run here.
   readonly property int pinnedCount: items.filter(function(i) { return i.pinned }).length
   // The strongest agent state on the workspace, shown while it is folded.
-  readonly property string agentState: dock.agentState([].concat.apply([], sec.items.map(function(i) { return i.windows })))
-  readonly property bool urgent: dock.config.attention !== "off" && dock.isUrgent([].concat.apply([], sec.items.map(function(i) { return i.windows })))
+  readonly property string agentState: dock.itemsAgentState(sec.items)
+  readonly property bool urgent: dock.config.attention !== "off" && dock.itemsUrgent(sec.items)
 
   readonly property int pad: Style.spacing.sm
+  // Exact row width even while collapsed (row hidden), preventing any 1-frame
+  // jump on unfold or preview placement.
+  readonly property real rowWidth: row.visible && row.implicitWidth > 0 ? row.implicitWidth
+    : sec.items.length > 0 ? sec.items.length * sec.dockWindow.slotSize
+      + Math.max(0, sec.items.length - 1) * sec.dockWindow.iconGap
+      + (sec.pinnedCount > 0 && sec.pinnedCount < sec.items.length ? 1 + Style.spacing.xs : 0) : 0
   width: labelBox.width + content.width + pad * 2
   // Its width once open, for the preview to take its place at once.
-  readonly property real openWidth: labelBox.width + row.implicitWidth + pad * 2
+  readonly property real openWidth: labelBox.width + rowWidth + pad * 2
   height: dockWindow.slotSize
 
   readonly property var itemsByKey: {
@@ -69,7 +75,8 @@ Item {
         openTimer.restart()
         // Fresh window places by the time the preview shows, so its tiles
         // do not move once it is up.
-        Hyprland.refreshToplevels()
+        if (sec.dockWindow.canPreview && !sec.active && !sec.dockWindow.dragging)
+          Hyprland.refreshToplevels()
       }
       else {
         openTimer.stop()
@@ -118,8 +125,7 @@ Item {
         // Centred on AppIcon's dots: 4 high, their margin off the bottom.
         y: parent.height - Math.max(1, Math.round(sec.dockWindow.iconInset / 3)) - 2 - height / 2
         readonly property string mode: sec.dock.layouts[sec.key] || ""
-        source: visible ? sec.dock.svgSource(Model.layoutMark(mode,
-          Model.layoutColor(mode, sec.dock.themeColors, sec.dock.backdrop) || sec.dock.css(label.color))) : ""
+        source: visible ? sec.dock.layoutMarkSource(mode, label.color) : ""
         sourceSize: Qt.size(width * 2, height * 2)
         smooth: true
         mipmap: true
@@ -143,7 +149,7 @@ Item {
     // frame by frame, or the clip would lag behind the icons it pushes.
     property real unfold: sec.collapsed ? 0 : 1
     Behavior on unfold { NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic } }
-    width: Math.round(stack.width + (row.implicitWidth - stack.width) * unfold)
+    width: Math.round(stack.width + (sec.rowWidth - stack.width) * unfold)
 
     Row {
       id: row
@@ -151,6 +157,7 @@ Item {
       // Only once fully open: a click while it unfolds goes to the stack.
       enabled: content.unfold === 1
       opacity: sec.collapsed ? 0 : 1
+      visible: opacity > 0
       Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
       Repeater {
         id: cells
@@ -206,6 +213,7 @@ Item {
       urgent: sec.urgent && sec.dock.config.attention === "bounce"
       enabled: sec.collapsed || content.unfold < 1
       opacity: sec.collapsed ? 1 : 0
+      visible: opacity > 0
       Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
       onClicked: if (sec.section) sec.dock.activateSpace(sec.section)
     }

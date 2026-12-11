@@ -20,7 +20,9 @@ Item {
   // As on the shelf: only the folding animates.
   property real unfold: collapsed ? 0 : 1
   Behavior on unfold { NumberAnimation { duration: group.dock.duration(220); easing.type: Easing.OutCubic } }
-  width: Math.round(dockWindow.slotSize + (row.implicitWidth - dockWindow.slotSize) * unfold)
+  readonly property real rowWidth: row.visible && row.implicitWidth > 0 ? row.implicitWidth
+    : devices.length > 0 ? devices.length * dockWindow.slotSize + Math.max(0, devices.length - 1) * dockWindow.iconGap : 0
+  width: Math.round(dockWindow.slotSize + (rowWidth - dockWindow.slotSize) * unfold)
   clip: unfold < 1
 
   HoverHandler {
@@ -34,6 +36,7 @@ Item {
     // Folded, the machines under the mark take no hover, clicks or drops.
     enabled: !group.collapsed
     opacity: group.collapsed ? 0 : 1
+    visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
     Repeater {
       model: group.devices
@@ -47,6 +50,7 @@ Item {
     height: group.dockWindow.slotSize
     enabled: group.collapsed
     opacity: group.collapsed ? 1 : 0
+    visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
     readonly property string art: group.dock.glyphSource("tailscale")
     // The icon set's Tailscale icon in the theme's colours, where the set has one.
@@ -85,7 +89,7 @@ Item {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onClicked: group.dockWindow.openItem(group)
+      onClicked: { group.dock.refreshTailnet(); group.dockWindow.openItem(group) }
     }
     // Files brought over the mark open the group, as a folded shelf does for an app.
     DropArea {
@@ -133,6 +137,7 @@ Item {
       radius: width / 2
       color: group.dock.ink.accent
       opacity: device.dropOk ? 0.35 : device.hovered && device.hoverStyle === "glow" ? 0.28 : 0
+      visible: opacity > 0
       scale: device.dropOk || (device.hovered && device.hoverStyle === "glow") ? 1 : 0.8
       Behavior on scale { NumberAnimation { duration: group.dock.duration(160); easing.type: Easing.OutCubic } }
       Behavior on opacity { NumberAnimation { duration: group.dock.duration(160) } }

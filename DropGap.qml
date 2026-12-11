@@ -29,6 +29,7 @@ Item {
   }
 
   Rectangle {
+    visible: gap.width > 0
     x: (gap.trailing ? gap.width - gap.room : 0) + (gap.room - width) / 2
     anchors.verticalCenter: parent.verticalCenter
     // A hint of the place, smaller than an icon, so the room reads as room.

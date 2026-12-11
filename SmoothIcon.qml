@@ -2,7 +2,7 @@ import QtQuick
 
 // Double-buffered async Image: keeps the previous icon visible until a new
 // source (such as a theme redraw) finishes decoding, so icons never flash
-// blank during a theme switch.
+// blank during a theme switch. Frees the previous buffer once swapped.
 Item {
   id: root
 
@@ -14,6 +14,15 @@ Item {
 
   property bool frontA: true
 
+  function commit(isA) {
+    var img = isA ? imgA : imgB
+    var other = isA ? imgB : imgA
+    if (String(img.source) !== String(root.source)) return
+    if (img.status !== Image.Ready && img.status !== Image.Error) return
+    if (root.frontA !== isA) root.frontA = isA
+    if (String(other.source) !== "") other.source = ""
+  }
+
   function load(url) {
     var s = String(url || "")
     if (!s) {
@@ -22,14 +31,15 @@ Item {
       return
     }
     var front = frontA ? imgA : imgB
-    var back = frontA ? imgB : imgA
+    var backIsA = !frontA
+    var back = backIsA ? imgA : imgB
     if (String(front.source) === s && front.status === Image.Ready) return
     if (String(back.source) === s && back.status === Image.Ready) {
-      frontA = !frontA
+      commit(backIsA)
       return
     }
     back.source = url
-    if (back.status === Image.Ready) frontA = !frontA
+    commit(backIsA)
   }
 
   onSourceChanged: load(source)
@@ -44,10 +54,7 @@ Item {
     mipmap: root.mipmap
     asynchronous: true
     visible: root.frontA
-    onStatusChanged: {
-      if (root.frontA || String(source) !== String(root.source)) return
-      if (status === Image.Ready || status === Image.Error) root.frontA = true
-    }
+    onStatusChanged: root.commit(true)
   }
 
   Image {
@@ -59,9 +66,6 @@ Item {
     mipmap: root.mipmap
     asynchronous: true
     visible: !root.frontA
-    onStatusChanged: {
-      if (!root.frontA || String(source) !== String(root.source)) return
-      if (status === Image.Ready || status === Image.Error) root.frontA = false
-    }
+    onStatusChanged: root.commit(false)
   }
 }

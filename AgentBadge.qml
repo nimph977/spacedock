@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "Model.js" as Model
 
 // What a coding agent in this app's window is doing: a spinning arc while it
 // works (around how many work, past one), a pulsing "!" when it waits for the
@@ -19,44 +20,34 @@ Item {
   visible: state !== ""
 
   readonly property color tone: state === "waiting" ? Commons.Color.warning : Commons.Color.accent
+  readonly property string toneCss: "rgb(" + Math.round(tone.r * 255) + "," + Math.round(tone.g * 255) + "," + Math.round(tone.b * 255) + ")"
 
   Rectangle {
+    id: bg
     anchors.fill: parent
     radius: width / 2
     color: Commons.Color.popups.background
     border.width: Math.max(1, Math.round(badge.size / 10))
     border.color: badge.state === "working" ? Util.alpha(badge.tone, 0.3) : badge.tone
 
-    SequentialAnimation on scale {
+    SequentialAnimation {
       running: badge.state === "waiting" && badge.visible && badge.motion
       loops: Animation.Infinite
-      onRunningChanged: if (!running) parent.scale = 1
-      NumberAnimation { to: 1.25; duration: 450; easing.type: Easing.InOutSine }
-      NumberAnimation { to: 1; duration: 450; easing.type: Easing.InOutSine }
+      onRunningChanged: if (!running) bg.scale = 1
+      ScaleAnimator { target: bg; from: 1; to: 1.25; duration: 450; easing.type: Easing.InOutSine }
+      ScaleAnimator { target: bg; from: 1.25; to: 1; duration: 450; easing.type: Easing.InOutSine }
     }
   }
 
-  // A quarter of the ring, turning.
-  Canvas {
+  // A quarter of the ring, turning on the scene graph thread (no Canvas FBO).
+  Image {
     id: arc
     anchors.fill: parent
     visible: badge.state === "working"
-    onPaint: {
-      var ctx = getContext("2d")
-      ctx.reset()
-      var line = Math.max(1.5, badge.size / 7)
-      ctx.lineWidth = line
-      ctx.lineCap = "round"
-      ctx.strokeStyle = badge.tone
-      ctx.beginPath()
-      ctx.arc(width / 2, height / 2, width / 2 - line / 2 - 0.5, -Math.PI / 2, Math.PI * 0.25)
-      ctx.stroke()
-    }
-    onVisibleChanged: requestPaint()
-    Connections {
-      target: badge
-      function onToneChanged() { arc.requestPaint() }
-    }
+    source: visible ? "data:image/svg+xml;utf8," + encodeURIComponent(Model.agentSpinnerSvg(badge.toneCss)) : ""
+    sourceSize: Qt.size(badge.size * 2, badge.size * 2)
+    smooth: true
+    mipmap: true
     RotationAnimator on rotation {
       running: arc.visible && badge.motion
       from: 0

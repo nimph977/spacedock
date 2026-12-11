@@ -20,7 +20,7 @@ Item {
   readonly property int step: Math.round(small * 0.32)
   readonly property int shown: Math.min(3, items.length)
   readonly property int lift: Math.round(small * 0.35 * bouncer.hop)
-  Bounce { id: bouncer; active: stack.urgent && stack.dockWindow.dock.animates }
+  Bounce { id: bouncer; active: stack.visible && stack.urgent && stack.dockWindow.dock.animates && stack.dockWindow.shown }
   width: shown ? small + step * (shown - 1) + Style.spacing.sm : 0
 
   Repeater {
@@ -41,7 +41,7 @@ Item {
 
   AgentBadge {
     state: stack.agentState
-    motion: stack.dockWindow.dock.animates
+    motion: stack.visible && stack.dockWindow.dock.animates && stack.dockWindow.shown
     size: Math.round(stack.dockWindow.iconSize * 0.36)
     x: stack.small + stack.step * Math.max(0, stack.shown - 1) - width * 0.6
     y: Math.round((stack.height - stack.small) / 2) - height * 0.5 - stack.lift
