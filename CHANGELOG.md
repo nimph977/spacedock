@@ -4,6 +4,20 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Drag a workspace by its number** to reorder it on the dock.
+  Neighbouring sections slide aside to show where it will land.
+  Release outside the workspace row to cancel.
+- Drop **4** before **1** and `Super + 1` now takes you to the former
+  workspace **4**. Hyprland renumbers the workspaces and keeps the
+  same window focused. Open windows, pinned apps and saved Omarchy
+  layouts move together.
+- Reordering works with empty sections and sections that only have pins.
+  Only visible numbers in the same monitor's block of ten take part.
+
 ## [0.8.1] - 2026-12-11
 
 ### Changed

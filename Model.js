@@ -172,6 +172,43 @@ function placePin(pins, key, target, at) {
   return next
 }
 
+// The labels keep their numbers. Moving the fourth section to the first
+// slot rotates [4, 3, 2, 1]: 4 goes to 1, each other id to its predecessor.
+// Only visible slots participate, within one Omarchy monitor's block of ten.
+function workspacePath(ids, from, to) {
+  if (from === to || from < 0 || to < 0 || from >= ids.length || to >= ids.length) return []
+  var path = ids.slice(Math.min(from, to), Math.max(from, to) + 1)
+  for (var i = 0; i < path.length; i++) {
+    if (!isSpaceId(path[i]) || Math.floor((path[i] - 1) / 10) !== Math.floor((path[0] - 1) / 10)
+        || (i && path[i] <= path[i - 1])) return []
+  }
+  return from > to ? path.reverse() : path
+}
+
+function rotateSlots(values, path) {
+  var out = Object.assign({}, values)
+  for (var i = 0; i < path.length; i++) {
+    var from = path[i], to = path[(i + path.length - 1) % path.length]
+    if (values[from] !== undefined) out[to] = values[from]
+    else delete out[to]
+  }
+  return out
+}
+
+// Compare the handle's travel with the halfway point of each neighbour.
+// Use resting widths, never the positions of icons sliding under the mouse.
+function workspaceGap(widths, spacing, from, dx) {
+  var step = dx < 0 ? -1 : 1
+  var offset = 0, to = from
+  for (var i = from + step; i >= 0 && i < widths.length; i += step) {
+    var distance = widths[i] + spacing
+    if (Math.abs(dx) < offset + distance / 2) break
+    offset += distance
+    to = i
+  }
+  return { to: to, offset: offset * step }
+}
+
 // Workspaces that get a section: those with pins or windows, the active one
 // and the first `base` (Omarchy's default ones), in number order.
 function spaceIds(pins, windows, activeWs, base) {
@@ -1094,6 +1131,7 @@ if (typeof module !== "undefined") module.exports = {
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, blurIgnoreAlpha: blurIgnoreAlpha,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
+  workspacePath: workspacePath, rotateSlots: rotateSlots, workspaceGap: workspaceGap,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   monitorArea: monitorArea, coversBottom: coversBottom,
   parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,

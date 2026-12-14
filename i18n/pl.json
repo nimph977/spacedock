@@ -1,4 +1,5 @@
 {
+  "workspace.moveFailed": "Nie udało się zmienić kolejności pulpitów.",
   "menu.pinHere": "Przypnij do pulpitu %1",
   "menu.pinShelf": "Przypnij na półkę",
   "menu.unpin": "Odepnij",
@@ -19,7 +20,7 @@
   "settings.folderAdd": "Dodaj",
   "settings.folderPath": "~/ścieżka/do/folderu",
   "settings.remove": "Usuń",
-  "settings.aboutText": "Dock podzielony na pulpity: każda sekcja trzyma aplikacje, które mieszkają na danym pulpicie.",
+  "settings.aboutText": "Spacedock grupuje uruchomione i przypięte aplikacje według pulpitów. Przeciągnij numer pulpitu, żeby zmienić kolejność.",
   "settings.version": "Wersja %1",
   "settings.license": "Licencja MIT, © 2026 Lukasz (priard)",
   "settings.repo": "Kod źródłowy",

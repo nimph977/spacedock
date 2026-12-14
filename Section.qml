@@ -14,8 +14,10 @@ Item {
 
   required property var dockWindow
   required property string key
+  required property int index
   readonly property var dock: dockWindow.dock
-  readonly property var section: dockWindow.sectionsById[key] || null
+  property var heldSection: null
+  readonly property var section: heldSection || dockWindow.sectionsById[key] || null
   readonly property int ws: Number(key)
   // Left while the pointer is on the dock, it stays open until it leaves.
   onActiveChanged: if (!active && dockWindow.engaged) dockWindow.openItem(sec)
@@ -50,6 +52,23 @@ Item {
   readonly property real openWidth: labelBox.width + rowWidth + pad * 2
   height: dockWindow.slotSize
 
+  readonly property var sorter: dockWindow.workspaceDrag
+  readonly property bool carried: sorter.source === sec
+  readonly property bool lifted: carried && sorter.held
+  onLiftedChanged: if (lifted) openTimer.stop()
+  z: carried ? 2 : 0
+  transform: Translate {
+    x: sec.sorter.shift(sec.index)
+    y: sec.lifted ? Math.max(-sec.dockWindow.tipRoom, Math.min(-sec.pad, sec.sorter.travel.y - sec.height * 0.42)) : 0
+    Behavior on x {
+      enabled: !sec.lifted && !sec.sorter.snap
+      NumberAnimation { duration: sec.sorter.duration; easing.type: Easing.OutCubic }
+    }
+    Behavior on y { NumberAnimation { duration: sec.dock.duration(130); easing.type: Easing.OutCubic } }
+  }
+  opacity: lifted && !sorter.valid ? 0.56 : 1
+  Behavior on opacity { NumberAnimation { duration: sec.dock.duration(120) } }
+
   readonly property var itemsByKey: {
     var map = {}
     sec.items.forEach(function(i) { map[i.key] = i })
@@ -62,6 +81,28 @@ Item {
 
   Rectangle {
     anchors.fill: parent
+    anchors.margins: -1
+    radius: liftCard.radius
+    color: "#26000000"
+    opacity: liftCard.opacity
+    visible: opacity > 0
+    transform: Translate { y: sec.pad }
+  }
+
+  Rectangle {
+    id: liftCard
+    anchors.fill: parent
+    radius: Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
+    color: Commons.Color.popups.background
+    border.color: Util.alpha(sec.dock.ink.accent, 0.7)
+    border.width: Style.normalBorderWidth
+    opacity: sec.lifted ? 1 : 0
+    visible: opacity > 0
+    Behavior on opacity { NumberAnimation { duration: sec.dock.duration(140) } }
+  }
+
+  Rectangle {
+    anchors.fill: parent
     radius: Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
     color: sec.dropTarget ? Style.hoverFill : sec.active ? Style.selectedAccentFill : "transparent"
     border.width: sec.dropTarget ? 1 : 0
@@ -71,7 +112,7 @@ Item {
 
   HoverHandler {
     onHoveredChanged: {
-      if (hovered) {
+      if (hovered && !sec.sorter.source) {
         openTimer.restart()
         // Fresh window places by the time the preview shows, so its tiles
         // do not move once it is up.
@@ -112,6 +153,7 @@ Item {
         readonly property rect tight: digit.tightBoundingRect
         x: parent.width / 2 - (tight.x + tight.width / 2)
         y: parent.height / 2 - (baselineOffset + tight.y + tight.height / 2)
+        textFormat: Text.PlainText
         text: sec.ws
         font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
         font.bold: sec.active
@@ -124,7 +166,7 @@ Item {
         x: (parent.width - width) / 2
         // Centred on AppIcon's dots: 4 high, their margin off the bottom.
         y: parent.height - Math.max(1, Math.round(sec.dockWindow.iconInset / 3)) - 2 - height / 2
-        readonly property string mode: sec.dock.layouts[sec.key] || ""
+        readonly property string mode: (sec.heldSection ? sec.heldSection.layout : sec.dock.layouts[sec.key]) || ""
         source: visible ? sec.dock.layoutMarkSource(mode, label.color) : ""
         sourceSize: Qt.size(width * 2, height * 2)
         smooth: true
@@ -134,8 +176,36 @@ Item {
 
     MouseArea {
       anchors.fill: parent
-      cursorShape: Qt.PointingHandCursor
-      onClicked: if (sec.section) sec.dock.activateSpace(sec.section)
+      cursorShape: sec.lifted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+      preventStealing: true
+      property point pressAt
+      property bool moved: false
+
+      function at(event) {
+        return mapToItem(sec.dockWindow.contentItem, event.x, event.y)
+      }
+      onPressed: function(event) {
+        if (sec.dockWindow.dragging || sec.dock.reordering) { event.accepted = false; return }
+        pressAt = at(event)
+        moved = false
+      }
+      onPositionChanged: function(event) {
+        if (!pressed) return
+        var p = at(event)
+        if (!moved && Math.hypot(p.x - pressAt.x, p.y - pressAt.y) > 6) {
+          moved = true
+          sec.sorter.start(sec, pressAt)
+        }
+        if (sec.lifted) sec.sorter.move(p)
+      }
+      onReleased: function(event) {
+        if (sec.lifted) {
+          sec.sorter.move(at(event))
+          sec.sorter.release()
+        }
+      }
+      onClicked: if (!moved && sec.section) sec.dock.activateSpace(sec.section)
+      onCanceled: if (sec.lifted) sec.sorter.cancel()
     }
   }
 

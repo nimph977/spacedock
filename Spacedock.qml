@@ -109,6 +109,60 @@ Item {
   readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs, root.config.defaultSpaces ? 5 : 0)
   readonly property var shelf: root.config.shelf ? Model.shelfItems(root.shownPins, root.windows, root.activeWs) : []
 
+  // ---- whole workspaces --------------------------------------------------
+
+  property var reorderPath: []
+  readonly property bool reordering: reorderPath.length > 0
+  signal reorderStarted()
+  signal reorderFinished(var path)
+
+  function reorderWorkspaces(path) {
+    if (root.reordering || !root.raw || path.length < 2) return false
+    root.reorderPath = path
+    root.reorderStarted()
+    var script = decodeURIComponent(Qt.resolvedUrl("scripts/reorder.lua").toString().replace(/^file:\/\//, ""))
+    reorderProc.command = ["hyprctl", "repl", "return assert(loadfile(" + JSON.stringify(script) + "))({" + path.join(",") + "})"]
+    reorderProc.running = true
+    return true
+  }
+
+  Process {
+    id: reorderProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var ok = text.trim() === "spacedock-ok"
+        if (ok) {
+          var path = root.reorderPath
+          if (path.some(function(id) { return root.pins[id] })) root.setPins(Model.rotateSlots(root.pins, path))
+          root.layouts = Model.rotateSlots(root.layouts, path)
+          layoutRead.restart()
+          Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.workspaces", "refresh"])
+        } else {
+          console.warn("[spacedock] Workspace reorder failed:", text.trim())
+          Quickshell.execDetached(["omarchy-notification-send", root.t("workspace.moveFailed")])
+        }
+        Hyprland.refreshMonitors()
+        Hyprland.refreshWorkspaces()
+        Hyprland.refreshToplevels()
+        reorderSettle.success = ok
+        reorderSettle.restart()
+      }
+    }
+  }
+
+  // Let the landing slide finish and the three IPC replies catch up before
+  // releasing the held sections. No delegate ever displays the spare id.
+  Timer {
+    id: reorderSettle
+    property bool success: false
+    interval: Math.max(50, root.duration(180))
+    onTriggered: {
+      var path = root.reorderPath
+      root.reorderPath = []
+      root.reorderFinished(success ? path : [])
+    }
+  }
+
   // ---- workspace layouts --------------------------------------------------
 
   // { id: "dwindle" | "scrolling" | "floating" } for the sections, read as

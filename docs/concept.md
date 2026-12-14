@@ -17,6 +17,10 @@ answers "what runs where" and "where does this app belong".
   clicking one opens it on the workspace in front.
 - **A workspace is a set.** Clicking the label of a workspace where nothing
   runs goes there and starts its pinned apps: one click sets up "mail".
+- **The number is a position.** Dragging it moves the whole set. Hyprland
+  renumbers the workspaces, so windows keep their arrangement and the same
+  window stays focused. Spacedock moves the pins and saved Omarchy layouts
+  to the corresponding numbers.
 - **The workspace in front is the one that matters.** Other sections fold into
   a stack, so the dock stays short however many apps are pinned, and open out
   when the pointer rests on them.

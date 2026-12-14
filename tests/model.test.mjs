@@ -522,3 +522,34 @@ test("agentSpinnerSvg draws a rounded quarter arc in the given colour", () => {
   const svg = M.agentSpinnerSvg("#4bb249")
   assert.match(svg, /^<svg [^>]*viewBox="0 0 24 24"[^>]*><path [^>]*stroke="#4bb249"[^>]*\/><\/svg>$/)
 })
+
+test("dragging a workspace inserts it and carries all pins, including hidden ones", () => {
+  const pins = { shelf: ["files"], 1: ["web"], 3: ["mail"], 4: ["music", "uninstalled"], 5: ["notes"] }
+  const ids = [1, 2, 3, 4, 5]
+  const path = M.workspacePath(ids, 3, 0)
+  assert.deepEqual(path, [4, 3, 2, 1])
+  const after = M.rotateSlots(pins, path)
+  assert.deepEqual(after, { shelf: ["files"], 1: ["music", "uninstalled"], 2: ["web"], 4: ["mail"], 5: ["notes"] })
+  assert.deepEqual(M.rotateSlots(after, M.workspacePath(ids, 0, 3)), pins)
+  assert.deepEqual(ids, [1, 2, 3, 4, 5])
+  assert.deepEqual(M.rotateSlots({ 1: ["a"], 2: ["hidden"], 7: ["b"] }, M.workspacePath([1, 4, 7], 0, 2)),
+    { 2: ["hidden"], 4: ["b"], 7: ["a"] })
+})
+
+test("workspace drops stay on numbered slots of the same monitor", () => {
+  for (const ids of [[10, 11], [1, 1], [1, -1], [2, 1], [1, "2;"], [99, 100]])
+    assert.deepEqual(M.workspacePath(ids, 0, 1), [])
+  assert.deepEqual(M.workspacePath([1, 2], 1, 1), [])
+  assert.deepEqual(M.workspacePath([1, 2], 1, -1), [])
+  assert.deepEqual(M.workspacePath([1, 10, 11, 20], 2, 3), [11, 20])
+})
+
+test("insertion follows the handle across narrow and wide neighbours in either direction", () => {
+  const gap = dx => M.workspaceGap([96, 26, 160, 46, 26], 4, 2, dx)
+  assert.equal(gap(-14).to, 2)
+  assert.deepEqual(gap(-16), { to: 1, offset: -30 })
+  assert.deepEqual(gap(-81), { to: 0, offset: -130 })
+  assert.deepEqual(gap(24), { to: 2, offset: 0 })
+  assert.deepEqual(gap(26), { to: 3, offset: 50 })
+  assert.deepEqual(gap(1000), { to: 4, offset: 80 })
+})

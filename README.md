@@ -1,8 +1,9 @@
 # Spacedock
 
-A dock for [Omarchy](https://omarchy.org) split into workspaces. Every
-workspace gets a section with the apps that live there; the one in front is
-open, the rest fold into small stacks.
+Spacedock groups your running and pinned apps by Hyprland workspace in
+[Omarchy](https://omarchy.org). The current workspace stays open while
+the others fold into stacks. Drag a number to move a whole workspace,
+or drag an app to give it a new home.
 
 ![Spacedock: the shelf, workspace 2 open, the others folded, folders](docs/screenshots/dock.png)
 
@@ -23,6 +24,11 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   forward (again: the next one), or goes to that workspace and starts it there.
 - **Workspace as a set.** Clicking the label of a workspace where nothing runs
   goes there and starts all of its pinned apps.
+- **Reorder workspaces.** Drag a number and the other sections slide
+  aside. Drop **4** before **1** to make it the new **1**. Workspaces
+  **1–3** shift to **2–4** with their windows, pins and saved Omarchy
+  layouts. The bar and `Super` + number follow the new order. Release
+  outside the workspace row to cancel.
 - **Shelf.** Apps that open on whatever workspace is in front. It folds into
   a stack like the other sections and opens on hover (or stays open).
 - **Drag** an app onto a section to pin it there: its windows from the section
@@ -87,6 +93,12 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
 
 ## Config
 
+Workspace reordering works out of the box with Hyprland's
+`hl.dsp.workspace.change_id`. It only uses visible numbers in the same
+monitor's block of ten. Hidden numbers keep their assignments. Spacedock
+cancels a move if it would affect a workspace borrowed from a disconnected
+monitor or overwrite an unrecognised Omarchy layout file.
+
 `~/.config/omarchy/spacedock.json`, reloaded on save; the settings panel
 writes the same file:
 
@@ -126,6 +138,9 @@ omarchy plugin enable priard.spacedock
 ```
 
 ## Tests
+
+The test suite uses Node.js and Lua 5.3 or later. It runs the workspace
+helper against a simulated compositor and temporary layout files.
 
 ```sh
 node --test tests/

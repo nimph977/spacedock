@@ -48,14 +48,14 @@ PanelWindow {
   // shrinks and dims: let go now and it is unpinned.
   Image {
     id: dragGhost
-    visible: dockWindow.dragging
+    visible: dockWindow.iconDragging
     x: dockWindow.dragAt.x - width / 2
     y: overlay.dockYOffset + dockWindow.dragAt.y - height / 2
     width: dockWindow.iconSize
     height: dockWindow.iconSize
     sourceSize: Qt.size(width * 2, height * 2)
     fillMode: Image.PreserveAspectFit
-    source: !dockWindow.dragging ? ""
+    source: !dockWindow.iconDragging ? ""
       : dockWindow.dragFolder >= 0 ? dock.folderIconSource((dock.config.folders[dockWindow.dragFolder] || {}).icon)
       : dock.iconFor(dockWindow.dragKey)
     readonly property bool armed: dockWindow.dropTarget === "" && (dockWindow.dragFolder >= 0 || !!dock.pinnedAt(dockWindow.dragKey))

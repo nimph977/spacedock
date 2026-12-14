@@ -54,7 +54,7 @@ PanelWindow {
 
   // Load DockOverlay on demand and destroy it after 2 s idle so zero popup
   // QML objects or giant Wayland buffers remain in memory at rest.
-  readonly property bool overlayWanted: menuOpen || previewOpen || folderOpen || window.dragging || window.poofRunning
+  readonly property bool overlayWanted: menuOpen || previewOpen || folderOpen || window.iconDragging || window.poofRunning
   property bool overlayLoaded: false
   onOverlayWantedChanged: {
     if (overlayWanted) { overlayUnload.stop(); overlayLoaded = true }
@@ -143,6 +143,9 @@ PanelWindow {
   KeyedModel { id: sectionKeys }
   KeyedModel { id: shelfKeys }
   function syncSections() {
+    if (dock.reordering) return
+    if (workspaceDrag.held && (sectionKeys.count !== dock.sections.length ||
+        dock.sections.some(function(s, i) { return s.id !== Number(sectionKeys.get(i).key) }))) workspaceDrag.cancel()
     sectionKeys.sync(dock.sections.map(function(s) { return String(s.id) }))
   }
   function syncShelf() {
@@ -150,6 +153,28 @@ PanelWindow {
   }
   Connections {
     target: window.dock
+    // Hold the old contents until Hyprland has reported the entire rotation.
+    function onReorderStarted() {
+      for (var i = 0; i < sectionRepeater.count; i++) {
+        var item = sectionRepeater.itemAt(i)
+        item.heldSection = Object.assign({ layout: window.dock.layouts[item.key] }, item.section)
+      }
+    }
+    function onReorderFinished(path) {
+      if (path.length) {
+        var ids = []
+        for (var i = 0; i < sectionKeys.count; i++) ids.push(Number(sectionKeys.get(i).key))
+        var from = ids.indexOf(path[0]), to = ids.indexOf(path[path.length - 1])
+        if (from >= 0 && to >= 0) {
+          sectionKeys.move(from, to, 1)
+          for (var j = Math.min(from, to); j <= Math.max(from, to); j++)
+            sectionKeys.setProperty(j, "key", String(ids[j]))
+        }
+        workspaceDrag.landed()
+      } else if (workspaceDrag.source) workspaceDrag.cancel()
+      for (var k = 0; k < sectionRepeater.count; k++) sectionRepeater.itemAt(k).heldSection = null
+      window.syncSections()
+    }
     function onSectionsChanged() { window.syncSections() }
     function onShelfChanged() { window.syncShelf() }
     function onDriveFoldersChanged() { window.syncDrives() }
@@ -202,6 +227,7 @@ PanelWindow {
   // the pointer would push the dock right, again with every section opened.
   property var openItems: []
   function openItem(item) {
+    if (workspaceDrag.source) return
     if (window.openItems.indexOf(item) < 0) window.openItems = window.openItems.concat([item])
   }
   function isOpen(item) {
@@ -237,6 +263,7 @@ PanelWindow {
   }
 
   function pickAnchor(p) {
+    if (workspaceDrag.source) return
     // Fast path: pointer is still over the current anchor item.
     if (window.anchorItem && window.centring === 0 && window.anchorItem.visible) {
       var ax = window.stripX(window.anchorItem)
@@ -295,7 +322,9 @@ PanelWindow {
 
   // ---- drag ---------------------------------------------------------------
 
-  property bool dragging: false
+  property alias workspaceDrag: workspaceDrag
+  property bool iconDragging: false
+  readonly property bool dragging: iconDragging || !!workspaceDrag.source
   property string dragKey: ""
   property int dragFromWs: -1
   property point dragAt
@@ -314,7 +343,7 @@ PanelWindow {
     window.dragFromWs = fromWs
     window.dragAt = at
     window.dragFolder = folder === undefined ? -1 : folder
-    window.dragging = true
+    window.iconDragging = true
     window.dropTarget = window.targetAt(at)
   }
 
@@ -343,7 +372,7 @@ PanelWindow {
   }
 
   function cancelDrag() {
-    window.dragging = false
+    window.iconDragging = false
     window.dragKey = ""
     window.dragFolder = -1
     window.dropTarget = null
@@ -610,8 +639,18 @@ PanelWindow {
     // the edges, the centring and the icons move as one.
     Behavior on y { NumberAnimation { duration: window.dock.duration(200); easing.type: Easing.OutCubic } }
 
+    WorkspaceDrag {
+      id: workspaceDrag
+      dockWindow: window
+      row: sectionsRow
+      sections: sectionRepeater
+      x: strip.x + sectionsRow.x
+      y: strip.y + sectionsRow.y
+    }
+
     Row {
       id: strip
+      enabled: !window.dock.reordering
       x: window.gap
       y: window.gap
       spacing: window.gap
@@ -672,12 +711,12 @@ PanelWindow {
       // it, a drag is on, or one of its apps has the menu open.
       Rectangle {
         id: shelfBox
-        visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.dragging || window.gridDragging)
+        visible: window.dock.config.shelf && (shelfKeys.count > 0 || window.iconDragging || window.gridDragging)
         readonly property string dropKey: "shelf"
         readonly property int gapIndex: window.dropTarget === "shelf" && window.gridDragging && !collapsed ? window.dropIndex : -1
         function insertIndex(at) { return collapsed ? -1 : window.slotIndex(shelfCells, shelfKeys.count, at) }
         readonly property bool collapsed: window.dock.config.shelfCollapse && !window.isOpen(shelfBox)
-          && !window.dragging && !(window.menuOpen && window.menuWs === -1) && window.dock.shelf.length > 1
+          && !window.iconDragging && !(window.menuOpen && window.menuWs === -1) && window.dock.shelf.length > 1
         readonly property var stackItems: window.dock.shelf.filter(function(i) { return i.windows.length > 0 })
           .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
         width: Math.max(shelfContent.width, window.slotSize)
@@ -766,6 +805,7 @@ PanelWindow {
 
       Row {
         id: sectionsRow
+        z: workspaceDrag.source ? 1 : 0
         spacing: Style.spacing.xs
         Repeater {
           id: sectionRepeater
