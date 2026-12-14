@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "author": "priard",
   "license": "MIT",
-  "description": "A dock split into workspaces: each section holds the apps pinned to that workspace and those running there",
+  "description": "Group running and pinned apps by Hyprland workspace and drag workspace numbers to reorder them on the dock.",
   "kinds": [
     "overlay"
   ],
