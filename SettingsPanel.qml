@@ -185,6 +185,12 @@ PanelWindow {
             onToggled: panel.dock.setOption("blur", !panel.config.blur)
           }
           SwitchRow {
+            visible: panel.config.background !== "none" && panel.config.opacity > 0
+            label: panel.t("settings.shadow")
+            checked: panel.config.shadow
+            onToggled: panel.dock.setOption("shadow", !panel.config.shadow)
+          }
+          SwitchRow {
             label: panel.t("settings.border")
             checked: panel.config.border
             onToggled: panel.dock.setOption("border", !panel.config.border)

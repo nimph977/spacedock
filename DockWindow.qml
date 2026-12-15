@@ -902,6 +902,33 @@ PanelWindow {
 
   // ---- the dock -----------------------------------------------------------
 
+  // Follow the card without extending its input region or rendering its
+  // contents into a texture. Keep the shadow inside the bottom margin.
+  Loader {
+    objectName: "dockShadow"
+    anchors.fill: body
+    active: body.visible && window.dock.config.shadow && body.color.a > 0
+    sourceComponent: Item {
+      id: halo
+      readonly property real radius: body.radius
+      // Only draw outside the card. A filled shadow beneath translucent
+      // backgrounds would darken the entire strip, even at its centre.
+      Repeater {
+        model: window.gap
+        delegate: Rectangle {
+          required property int index
+          anchors.fill: parent
+          anchors.margins: -(index + 1)
+          color: "transparent"
+          radius: halo.radius + index + 1
+          border.width: 1
+          border.color: Qt.rgba(0, 0, 0, Math.min(0.24, body.color.a * 0.45)
+                                * Math.pow(1 - index / window.gap, 2))
+        }
+      }
+    }
+  }
+
   Rectangle {
     id: body
     readonly property real centredX: (window.width - width) / 2

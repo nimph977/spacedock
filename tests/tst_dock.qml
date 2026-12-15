@@ -104,6 +104,21 @@ Item {
       fake.animates = false
     }
 
+    function test_shadowTracksCard() {
+      var shadow = findChild(w, "dockShadow")
+      verify(!shadow.active)
+      fake.config = Model.normalizeConfig({shadow: true})
+      tryVerify(function() { return !!shadow.item })
+      compare(shadow.width, body.width)
+      compare(shadow.item.radius, body.radius)
+      fake.fill = "transparent"
+      compare(shadow.item, null)
+      fake.fill = "black"
+      verify(shadow.active)
+      fake.config = Model.normalizeConfig({shadow: "false"})
+      verify(!shadow.active)
+    }
+
     function child(parent, match) {
       for (var item of parent.children) {
         if (match(item)) return item

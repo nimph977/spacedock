@@ -105,6 +105,7 @@ function normalizeConfig(raw) {
     background: choice(c.background, ["theme", "bar", "black", "accent", "none"]),
     opacity: number(c.opacity, 0, 100, 100),
     blur: c.blur === true,
+    shadow: c.shadow === true,
     border: c.border !== false,
     corners: choice(c.corners, ["theme", "rounded", "square"]),
     radius: number(c.radius, 0, 32, 12),
