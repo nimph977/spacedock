@@ -1,19 +1,21 @@
 # Spacedock
 
-Spacedock groups your running and pinned apps by Hyprland workspace in
-[Omarchy](https://omarchy.org). The current workspace stays open while
-the others fold into stacks. Drag a number to move a whole workspace,
-or drag an app to give it a new home.
+Spacedock is a workspace dock for [Omarchy](https://omarchy.org).
+It groups running and pinned apps by Hyprland workspace. The active
+workspace stays open while the others fold into stacks. Drag a workspace
+number to move its windows, pins and layout together, or drag an app
+to move it on its own.
+
+[Install or update](#install) · [Settings](#config) · [Release notes](CHANGELOG.md)
 
 ![Spacedock: the shelf, workspace 2 open, the others folded, folders](docs/screenshots/dock.png)
 
-Rest the pointer on a folded workspace and it opens:
+Hover over a folded workspace to see its apps.
 
 ![Workspace 4 opened on hover, with an app name above the icon](docs/screenshots/hover-open.png)
 
-Why it exists, and the model behind it: [docs/concept.md](docs/concept.md).
-What may come next: [docs/ideas.md](docs/ideas.md). Changes:
-[CHANGELOG.md](CHANGELOG.md).
+Read about the [workspace model](docs/concept.md) and
+[ideas for future versions](docs/ideas.md).
 
 ## Features
 
@@ -35,14 +37,18 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   the original workspace once the pin is saved. Drag it onto the shelf to
   pin it there or off the dock to unpin it. Right-click to pin, unpin or
   close windows. When an app has several windows, its menu lets you
-  choose one. A section lists only its
-  own windows. The shelf lists windows across workspaces with their numbers.
+  choose one. A section lists only its own windows. The shelf lists
+  windows across workspaces with their numbers.
 - **Collapse.** Sections other than the one in front fold into a small stack
   and open out when you rest the pointer on them or go to the workspace.
 - **Screen fit.** As space runs out, gaps shrink, inactive groups fold and
   icons get smaller. The dock prioritizes workspace numbers and the active
   and hovered sections. Open **»** for the remaining items. During a drag
   the dock can unfold a group and checks the target before accepting a drop.
+  If a different item moves under the pointer, move out of the original
+  slot and back onto the intended target before releasing the file.
+  In a context menu, use ↑ and ↓ to select, Enter to activate, → to enter
+  a submenu and ← or Escape to go back.
 - The **apps button** opens the Omarchy menu or Omarchy's app launcher, or
   is hidden. Drag an app out of the launcher onto the dock to pin it there:
   a folded section or shelf opens while you hold it over it, and the icons
@@ -54,10 +60,13 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   its newest files. Click a subfolder to step into it; the path on top,
   Backspace, Alt+Left or the mouse's back button lead back. Drag a file out
   onto an app's window, a folder or an app on the dock.
+  If a fan would extend off the screen, the dock uses a scrollable grid.
   A stack requests three files and an open folder shows up to 120.
   For very large or slow folders the dock flags a partial listing. Open
   the folder in Files for the complete contents. With `inotifywait`, one
   watcher follows stacks, open folders and their current subfolders.
+  It reconnects when a folder is moved and replaced. Thumbnail updates
+  preserve your scroll position in the grid and list.
   Without it, folders refresh once a minute while the display is awake.
 - **Drives.** USB sticks, drives and SD cards sit at the dock's end while
   Omarchy has them mounted, drawn as a USB stick in the theme's accent, and
@@ -67,7 +76,11 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   safe removal only when UDisks confirms power-off. Readers without
   power control can report a failure even after a successful unmount.
   A changed disk or mount point, a missing disk sequence number, or an
-  active RAID or LVM mapping stops ejection.
+  active RAID or LVM mapping stops ejection. Before copying to a drive
+  the dock checks the disk sequence and mount ID against the open
+  destination. If that check fails, select the mounted drive again.
+  If the drive list cannot be read, the dock keeps the previous list
+  and retries once. Copying and ejecting still require a fresh check.
 - **Quick Look.** Space over a file in a folder shows it; Space or Escape
   closes it.
 - **Drop local files** on an app that supports their file types to open them
@@ -76,27 +89,47 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   window on a different workspace. Drop files on a folder to copy them in.
   Name collisions get a numbered copy. Each drop accepts up to 1,024 local
   paths and 128 KiB of path arguments in total. Split larger selections
-  into smaller batches.
+  into smaller batches. For an app to receive multiple files at once, its
+  desktop entry must accept a list (an unquoted `%F` or `%U` argument
+  in `Exec`). For other apps, drop one file at a time.
 - **Trash.** The basket at the far right fills when there are items in the
   system Trash. Hover for the count, or enable a badge in Settings → Extras.
   Drop local files and folders on it to move them to Trash. Click to open
   it in your default file manager. Flea 0.4.3 opens the local Trash folder
   as a regular directory. To restore items to their original locations,
   right-click the basket and choose **Restore files in Folio…**.
-  Dragging a pinned app or a folder
-  shortcut from the dock onto the basket only unpins it.
+  Dragging a pinned app or folder shortcut from the dock onto the
+  basket only unpins it.
   Right-click and confirm **Empty Trash** to permanently remove the checked
   items, including those on mounted drives. A change invalidates the
-  confirmation. Use your file manager if Spacedock cannot verify the items
+  confirmation. The confirmation opens on **Cancel** and ignores an
+  immediate second click on Delete. If emptying stops partway through,
+  the dock reports how many entries it removed. On the next check it
+  restores temporary names and restore records for remaining items
+  without resuming deletion. Reconnect the original drive if recovery
+  is pending. Other available Trash locations can still be checked.
+  When emptying, the dock writes a private `.spacedock-volume` marker
+  in each participating Trash root, outside the files and info folders.
+  Recovery after a device number change checks this marker, the original
+  mount path and the directory inode numbers.
+  If a crash leaves the last removal unconfirmed and the item is gone,
+  the dock keeps a private copy of the restore information in
+  `$XDG_DATA_HOME/spacedock/trash-unresolved-*.json` (normally under
+  `~/.local/share`). The next empty operation needs a new confirmation.
+  Use your file manager if Spacedock cannot verify the items
   or if there are more than 4,096 entries including directory contents,
   or folders nested more than 32 levels deep.
 - **Tailnet.** While Tailscale runs, its online machines sit at the dock's
   end (folded into the Tailscale mark when there are more than three, or as
-  set). Drop files or folders on one to send them with Taildrop. Allow
-  space for temporary copies and folder ZIP archives. Click a device to
-  open it in Omarchy's Files over SFTP, send
-  files or copy its name, DNS name or addresses. Each machine is a screen
-  in the theme's accent with its OS on it, drawn as the folders are.
+  set). Drop files or folders on one to send them with Taildrop. Choose
+  the original file or folder when the selection is a symbolic link.
+  Allow space for temporary copies and folder ZIP archives. The dock
+  rechecks the device identity, DNS name and file sharing permission
+  after preparing the selection. Click a device to open it in Omarchy's
+  Files over SFTP, send files or copy its name, DNS name or addresses.
+  The desktop file chooser accepts individual files, including names with
+  line breaks. To send a folder, drag it directly to the device.
+  Each machine shows its OS on a screen in the theme’s accent color.
 - **Appearance.** Choose the background, opacity, blur, border and corners.
   **Settings → Appearance → Dock shadow** adds a soft shadow under the
   dock independently of blur. It defaults to off. Hiding the background
@@ -105,7 +138,9 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
 - **Icons.** Adjust icon size, hover effects and attention cues. Choose a
   set just for the dock or follow Omarchy's selection under Look → Icons.
   Papercraft gives Spotify dark waves in the dock while preserving
-  custom icons and the desktop theme.
+  custom icons and the desktop theme. If an SVG fails to load, the dock
+  keeps the last working icon set. It checks SVG files with the Qt
+  image decoder before replacing the cache.
 - **Auto-hide**: always, or smart (only while a window reaches under the
   dock); the bottom edge brings it back. Smart auto-hide is also a switch in
   the apps button's right-click menu. A scratchpad hides the dock on
@@ -113,7 +148,10 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
 - **Previews.** Rest the pointer on another workspace to see it live; click
   a window to jump to it. Up to four visible windows stream live. The
   others remain clickable with their app icons. Capture waits for Hyprland
-  to confirm both displays are awake and stops when either goes to sleep.
+  to confirm both displays are awake. It stops when either goes to sleep
+  or power information is more than 1.5 seconds old. With a folder or
+  menu open, or while a display sleeps, the dock checks monitor state
+  once a second so it can release focus and return on wake.
 - **Agent badges.** A terminal running a coding agent shows whether it works,
   waits for you, or is done, with the agent's icon in its corner; T3 Code
   shows its threads the same way (see [Agent badges](#agent-badges)).
@@ -146,7 +184,9 @@ Omarchy layout file. Rejected moves restore the previous pins and layouts
 where possible. An interrupted move leaves a private transaction record
 until Spacedock can determine its outcome. While a move is unresolved,
 further saves pause. The dock checks for a late reply without repeating
-the move and resumes saving once it has the result.
+the move. If the compositor loaded a temporary layout, Spacedock reapplies
+the current layout files before resuming saves. If synchronization
+is still pending at startup, the dock opens in read-only mode.
 
 If windows shift by one workspace after the monitor wakes, see
 [Workspaces after monitor sleep](#workspaces-after-monitor-sleep).
@@ -155,8 +195,14 @@ The settings panel saves to `~/.config/omarchy/spacedock.json` and watches
 for edits. Use a regular file owned by your user, up to 256 KiB. If the
 file becomes unreadable, Spacedock keeps the last good settings and pauses
 writes until you fix it. A conflicting save reloads the file. Use absolute
-folder paths or paths starting with `~/`. Editing the folder list preserves
-hidden entries and fields that this version does not recognize.
+folder paths or paths starting with `~/`. The dock ignores repeated slashes
+and `.` components. Paths containing `..` stay in the file but remain hidden
+to avoid resolving a parent across a symbolic link. Editing the folder list
+preserves hidden entries and unrecognized fields. A private
+`.spacedock-last-save` receipt beside the configuration lets the dock
+check whether a pin was saved if the helper exited before replying.
+The adjacent `.spacedock-moves` file keeps the last 32 workspace move
+results so the dock can match a delayed reply to the original request.
 
 The dock follows Quickshell's application list. With `inotifywait` it
 also detects in-place edits to `.desktop` files directly inside the XDG
@@ -198,9 +244,21 @@ Everything else has a row in the settings.
 
 ## Install
 
+To enable Spacedock for the first time, run
+
 ```sh
 omarchy plugin enable priard.spacedock
 ```
+
+To update an existing Git-managed installation, run
+
+```sh
+omarchy plugin update priard.spacedock
+```
+
+Version 0.10.1 uses your existing settings. If a folder shortcut
+contains a `..` path component, replace it with the intended absolute
+path to show the shortcut again.
 
 ### Workspaces after monitor sleep
 
@@ -238,7 +296,8 @@ file, then reload Hyprland.
 The suite uses Node.js, Lua 5.3 or later, Python 3 and Omarchy's
 `python-gobject` package. Tests use temporary files and simulated drives.
 See [testing and resource measurements](tests/README.md) for the isolated
-Qt and Wayland checks and passive benchmarks.
+Qt and Wayland checks, the [repeatable dock benchmark](tests/README.md#repeatable-dock-benchmark)
+and passive measurements of the whole shell.
 
 ```sh
 node --test tests/
@@ -254,7 +313,9 @@ rest):
   Spacedock checks a bounded part of the process tree for known terminals
   and editors and reads their [herdr](https://herdr.dev) sessions. The logo
   can stay visible while the agent is idle. If several windows share a PID,
-  Spacedock leaves ambiguous badges off.
+  Spacedock leaves ambiguous badges off. Busy desktops rotate through
+  terminals and sessions, keeping the last result for any skipped this
+  time. Periodic agent checks pause when all displays sleep.
 - **The top-right badge** shows the agent's state. In a herdr session,
   right-click the terminal icon to see its agents and select one to focus
   its pane. A folded workspace or shelf shows one badge for the whole group.
@@ -266,6 +327,7 @@ rest):
   T3 Code yet. Right-click it for recent threads, with decisions that
   need your attention first. The badge includes threads outside the menu. The
   threads are read from T3 Code's database, read-only, whenever it changes.
+  A temporary read error keeps the previous result while the dock retries.
 
 "Agent status" and "Agent icons" on the Icons settings page turn either off.
 

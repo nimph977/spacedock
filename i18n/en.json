@@ -30,7 +30,7 @@
   "settings.invalidFolder": "Enter an absolute path or a path starting with ~/.",
   "settings.folderPath": "~/path/to/folder",
   "settings.remove": "Remove",
-  "settings.aboutText": "Spacedock groups apps by workspace. Drag a number to move a workspace with its pins and layout. Right-click an app to choose a window.",
+  "settings.aboutText": "Spacedock groups apps by workspace. Drag a workspace number to move its windows, pinned apps and layout together. Right-click an app to choose a window. Open » to reach items that don’t fit.",
   "settings.version": "Version %1",
   "settings.license": "MIT License, © 2026 Lukasz (priard)",
   "settings.repo": "Source code",

@@ -30,7 +30,7 @@
   "settings.invalidFolder": "Podaj pełną ścieżkę lub ścieżkę zaczynającą się od ~/.",
   "settings.folderPath": "~/ścieżka/do/folderu",
   "settings.remove": "Usuń",
-  "settings.aboutText": "Spacedock grupuje aplikacje według pulpitów. Przeciągnij numer, aby przenieść pulpit razem z przypiętymi aplikacjami i układem okien. Kliknij aplikację prawym przyciskiem, aby wybrać okno.",
+  "settings.aboutText": "Spacedock grupuje aplikacje według pulpitów. Przeciągnij numer pulpitu, aby przenieść jego okna, przypięte aplikacje i układ. Kliknij aplikację prawym przyciskiem, aby wybrać okno. W menu » znajdziesz elementy, które nie mieszczą się w doku.",
   "settings.version": "Wersja %1",
   "settings.license": "Licencja MIT, © 2026 Lukasz (priard)",
   "settings.repo": "Kod źródłowy",

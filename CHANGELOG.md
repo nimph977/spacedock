@@ -6,6 +6,112 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-15
+
+This release fixes drops that could reach the wrong target, improves
+recovery after interrupted workspace moves and Trash operations, and
+reduces work when opening large folders.
+
+### Upgrade notes
+
+- Existing settings carry over. Shortcuts with a `..` path component
+  stay saved but hidden. Use the intended absolute folder path instead.
+- Apps that accept only one file per launch now accept one file per drop.
+  Multi-file drops require a standalone, unquoted `%F` or `%U` in `Exec`.
+
+### Added
+
+- A repeatable benchmark compares startup and idle CPU, memory, folder
+  opening times and agent scans against a recorded reference. It runs
+  on a private display with synthetic data. A separate cache test
+  exercises 50,000 distinct window classes.
+
+### Performance
+
+- A closed stack avoids a second scan at startup. Sorting by name or
+  kind skips metadata reads for most files outside the visible list.
+- Agent badges and process scans share the same window lookup. The dock
+  keeps up to 256 recent window classes in memory.
+- Benchmark comparisons include CPU seconds and time-weighted averages
+  for the shell and its reaped children, including brief bursts of work.
+
+### Fixed
+
+#### File handling and recovery
+
+- A file drop keeps its original target if the dock moves or devices
+  change. A different app, drive, Trash or Taildrop recipient must be
+  selected deliberately. Cancelling a drag releases the target.
+- Taildrop preserves line breaks in names picked from the file dialog
+  and checks the recipient again after file selection or packing.
+  Drops work while a group finishes opening.
+- Drive copies check the open destination against the selected disk
+  and mount. Failed copies clean up read-only subfolders and report
+  any remaining temporary directory. A temporary inventory error
+  keeps the drive icons in place while the dock retries once.
+- Emptying Trash stops if a folder leaves the confirmed tree. Recovery
+  keeps restore information when the outcome is uncertain and handles
+  reused names. An interrupted final removal or an offline drive no
+  longer blocks a new confirmation for available items. Confirmation
+  defaults to Cancel, ignores accidental double-clicks and reports
+  partial deletions.
+
+#### Workspaces and menus
+
+- Workspace moves keep their own results across lost replies. The dock
+  restores layouts after rejected moves and retries interrupted layout
+  updates after repairs. A temporary lock no longer disables saving.
+  The dock starts in read-only mode if syncing layouts takes too long.
+  Unreadable settings pause new edits until the file can be verified.
+  Rapid pin changes keep the right windows together even when the
+  workspace view lags or the next save fails.
+- Context menus retain the keyboard selection when windows move or
+  change focus. The selected row stays in view, and closing a menu
+  restores folder navigation. **»** follows the selected item across
+  updates, distinguishes shortcuts to the same folder and refreshes
+  device addresses. Clicking the visible part of a clipped menu row
+  works for ordinary actions.
+- Dialogs count toward smart auto-hide. Sleeping monitors release the
+  menu focus grab. The dock returns on wake without a workspace change.
+  Previews favor recently focused windows and stop if display power
+  cannot be confirmed. Attention requests survive delayed focus updates,
+  including a switch to an empty workspace. Collapsed groups and drop
+  gaps fit within the dock.
+
+#### Folders, launchers and icons
+
+- Folder popups adapt to small displays. Folder watches recover after
+  interruptions and follow replaced paths and aliases. Thumbnail jobs
+  continue after a timeout, refresh stale images and preserve scrolling.
+  Quick Look stays readable on narrow displays and updates when a link
+  changes. Editing folders and drive options preserves extra fields.
+  You can drag files out of folders whose paths include repeated
+  slashes or `.` components.
+- The app grid keeps full desktop IDs, names and icons in sync with
+  the dock, including icons replaced at the same path. Removing a
+  shortcut targets the selected file even for IDs ending in `.desktop`.
+  Launcher edits preserve window matching, local terminal overrides,
+  login environment and terminal arguments. Missing executables are
+  checked again. Steam shortcuts support Flatpak run options.
+- File drops ignore unrelated launcher edits.
+- Qt checks SVGs before they enter the icon cache. A failed refresh keeps
+  the last working icon visible for the same app. A stack slot reused
+  for another app no longer shows the previous app's icon on failure.
+
+#### Agent status
+
+- Agent badges keep updating as other windows change. The scanner
+  shares time across herdr sessions, retires stale results and pauses
+  while displays sleep. A stale check cannot discard a newer report.
+  Opening a terminal acknowledges completed tasks alongside active ones.
+  Completion badges follow the owning terminal when its process ID
+  arrives late or is no longer shared.
+- Agent menus prioritize pending decisions and validate the chosen
+  session even after the list changes. Late responses respect newer
+  focus choices. T3 Code keeps its badge during temporary database errors
+  and no longer repeatedly reads an idle WAL database. Versioned Cursor
+  processes and session names such as `__proto__` are recognized.
+
 ## [0.10.0] - 2026-12-15
 
 ### Added

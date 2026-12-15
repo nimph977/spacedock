@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "author": "priard",
   "license": "MIT",
-  "description": "Group apps by Hyprland workspace, move workspaces with their pins and layouts, and reach folders, drives and Trash from one dock.",
+  "description": "Group apps by Hyprland workspace. Move windows, pins and layouts together, switch windows and browse folders from the dock.",
   "kinds": [
     "overlay"
   ],
