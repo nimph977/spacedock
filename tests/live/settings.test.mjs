@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { copyFileSync, readdirSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, readdirSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -165,6 +165,96 @@ ShellRoot {
   assert.match(log, /SD_RELOADED/, log)
 })
 
+test("startup shows a read-only dock while interrupted layouts recover without another move", options, async t => {
+  const { dir, file } = fixture(t)
+  const layouts = join(dir, ".local/state/omarchy/workspace-layouts")
+  mkdirSync(layouts, { recursive: true })
+  writeFileSync(join(layouts, "1.lua"), 'o.workspace_mode({ workspace = "1", mode = "scrolling" })\n')
+  writeFileSync(file, '{"iconSize":44,"pins":{"1":["foot"]}}')
+  const helper = join(dir, "scripts/state.py")
+  // Interrupt a prior worker after installing the layouts. The fake
+  // compositor will accept a mode refresh only once the dock is visible.
+  const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `folder = Path.home() / ".config/omarchy"
+calls = Path.home() / "calls"
+
+def dispatch(lua):
+    ready, = folder.glob("*.ready")
+    sync = lua.endswith(",true)")
+    with calls.open("a") as out:
+        print("sync" if sync else "move", file=out)
+    if not sync:
+        raise SystemExit(19)
+    if (Path.home() / "resume").exists():
+        ready.rename(ready.with_suffix(".ok"))
+
+def stage(`).replace("        result = process(json.loads(line))", `        if not calls.exists():
+            with contextlib.suppress(SystemExit):
+                process(dict(op="move", moveId="abc", ids=[1, 2], revision=process(dict(op="read"))["revision"],
+                             changes=dict(pins={"2": ["foot"]})))
+        result = process(json.loads(line))`)
+  assert.doesNotMatch(script, /\/usr\/bin\/hyprctl/)
+  writeFileSync(helper, script)
+  writeFileSync(join(dir, "shell.qml"), `import QtQuick
+import Quickshell
+ShellRoot {
+  ConfigStore {
+    onLoadedChanged: if (loaded)
+      console.log("SD_READY", retries, !!revision, change({iconSize: 55}), move([1, 2], null))
+    onMoveFinished: console.log("SD_UNEXPECTED_MOVE")
+    onValueChanged: if (revision && value.iconSize === 44 && !value.opacity)
+      change({opacity: 75}, () => Qt.quit())
+  }
+}`)
+  const folder = join(dir, ".config/omarchy")
+  const journal = join(folder, ".spacedock-pending")
+  let pending
+  const log = await run(dir, output => {
+    if (pending || !output.includes("SD_READY")) return
+    pending = JSON.parse(readFileSync(journal, "utf8"))
+    writeFileSync(join(dir, "resume"), "")
+  })
+  assert.deepEqual(log.match(/SD_[^\n]*/g), ["SD_READY 4 false false false"], log)
+  assert.equal(pending.moveId, "abc")
+  assert.equal(pending.moved, false)
+  assert.equal(existsSync(journal), false)
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, ".spacedock-moves"), "utf8")), { abc: [[1, 2], false] })
+  assert.match(readFileSync(join(dir, "calls"), "utf8"), /^move\n(sync\n){5,}$/)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {iconSize: 44, pins: {"1": ["foot"]}, opacity: 75})
+})
+
+test("an unreadable save pauses edits until a repaired file settles the receipt", options, async t => {
+  const { dir, file } = fixture(t)
+  writeFileSync(file, '{"iconSize":44}')
+  const helper = join(dir, "scripts/state.py")
+  writeFileSync(helper, readFileSync(helper, "utf8").replace("        result = process(json.loads(line))", `
+        request = json.loads(line)
+        assert request["op"] in ("read", "save")
+        if request["op"] == "save" and "iconSize" in request["changes"]:
+            (Path.home() / ".config/omarchy/spacedock.json").write_text("{")
+        result = process(request)`))
+  writeFileSync(join(dir, "shell.qml"), `import QtQuick
+import Quickshell
+ShellRoot {
+  ConfigStore {
+    onLoadedChanged: if (loaded) change({iconSize: 55}, () => console.log("SD_WRONG_RECEIPT"))
+    onValueChanged: if (confirming && value.iconSize === 44)
+      console.log("SD_PAUSED", retries, change({opacity: 80}), move([1, 2], null))
+    onFailed: {
+      console.log("SD_FAILED", !!confirming, value.iconSize)
+      if (!confirming) change({blur: true}, () => Qt.quit())
+    }
+  }
+}`)
+  let repaired = false
+  const log = await run(dir, output => {
+    if (repaired || !output.includes("SD_PAUSED")) return
+    repaired = true
+    writeFileSync(file, '{"iconSize":48}')
+  })
+  assert.deepEqual(log.match(/SD_[^\n]*/g), ["SD_PAUSED 4 false false", "SD_FAILED false 48"], log)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {iconSize: 48, blur: true})
+})
+
 test("late workspace confirmation unlocks writes and completes the move just once", options, async t => {
   const { dir, file } = fixture(t)
   writeFileSync(file, '{"pins":{"1":["foot"]}}')
@@ -211,4 +301,112 @@ ShellRoot {
   })
   assert.deepEqual(log.match(/SD_OUTCOME \w+/g), ["SD_OUTCOME true"], log)
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {pins: {"2": ["foot"]}, opacity: 70})
+})
+
+// Complete the compositor claim in the fixture, keeping the real worker,
+// journal, file watcher and read retries. Only the first reply is lost.
+for (const scenario of ["lost_move_reply", "lost_poll_reply", "prior_reader", "other_ticket", "invalid_default", "independent_edit"]) {
+  test(`workspace confirmation with ${scenario}`, options, async t => {
+    const { dir, file } = fixture(t)
+    const layouts = join(dir, ".local/state/omarchy/workspace-layouts")
+    mkdirSync(layouts, { recursive: true })
+    const noPins = scenario === "independent_edit"
+    const foreign = scenario === "other_ticket"
+    writeFileSync(file, noPins ? '{"opacity":50}' : '{"pins":{"1":["foot"]}}')
+    const helper = join(dir, "scripts/state.py")
+    const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `scenario = "${scenario}"
+folder = Path.home() / ".config/omarchy"
+default = Path.home() / ".local/state/omarchy/workspace-layouts/default.lua"
+
+def dispatch(lua):
+    ready, = folder.glob("*.ready")
+    sync = ready.name.endswith(".sync.ready")
+    with (Path.home() / "calls").open("a") as out:
+        print("sync" if sync else "move", file=out)
+    delayed = scenario in ("lost_poll_reply", "prior_reader", "other_ticket")
+    ready.rename(ready.with_suffix(".running" if delayed else ".ok"))
+    if scenario == "invalid_default" and not sync:
+        default.write_text("invalid")
+    if scenario == "independent_edit":
+        (folder / CONFIG).write_text('{"opacity":75}')
+
+def stage(`).replace("        result = process(json.loads(line))", `        request = json.loads(line)
+        if scenario == "other_ticket" and request["op"] == "move":
+            try:
+                process(dict(request, moveId="abc", ids=[1, 3], changes={"pins": {"3": ["foot"]}}))
+            except PendingMove:
+                pass
+        first = not (folder / "polled").exists()
+        if request.get("ticket"):
+            (folder / "polled").touch()
+            for running in folder.glob("*.running"):
+                running.rename(running.with_suffix(".ok"))
+            if scenario == "prior_reader":
+                process({"op": "read"})
+            if scenario == "invalid_default" and not first:
+                default.write_text('o.workspace_mode({ default = "dwindle" })')
+        result = process(request)
+        if scenario == "lost_move_reply" and request["op"] == "move":
+            os._exit(19)
+        if scenario == "lost_poll_reply" and request.get("ticket") and first:
+            os._exit(19)`)
+    assert.doesNotMatch(script, /\/usr\/bin\/hyprctl/)
+    writeFileSync(helper, script)
+    writeFileSync(join(dir, "shell.qml"), `import QtQuick
+import Quickshell
+ShellRoot {
+  ConfigStore {
+    onLoadedChanged: if (loaded) move([1, 2], ${noPins ? "null" : '{"2":["foot"]}'})
+    onRequestChanged: if (request && request.ticket) console.log("SD_POLL", request.ticket)
+    onMoveFinished: function(ok) {
+      console.log("SD_OUTCOME", ok, JSON.stringify(value))
+      change({iconSize: 43}, () => Qt.quit())
+    }
+  }
+}`)
+    const log = await run(dir)
+    const expected = noPins ? { opacity: 75 } : { pins: { [foreign ? 3 : 2]: ["foot"] } }
+    const polls = log.match(/SD_POLL [a-f0-9-]+/g) || []
+    assert.equal(polls.length, noPins ? 0 : ["lost_poll_reply", "invalid_default"].includes(scenario) ? 2 : 1, log)
+    assert.ok(new Set(polls).size <= 1, log)
+    assert.deepEqual(log.match(/SD_OUTCOME [^\n]*/g), [`SD_OUTCOME ${!foreign} ${JSON.stringify(expected)}`], log)
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { ...expected, iconSize: 43 })
+    assert.equal(existsSync(join(dir, ".config/omarchy/.spacedock-pending")), false)
+    assert.equal(readFileSync(join(dir, "calls"), "utf8"), scenario === "invalid_default" ? "move\nsync\n" : "move\n")
+  })
+}
+
+test("a missing worker finishes startup read-only after bounded retries and can recover", options, async t => {
+  const { dir, file } = fixture(t)
+  writeFileSync(file, '{"iconSize":48}')
+  const store = join(dir, "ConfigStore.qml")
+  writeFileSync(store, readFileSync(store, "utf8").replace('"/usr/bin/timeout"',
+    'Quickshell.env("HOME") + "/missing-worker"'))
+  writeFileSync(join(dir, "shell.qml"), `import QtQuick
+import Quickshell
+ShellRoot {
+  ConfigStore {
+    id: config
+    property int attempts: 0
+    onRequestChanged: if (request) attempts++
+    onLoadedChanged: {
+      if (loaded && !revision && !request && !change({ iconSize: 41 }))
+        console.log("SD_READ_ONLY", attempts)
+    }
+    onValueChanged: {
+      if (revision && value.iconSize === 53) {
+        console.log("SD_RECOVERED", attempts)
+        Qt.quit()
+      }
+    }
+  }
+}`)
+  let restored = false
+  const log = await run(dir, output => {
+    if (restored || !output.includes("SD_READ_ONLY")) return
+    restored = true
+    symlinkSync("/usr/bin/timeout", join(dir, "missing-worker"))
+    writeFileSync(file, '{"iconSize":53}')
+  })
+  assert.deepEqual(log.match(/SD_[A-Z_]+ \d+/g), ["SD_READ_ONLY 4", "SD_RECOVERED 5"], log)
 })

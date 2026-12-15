@@ -114,7 +114,7 @@ Item {
 
   function reorderWorkspaces(path) {
     // Let pending application moves finish against the original workspace ids.
-    if (root.reordering || path.length < 2 || Object.keys(root.pendingMoves).length) return false
+    if (root.reordering || path.length < 2 || root.pinRoutes.size || Object.keys(root.pendingMoves).length) return false
     var pins = path.some(function(id) { return root.pins[id] }) ? Model.rotateSlots(root.pins, path) : null
     if (!settings.move(path, pins)) { settings.failed(); return false }
     root.reorderPath = path
@@ -125,7 +125,7 @@ Item {
   ConfigStore {
     id: settings
     onFailed: {
-      root.pendingMoves = Object.create(null)
+      root.rejectPinMoves()
       Quickshell.execDetached(["omarchy-notification-send", root.t("settings.saveFailed")])
     }
     onMoveFinished: function(ok) {
@@ -656,6 +656,7 @@ Item {
 
   // "done" has been seen once its window is in focus: the badge goes.
   onWindowsChanged: {
+    if (root.pinRoutes && root.pinRoutes.size) root.syncPinMoves()
     // Also catch focus or closure when the Wayland model updates first.
     if (Object.keys(root.attentionState.requests).length) root.refreshAttention()
 
@@ -750,31 +751,58 @@ Item {
     })
   }
 
-  // The pin updates immediately. Only move the original windows after the
-  // matching write succeeds, even when two drops share a single batch.
+  // Keep uncommitted drops separate from dispatched moves still waiting
+  // for the window model. Neither may race a whole-workspace rotation.
   property var pendingMoves: Object.create(null)
+  property var pinRoutes: new Map()
+  Timer { id: pinTimeout; onTriggered: root.syncPinMoves() }
+
+  function syncPinMoves(move) {
+    if (!move && !root.pinRoutes.size) return
+    var now = Date.now()
+    var next = Model.trackPinMoves(root.windows, root.pinRoutes, now, move)
+    root.pinRoutes = next.routes
+    if (next.nextAt) {
+      pinTimeout.interval = Math.max(1, next.nextAt - now)
+      pinTimeout.restart()
+    } else pinTimeout.stop()
+    if (next.send.length) root.moveWindows(next.send, move.target)
+  }
+
+  function rejectPinMoves() {
+    var pending = root.pendingMoves
+    root.pendingMoves = Object.create(null)
+    for (const key in pending) {
+      const move = pending[key].confirmed
+      if (move && root.pinnedAt(key) === move.target) root.syncPinMoves(move)
+    }
+  }
+
+  function savePin(key, pins, fromWs, target) {
+    var state = root.pendingMoves[key] || { latest: null, confirmed: null }
+    root.syncPinMoves()
+    var move = Model.pinMove(key, fromWs, String(target), root.windows, state.latest, root.pinRoutes)
+    if (!state.latest && !move.sources.size) return root.setPins(pins)
+    if (!root.setPins(pins, function(saved) {
+      if (root.pendingMoves[key] !== state) return
+      // A newer drag can be queued in a separate save. Retain the last
+      // committed action until that save succeeds or rolls back.
+      if (Model.pinTarget(saved.pins, key) === move.target) state.confirmed = move
+      if (state.latest !== move) return
+      delete root.pendingMoves[key]
+      if (state.confirmed === move && root.pinnedAt(key) === move.target) root.syncPinMoves(move)
+    })) return false
+    state.latest = move
+    root.pendingMoves[key] = state
+    return true
+  }
+
   function drop(key, fromWs, target) {
     var current = Model.pinTarget(root.pins, key)
     if (target && target !== Model.SHELF && !Model.isSpaceId(target)) return
     if (target === "" && !current) return
     if (target === String(fromWs) && current === target) return
-    var previous = root.pendingMoves[key]
-    delete root.pendingMoves[key]
-    var pins = Model.placePin(root.pins, key, target)
-    if (previous && previous.target === String(fromWs)) fromWs = previous.from
-    if (!target || target === Model.SHELF || fromWs < 1 || String(fromWs) === target)
-      return root.setPins(pins)
-    var originals = previous && previous.from === fromWs ? previous.windows
-      : root.windows.filter(function(w) { return w.key === key && w.ws === fromWs })
-    if (!originals.length) return root.setPins(pins)
-    var move = { from: fromWs, target: target, windows: originals }
-    root.pendingMoves[key] = move
-    if (!root.setPins(pins, function(saved) {
-      if (root.pendingMoves[key] !== move) return
-      delete root.pendingMoves[key]
-      if (Model.pinTarget(saved.pins, key) !== target || root.pinnedAt(key) !== target) return
-      root.moveWindows(Model.liveWindows(originals, root.windows, key, fromWs), target)
-    })) delete root.pendingMoves[key]
+    return root.savePin(key, Model.placePin(root.pins, key, target), fromWs, target)
   }
 
   function pinnedAt(key) {
@@ -785,10 +813,9 @@ Item {
   // or missing puts the app at the end.
   function pin(key, target, index) {
     if (target && target !== Model.SHELF && !Model.isSpaceId(target)) return
-    delete root.pendingMoves[key]
     var shown = root.shownPins[target] || []
     var at = index >= 0 && index < shown.length ? (root.pins[target] || []).indexOf(shown[index]) : -1
-    root.setPins(Model.placePin(root.pins, key, target, at))
+    root.savePin(key, Model.placePin(root.pins, key, target, at), -1, target)
   }
 
   function quit(item, ws) {
@@ -1105,7 +1132,9 @@ Item {
   // name: "sort", "view" or "display", for every drive.
   function setDriveOption(name, value) {
     root.writeConfig(function(raw) {
-      raw.driveFolder = Object.assign({}, root.config.driveFolder)
+      var source = settings.value.driveFolder
+      raw.driveFolder = Object.assign(Object.create(null),
+        source && typeof source === "object" && !Array.isArray(source) ? source : {})
       raw.driveFolder[name] = value
     })
   }

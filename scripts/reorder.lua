@@ -1,11 +1,57 @@
 -- Run in one hyprctl repl call. The compositor can't switch focus or create
 -- another workspace between the moves. The first id is the one being dragged.
-local ids, modes, default, token = ...
+local ids, modes, default, token, sync = ...
+assert(type(token) == "string" and #token == 32 and token:match("^[0-9a-f]+$"))
+local ticket = os.getenv("HOME") .. "/.config/omarchy/.spacedock-" .. token
+local state = os.getenv("XDG_STATE_HOME")
+if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
 default = default or hl.get_config("general.layout")
-if token == false then
-  -- Another writer changed layouts. Synchronize only, never replay a move.
+
+local function read(path, limit)
+  local file, err, code = io.open(path, "rb")
+  if not file then
+    assert(code == 2, err) -- ENOENT
+    return nil
+  end
+  local data, problem = file:read(limit + 1)
+  file:close()
+  assert(not problem and (not data or #data <= limit), "Cannot read workspace state")
+  return data or ""
+end
+
+local function setMode(id, mode)
+  local result = o.workspace_mode({ workspace = tostring(id), mode = assert(mode or default) })
+  assert(result ~= false, "Could not set workspace mode " .. id)
+end
+
+local function refresh()
+  -- The worker can die while its request is still queued. Reject the
+  -- entire snapshot before applying any mode if even the default changed.
+  assert(#ids >= 2 and #ids <= 10)
+  local limit = 16384
+  local function version(name)
+    local data = read(state .. "/omarchy/workspace-layouts/" .. name .. ".lua", limit)
+    return data and (#data .. "\n" .. data) or "-1\n"
+  end
+  local files = {}
   for _, id in ipairs(ids) do
-    o.workspace_mode({ workspace = tostring(id), mode = modes[id] or default })
+    assert(math.type(id) == "integer" and id > 0 and id <= 99)
+    table.insert(files, version(id))
+  end
+  table.insert(files, version("default"))
+  local snapshot = read(ticket .. ".running", #files * (limit + 6)) -- length and newline
+  assert(snapshot == table.concat(files), "Workspace layouts changed")
+  for _, id in ipairs(ids) do setMode(id, modes[id]) end
+  assert(os.rename(ticket .. ".running", ticket .. ".ok"))
+end
+
+if sync then
+  ticket = ticket .. ".sync"
+  assert(os.rename(ticket .. ".ready", ticket .. ".running"))
+  local ok, err = pcall(refresh)
+  if not ok then
+    os.remove(ticket .. ".running")
+    error(err)
   end
   return "spacedock-ok"
 end
@@ -38,16 +84,7 @@ for _, window in ipairs(hl.get_windows()) do
 end
 
 local function checkGuests()
-  local state = os.getenv("XDG_STATE_HOME")
-  if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
-  local file, err, code = io.open(state .. "/omarchy/monitors/workspaces-merged", "r")
-  if not file then
-    assert(code == 2, err) -- ENOENT
-    return
-  end
-  local data, problem = file:read(16385)
-  file:close()
-  assert(not problem and (not data or #data <= 16384), "Cannot read workspace guests")
+  local data = read(state .. "/omarchy/monitors/workspaces-merged", 16384)
   for line in (data or ""):gmatch("[^\n]+") do
     local id, origin = line:match("^(%d+)\t(%d+)\t.+$")
     assert(id and origin, "Invalid guest record")
@@ -56,8 +93,6 @@ local function checkGuests()
 end
 
 if next(modes) then assert(o and o.workspace_mode, "Omarchy workspace modes unavailable") end
-assert(#token == 32 and token:match("^[0-9a-f]+$"))
-local ticket = os.getenv("HOME") .. "/.config/omarchy/.spacedock-" .. token
 local moves, applied = {}, {}
 local function change(from, to, undo)
   local ws = hl.get_workspace(from)
@@ -83,7 +118,7 @@ local function reorder()
     local to = targets[from]
     if (modes[from] or default) ~= (modes[to] or default) then
       table.insert(applied, to)
-      o.workspace_mode({ workspace = tostring(to), mode = modes[from] or default })
+      setMode(to, modes[from])
     end
   end
   assert(os.rename(ticket .. ".running", ticket .. ".ok"))
@@ -99,10 +134,16 @@ if not ok then
     local step = moves[i]
     if not pcall(change, step[2], step[1], true) then restored = false end
   end
+  local modesRestored = true
   for _, id in ipairs(applied) do
-    pcall(o.workspace_mode, { workspace = tostring(id), mode = modes[id] or default })
+    if not pcall(setMode, id, modes[id]) then modesRestored = false end
   end
-  if restored then os.remove(ticket .. ".running") end
+  if restored then
+    -- Numbering is known. A failed mode rollback needs a refresh from
+    -- disk, while an uncertain workspace id must retain the running claim.
+    if modesRestored then os.remove(ticket .. ".running")
+    else assert(os.rename(ticket .. ".running", ticket .. ".repair")) end
+  end
   error(err)
 end
 return "spacedock-ok"

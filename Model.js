@@ -326,6 +326,52 @@ function liveWindows(original, windows, key, ws) {
   })
 }
 
+// Until the compositor catches up, a handle belongs to both the icon
+// still showing it and the destination of its last dispatch. Keep the
+// dragged workspace too, since the route can expire during a slow save.
+function pinMove(key, from, target, windows, previous, routes) {
+  var sources = new Map()
+  if (from >= 1 && isSpaceId(target) && String(from) !== target) {
+    if (previous && previous.target === String(from))
+      previous.sources.forEach(function(source, handle) { sources.set(handle, source) })
+    windows.forEach(function(w) {
+      if (!w.toplevel || w.key !== key) return
+      var route = routes && routes.get(w.toplevel)
+      var expected = route ? route.path[route.path.length - 1] : w.ws
+      if (w.ws === from || expected === from)
+        sources.set(w.toplevel, { ws: from, expected: expected, address: w.address })
+    })
+  }
+  return { key: key, target: target, sources: sources }
+}
+
+// The compositor may process several dispatches before publishing a new
+// snapshot. Only project a handle along its own unconfirmed path. A return
+// to the start (1 -> 2 -> 1) can still be showing the original 1.
+function trackPinMoves(windows, routes, now, move) {
+  var next = new Map(), send = [], nextAt = 0
+  windows.forEach(function(w) {
+    var route = routes.get(w.toplevel)
+    var at = route && route.key === w.key && route.address === w.address && route.until > now
+      ? route.path.indexOf(w.ws) : -1
+    var path = at < 0 ? [w.ws] : route.path.slice(at)
+    var until = at < 0 ? 0 : route.until
+    var current = path[path.length - 1]
+    var source = move && move.sources.get(w.toplevel)
+    if (source && w.toplevel && w.key === move.key && w.address === source.address
+        && /^0x[0-9a-f]+$/i.test(w.address) && (current === source.ws || current === source.expected)
+        && current !== Number(move.target)) {
+      send.push(w)
+      path.push(Number(move.target))
+      until = now + 2000
+    }
+    if (path.length === 1) return
+    next.set(w.toplevel, { key: w.key, address: w.address, until: until, path: path })
+    if (!nextAt || until < nextAt) nextAt = until
+  })
+  return { routes: next, send: send, nextAt: nextAt }
+}
+
 // The window a click on an app brings forward: the one after the focused one,
 // so repeated clicks cycle; null when there is none.
 function nextWindow(list) {
@@ -1319,7 +1365,8 @@ if (typeof module !== "undefined") module.exports = {
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, currentPeer: currentPeer, osGlyph: osGlyph,
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, blurIgnoreAlpha: blurIgnoreAlpha,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
-  isSpaceId: isSpaceId, canVisit: canVisit, liveWindows: liveWindows, folderList: folderList, editFolder: editFolder,
+  pinMove: pinMove, trackPinMoves: trackPinMoves,
+  isSpaceId: isSpaceId, canVisit: canVisit, liveWindows: liveWindows, folderList: folderList, editFolder: editFolder, validFolderPath: validFolderPath,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   workspacePath: workspacePath, rotateSlots: rotateSlots, workspaceGap: workspaceGap,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,

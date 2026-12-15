@@ -36,6 +36,22 @@ test("editing a visible folder preserves filtered entries, duplicates and extra 
   assert.deepEqual(M.editFolder({}, 0, null), [])
 })
 
+test("editing one drive setting preserves unknown fields without writing normalized defaults", () => {
+  const qml = source("Spacedock.qml")
+  const start = qml.indexOf("  function setDriveOption(")
+  const raw = { sort: "kind", extra: { keep: true } }
+  const settings = { value: { driveFolder: raw } }
+  const patch = {}
+  const edit = new Function("root", "settings", "return " + qml.slice(start, qml.indexOf("\n  }", start) + 4))(
+    { writeConfig: fn => fn(patch) }, settings)
+  edit("view", "grid")
+  assert.deepEqual({ ...patch.driveFolder }, { sort: "kind", view: "grid", extra: { keep: true } })
+  assert.equal(raw.view, undefined)
+  settings.value = {}
+  edit("display", "stack")
+  assert.deepEqual({ ...patch.driveFolder }, { display: "stack" })
+})
+
 test("all file drop targets reject oversized selections as a unit", () => {
   const short = "file:///tmp/one"
   assert.equal(M.droppedPaths(Array(1024).fill(short)).length, 1024)
@@ -49,20 +65,23 @@ test("all file drop targets reject oversized selections as a unit", () => {
 function actions() {
   const src = source("Spacedock.qml")
   const saves = [], commands = []
-  const root = { activeWs: 1, pins: { 1: ["app"] }, pendingMoves: Object.create(null), windows: [] }
+  let now = 0
+  const pinTimeout = { restart() { this.running = true }, stop() { this.running = false } }
+  const root = { activeWs: 1, pins: { 1: ["app"] }, pendingMoves: Object.create(null), pinRoutes: new Map(), windows: [] }
   const settings = { change(patch, callback) {
     Object.assign(root, patch)
-    if (callback) saves.push(() => callback({ pins: root.pins }))
+    if (callback) saves.push((pins = root.pins) => callback({ pins }))
     return true
   } }
-  for (const name of ["goTo", "drop", "setPins", "pinnedAt", "moveWindows", "pin", "quit"]) {
+  for (const name of ["goTo", "drop", "setPins", "pinnedAt", "moveWindows", "pin", "quit",
+    "savePin", "syncPinMoves", "rejectPinMoves", "reorderWorkspaces"]) {
     const start = src.indexOf("  function " + name + "(")
     assert.notEqual(start, -1)
     const body = src.slice(start, src.indexOf("\n  }", start) + 4)
-    root[name] = new Function("root", "Model", "settings", "Hyprland", "return " + body)(
-      root, M, settings, { dispatch: cmd => commands.push(cmd) })
+    root[name] = new Function("root", "Model", "settings", "Hyprland", "pinTimeout", "Date", "return " + body)(
+      root, M, settings, { dispatch: cmd => commands.push(cmd) }, pinTimeout, { now: () => now })
   }
-  return { root, saves, commands }
+  return { root, saves, commands, pinTimeout, advance(ms) { now += ms; root.syncPinMoves() } }
 }
 
 test("navigation accepts high positive workspace ids without accepting invalid targets", () => {
@@ -99,6 +118,155 @@ test("two rapid drops keep only the final destination and independent apps", () 
   assert.equal(commands.length, 2)
   assert.match(commands[0], /workspace = "2".*address:0x2/)
   assert.match(commands[1], /workspace = "3".*address:0x1/)
+})
+
+function windows() {
+  return [1, 1, 2, 2, 3].map((ws, i) => ({ key: "app", ws, address: "0x" + (i + 1), toplevel: {} }))
+}
+
+function moves(commands) {
+  return commands.map(cmd => {
+    const [, ws, address] = cmd.match(/workspace = "(\d+)".*address:0x(\d+)/)
+    return address + "->" + ws
+  })
+}
+
+for (const target of ["3", "1"]) {
+  for (const phase of ["one batch", "second queued", "first dispatched", "partial update", "model caught up"]) {
+    test(`1 -> 2 -> ${target} includes both sources with ${phase}`, () => {
+      const { root, saves, commands, pinTimeout } = actions()
+      root.windows = windows()
+      root.drop("app", 1, "2")
+      assert.equal(root.reorderWorkspaces([1, 2]), false)
+      const first = root.pins
+      const dispatched = !["one batch", "second queued"].includes(phase)
+      if (dispatched) {
+        saves.shift()()
+        assert.deepEqual(moves(commands), ["1->2", "2->2"])
+        assert.equal(root.reorderWorkspaces([1, 2]), false)
+        if (phase === "partial update" || phase === "model caught up") {
+          root.windows = root.windows.map((w, i) => i === 0 || (i === 1 && phase === "model caught up") ? { ...w, ws: 2 } : w)
+          root.syncPinMoves()
+          assert.equal(root.pinRoutes.size, phase === "partial update" ? 1 : 0)
+        }
+      }
+      root.drop("app", 2, target)
+      if (phase === "second queued") saves.shift()(first)
+      if (!dispatched) assert.equal(commands.length, 0)
+      saves.forEach(done => done())
+      const expected = dispatched ? ["1->2", "2->2"] : []
+      if (dispatched || target === "3") expected.push("1->" + target, "2->" + target)
+      expected.push("3->" + target, "4->" + target)
+      assert.deepEqual(moves(commands), expected)
+      assert.equal(pinTimeout.running, true)
+      if (dispatched) {
+        // An unrelated model refresh may still report workspace 1.
+        root.syncPinMoves()
+        assert.equal(root.pinRoutes.size, 4)
+        root.windows = root.windows.map(w => w.ws === 1 ? { ...w, ws: 2 } : w)
+        root.syncPinMoves()
+      }
+      root.windows = root.windows.map(w => ({ ...w, ws: Number(target) }))
+      root.syncPinMoves()
+      assert.equal(root.pinRoutes.size, 0)
+      assert.equal(pinTimeout.running, false)
+      assert.deepEqual(moves(commands), expected)
+    })
+  }
+}
+
+for (const phase of ["delayed model", "partial update", "model caught up before save", "route expired before save"]) {
+  test(`dragging the still visible original icon only takes its handles (${phase})`, () => {
+    const { root, saves, commands, advance, pinTimeout } = actions()
+    root.windows = windows()
+    root.drop("app", 1, "2")
+    saves.shift()()
+    if (phase === "partial update") root.windows[0] = { ...root.windows[0], ws: 2 }
+    const [section] = M.buildSections(root.pins, root.windows, 1, 3)
+    const [icon] = section.items
+    assert.equal(icon.pinned, false)
+    assert.equal(icon.windows.length, phase === "partial update" ? 1 : 2)
+    root.drop(icon.key, section.id, "3")
+    assert.equal(root.reorderWorkspaces([1, 3]), false)
+    if (phase === "model caught up before save")
+      root.windows = root.windows.map(w => w.ws === 1 ? { ...w, ws: 2 } : w)
+    if (phase === "route expired before save") advance(pinTimeout.interval)
+    saves.shift()()
+    const expected = phase === "partial update" ? ["2->3"] : ["1->3", "2->3"]
+    assert.deepEqual(moves(commands), ["1->2", "2->2", ...expected])
+    assert.deepEqual(root.pins, { 3: ["app"] })
+    assert.deepEqual(Object.keys(root.pendingMoves), [])
+  })
+}
+
+test("a second drop from the original icon cannot follow replacements or unrelated moves", () => {
+  const { root, saves, commands } = actions()
+  root.windows = windows()
+  root.drop("app", 1, "2")
+  saves.shift()()
+  root.drop("app", 1, "3")
+  root.windows[0] = { ...root.windows[0], toplevel: {} }
+  root.windows[1] = { ...root.windows[1], ws: 4 }
+  saves.shift()()
+  assert.deepEqual(moves(commands), ["1->2", "2->2"])
+  assert.equal(root.pinRoutes.size, 0)
+})
+
+test("a failed follow-up restores just the confirmed action on surviving source windows", () => {
+  const { root, saves, commands } = actions()
+  root.windows = windows()
+  root.drop("app", 1, "2")
+  const first = root.pins
+  root.drop("app", 2, "3")
+  saves.shift()(first)
+  root.windows[1] = { ...root.windows[1], ws: 4 }
+  root.pins = first
+  root.rejectPinMoves()
+  root.rejectPinMoves()
+  assert.deepEqual(moves(commands), ["1->2"])
+  assert.deepEqual(Object.keys(root.pendingMoves), [])
+})
+
+test("a conflicting external pin supersedes the earlier confirmed destination", () => {
+  const { root, saves, commands } = actions()
+  root.windows = windows()
+  root.drop("app", 1, "2")
+  const first = root.pins
+  root.drop("app", 2, "3")
+  saves.shift()(first)
+  root.pins = { 4: ["app"] }
+  root.rejectPinMoves()
+  assert.equal(commands.length, 0)
+})
+
+test("a pending route never follows a replaced, retargeted or out-of-scope window", () => {
+  const { root, saves, commands } = actions()
+  root.windows = windows()
+  root.drop("app", 1, "2")
+  saves.shift()()
+  root.drop("app", 2, "3")
+  const [a, b, c, d] = root.windows
+  root.windows = [{ ...a, ws: 4 }, { ...b, key: "other" }, { ...c, address: "0xf" }, { ...d, toplevel: {} }]
+  saves.shift()()
+  assert.deepEqual(moves(commands), ["1->2", "2->2"])
+  assert.equal(root.pinRoutes.size, 0)
+})
+
+test("unconfirmed dispatches expire without a retry or a stale source on later drops", () => {
+  const { root, saves, commands, pinTimeout, advance } = actions()
+  root.windows = windows()
+  root.drop("app", 1, "2")
+  saves.shift()()
+  const delay = pinTimeout.interval
+  assert.ok(delay > 0 && delay <= 5000)
+  advance(delay - 1)
+  assert.equal(root.pinRoutes.size, 2)
+  advance(1)
+  assert.equal(root.pinRoutes.size, 0)
+  assert.equal(pinTimeout.running, false)
+  root.drop("app", 2, "3")
+  saves.shift()()
+  assert.deepEqual(moves(commands), ["1->2", "2->2", "3->3", "4->3"])
 })
 
 test("close all ignores gone or replaced windows and follows shelf scope", () => {

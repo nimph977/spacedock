@@ -1,14 +1,16 @@
 -- Minimal Hyprland API for testing the same Lua chunk the dock runs.
 local run = assert(loadfile("scripts/reorder.lua"))
 local token = string.rep("a", 32)
+local prefix = "/fixture/.config/omarchy/.spacedock-" .. token
 local status, guests, windows = nil, nil, {}
+local files = {}
 os.getenv = function(key) return key == "HOME" and "/fixture" or "" end
 io.open = function(path)
-  assert(path == "/fixture/.local/state/omarchy/monitors/workspaces-merged")
-  if not guests then return nil, "missing", 2 end
-  return { read = function(_, limit) return guests:sub(1, limit) end, close = function() end }
+  local data = files[path]
+  if path == "/fixture/.local/state/omarchy/monitors/workspaces-merged" then data = guests end
+  if not data then return nil, "missing", 2 end
+  return { read = function(_, limit) return data:sub(1, limit) end, close = function() end }
 end
-local prefix = "/fixture/.config/omarchy/.spacedock-" .. token
 os.rename = function(from, to)
   if from ~= prefix .. status then return nil, "revoked" end
   status = to:sub(#prefix + 1)
@@ -77,6 +79,33 @@ end
 assert(not pcall(reorder, {4,3,2,1}, old))
 assert(one.id == 1 and two.id == 2 and four.id == 4)
 assert(modes[1] == "dwindle" and modes[4] == "scrolling")
+assert(status == ".rejected")
+
+-- A failed rollback is distinct from a clean rejection. Try every restore
+-- even if the first one throws or explicitly returns false.
+for _, throws in ipairs({true, false}) do
+  local attempts = {}
+  o.workspace_mode = function(spec)
+    table.insert(attempts, spec.workspace .. " " .. spec.mode)
+    if #attempts == 2 then return false end
+    if #attempts == 3 then
+      if throws then error("restore rejected") end
+      return false
+    end
+    apply(spec)
+  end
+  assert(not pcall(reorder, {4,3,2,1}, old))
+  assert(status == ".repair" and one.id == 1 and two.id == 2 and four.id == 4)
+  assert(table.concat(attempts, ",") == "1 scrolling,4 dwindle,1 dwindle,4 scrolling")
+end
+o.workspace_mode = apply
+
+-- A failed renumbering undo remains unresolved, never just a mode repair.
+reject = 101
+assert(not pcall(reorder, {4,3,2,1}, old))
+assert(status == ".running" and four.id == 101)
+reject = nil
+hl.dispatch({ workspace = "101", id = 4 })
 assert(not pcall(reorder, {1,11}, {}))
 two.monitor.name = "DP-2"
 assert(not pcall(reorder, {1,2}, {}))
@@ -87,11 +116,12 @@ status = ".ok"
 assert(not pcall(run, {1,2}, {}, nil, token))
 assert(one.id == 1 and two.id == 2)
 
--- A guest is rejected even when its monitor now matches its neighbors.
-for _, data in ipairs({ "2\t11\tMonitor\n", "bad record", string.rep("x", 16385) }) do
+-- Reject both the guest and its origin, including an empty slot with pins.
+for _, data in ipairs({ "2\t11\tMonitor\n", "11\t2\tMonitor\n", "3\t12\tMonitor\n",
+                        "12\t3\tMonitor\n", "bad record", string.rep("x", 16385) }) do
   guests = data
-  assert(not pcall(reorder, {1,2}, {}))
-  assert(status == ".rejected" and one.id == 1 and two.id == 2)
+  assert(not pcall(reorder, {1,2,3}, {}))
+  assert(status == ".rejected" and one.id == 1 and two.id == 2 and not workspaces[3])
 end
 guests = "7\t19\tOther\n"
 windows = { { workspace = { name = "special:minimized" }, tags = { "other", "omarchy-minimized-from-2" } } }
@@ -100,5 +130,25 @@ assert(one.id == 1 and two.id == 2)
 windows[1].tags[2] = "omarchy-minimized-from-21"
 reorder({1,2}, {})
 assert(one.id == 2 and two.id == 1)
-run({1,2}, { [1] = "floating" }, "scrolling", false)
+
+-- No ticketless refresh, and a delayed request must not touch any modes.
+local function sync()
+  return run({1,2}, { [1] = "floating" }, "scrolling", token, true)
+end
+local layouts = "/fixture/.local/state/omarchy/workspace-layouts/"
+local layout = 'o.workspace_mode({ workspace = "1", mode = "floating" })\n'
+local default = 'o.workspace_mode({ default = "scrolling" })\n'
+files[layouts .. "1.lua"] = layout
+files[layouts .. "default.lua"] = default
+files[prefix .. ".sync.running"] = #layout .. "\n" .. layout .. "-1\n" .. #default .. "\n" .. default
+modes = {}
+assert(not pcall(run, {1,2}, {}, "scrolling", false))
+assert(not pcall(sync) and not next(modes))
+status = ".sync.ready"
+files[layouts .. "default.lua"] = default:gsub("scrolling", "dwindle")
+assert(not pcall(sync) and status == ".rejected" and not next(modes))
+files[layouts .. "default.lua"] = default
+status = ".sync.ready"
+assert(sync() == "spacedock-ok" and status == ".sync.ok")
 assert(one.id == 2 and two.id == 1 and modes[1] == "floating" and modes[2] == "scrolling")
+assert(not pcall(sync) and status == ".sync.ok")
