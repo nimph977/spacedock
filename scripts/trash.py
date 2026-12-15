@@ -40,6 +40,17 @@ def move(paths):
             or not all(isinstance(p, str) and p.startswith("/") and p.strip("/")
                        and "\0" not in p and not {".", ".."}.intersection(p.split("/")) for p in paths)):
         raise ValueError
+    # GIO also accepts paths inside Trash. Re-trashing files there can
+    # orphan their .trashinfo, or move the restore metadata itself.
+    # Resolve parents only: trashing an outside symlink moves the link.
+    home = (Path(GLib.get_user_data_dir()) / "Trash").resolve()
+    reserved = {".Trash", f".Trash-{os.getuid()}"}
+    for path in paths:
+        entry = Path(path)
+        src = entry.parent.resolve() / entry.name
+        if (src.is_relative_to(home) or home.is_relative_to(src)
+                or reserved.intersection(src.parts)):
+            raise ValueError
     ok = True
     for path in paths:
         try:
@@ -154,7 +165,10 @@ def claim(parent, name, expected, reserved):
             raise Changed
         rename(parent, name, reserved)
         try:
-            if not os.path.samestat(os.fstat(fd), os.stat(reserved, dir_fd=parent, follow_symlinks=False)):
+            # rename changes ctime. Check every other field again so a
+            # write through an open descriptor also expires confirmation.
+            actual = version(os.stat(reserved, dir_fd=parent, follow_symlinks=False))
+            if actual[:3] != expected[:3] or actual[4:] != expected[4:]:
                 raise Changed
             yield
         except BaseException:

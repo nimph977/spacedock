@@ -123,10 +123,9 @@ def eject(disk, selected, mountpoint, sequence):
             locked.append(expected.pop(path))
 
     verify()
-    # Some card readers cannot power off. Only report safe removal after a
-    # second check in case something remounted during the failed attempt.
-    if subprocess.run(["udisksctl", "power-off", "-b", disk], timeout=60).returncode:
-        verify()
+    # An unmounted device can still be in use. Only UDisks success
+    # authorizes the notification that the drive is safe to unplug.
+    subprocess.run(["udisksctl", "power-off", "-b", disk], check=True, timeout=60)
 
 
 if __name__ == "__main__":

@@ -105,17 +105,15 @@ const lock = "udisksctl lock -b " + backing
 const power = "udisksctl power-off -b " + disk
 
 test("eject verifies the unmount before locking LUKS and rechecks before power-off", t => {
-  for (const scenario of ["", "unsupported"]) {
-    const { status, log, actions } = eject(t, scenario)
-    assert.equal(status, 0)
-    assert.deepEqual(actions, [unmount, lock, power])
-    for (const action of actions) {
-      const index = log.indexOf(action)
-      assert.match(log[index - 2], /^lsblk .*DISK-SEQ/)
-      assert.match(log[index - 1], /^findmnt /)
-    }
-    assert.match(log.at(-1), /^notify-send .* -- -done$/)
+  const { status, log, actions } = eject(t, "")
+  assert.equal(status, 0)
+  assert.deepEqual(actions, [unmount, lock, power])
+  for (const action of actions) {
+    const index = log.indexOf(action)
+    assert.match(log[index - 2], /^lsblk .*DISK-SEQ/)
+    assert.match(log[index - 1], /^findmnt /)
   }
+  assert.match(log.at(-1), /^notify-send .* -- -done$/)
 })
 
 test("eject checks all mounted partitions and only locks encrypted volumes", t => {
@@ -180,13 +178,12 @@ test("eject rejects ambiguous or invalid device and mount information before use
   expectFailure(eject(t, "", { mounted }), [], "invalid mount identifier")
 })
 
-test("eject preserves safe-removal fallback for an unmounted plain card reader", t => {
+test("eject never authorizes removal after failed power-off, even without mounts", t => {
   const before = diskTree([node(backing, "part", "8:1", target)])
   const mounted = table([{ source: backing, target, "maj:min": "8:1" }])
-  const { status, actions, log } = eject(t, "unsupported", { before, mounted, middle: tree([]), selected: backing })
-  assert.equal(status, 0)
-  assert.deepEqual(actions, ["udisksctl unmount -b " + backing, power])
-  assert.match(log[log.indexOf(power) + 1], /^lsblk /)
+  expectFailure(eject(t, "unsupported", { before, mounted, middle: tree([]), selected: backing }),
+    ["udisksctl unmount -b " + backing, power], "unsupported")
+  expectFailure(eject(t, "retry-busy"), [unmount, lock, power], "busy")
 })
 
 test("eject fails closed on bad probes, stale mounts and incomplete removal", t => {

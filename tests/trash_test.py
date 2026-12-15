@@ -150,6 +150,33 @@ class Empty(unittest.TestCase):
         self.assertEqual(path.read_text(), "new")
         self.assertTrue((self.trash.home / "info/swap.trashinfo").exists())
 
+    def test_write_to_same_inode_during_claim(self):
+        path = self.trash.add("one")
+        confirmed = self.confirm()
+        rename = helper.rename
+
+        def append(parent, name, reserved):
+            if name == "one":
+                with path.open("a") as out:
+                    out.write(" edit")
+            rename(parent, name, reserved)
+
+        with patch.object(helper, "rename", append), self.assertRaises(helper.Changed):
+            helper.empty(self.trash, 1, confirmed)
+        self.assertEqual(path.read_text(), "original edit")
+
+    def test_trash_paths_reject_the_whole_selection(self):
+        path = self.trash.add("one")
+        other = self.trash.add("two", drive=True)
+        link = self.trash.home.parent / "alias"
+        link.symlink_to(path.parent)
+        with patch.object(helper.Gio, "File") as file:
+            for entry in (path, other, link / "one", self.trash.home / "info",
+                          self.trash.home.parent, Path("/mnt/.Trash/123/files/doc")):
+                with self.assertRaises(ValueError):
+                    helper.move(["/ordinary", str(entry)])
+            file.new_for_path.assert_not_called()
+
     def test_late_directory_child_is_never_removed(self):
         path = self.trash.add("dir")
         path.unlink()
@@ -162,7 +189,7 @@ class Empty(unittest.TestCase):
                 (path / "late").write_text("new")
             rename(parent, name, reserved)
 
-        with patch.object(helper, "rename", add_child), self.assertRaises(OSError):
+        with patch.object(helper, "rename", add_child), self.assertRaises((helper.Changed, OSError)):
             helper.empty(self.trash, 1, confirmed)
         self.assertEqual((path / "late").read_text(), "new")
 
