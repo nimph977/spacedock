@@ -25,8 +25,8 @@ Rectangle {
   readonly property bool imageOk: preview !== "" && image.status === Image.Ready
   readonly property int pad: Style.spacing.lg
   readonly property real captionH: caption.implicitHeight + Style.spacing.md
-  readonly property real innerW: maxW - pad * 2
-  readonly property real innerH: maxH - pad * 2 - captionH
+  readonly property real innerW: Math.max(0, maxW - pad * 2)
+  readonly property real innerH: Math.max(0, maxH - pad * 2 - captionH)
 
   // Coalesce pointer movement and invalidate an old read immediately.
   onEntryChanged: {
@@ -52,7 +52,7 @@ Rectangle {
     return (i ? bytes.toFixed(bytes < 10 ? 1 : 0) : bytes) + " " + units[i]
   }
 
-  visible: entry !== null
+  visible: entry !== null && innerW > 0 && innerH > 0
   color: Commons.Color.popups.background
   border.width: Style.normalBorderWidth
   border.color: Commons.Color.popups.border
@@ -62,10 +62,10 @@ Rectangle {
   // take a page-like box.
   readonly property real artW: imageOk && image.implicitWidth > 0
     ? Math.min(innerW, image.implicitWidth, image.implicitHeight > 0 ? innerH * image.implicitWidth / image.implicitHeight : innerW)
-    : isText ? Math.min(innerW, 560) : 160
+    : Math.min(innerW, isText ? 560 : 160)
   readonly property real artH: imageOk && image.implicitWidth > 0
     ? artW * image.implicitHeight / image.implicitWidth
-    : isText ? Math.min(innerH, 420) : 160
+    : Math.min(innerH, isText ? 420 : 160)
 
   width: Math.max(artW, Math.min(innerW, caption.implicitWidth)) + pad * 2
   height: artH + captionH + pad * 2
@@ -105,8 +105,8 @@ Rectangle {
     Image {
       anchors.centerIn: parent
       visible: !look.imageOk && !look.isText
-      width: 128
-      height: 128
+      width: Math.min(128, parent.width, parent.height)
+      height: width
       source: look.entry && look.dock ? look.dock.kindIconSource(look.entry) : ""
       sourceSize: Qt.size(256, 256)
       fillMode: Image.PreserveAspectFit

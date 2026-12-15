@@ -18,7 +18,8 @@ Item {
     var img = isA ? imgA : imgB
     var other = isA ? imgB : imgA
     if (String(img.source) !== String(root.source)) return
-    if (img.status !== Image.Ready && img.status !== Image.Error) return
+    // A failed refresh must not replace the last usable image.
+    if (img.status !== Image.Ready) return
     if (root.frontA !== isA) root.frontA = isA
     if (String(other.source) !== "") other.source = ""
   }

@@ -45,7 +45,9 @@ def valid_png(path, source=None, uri=None):
             w, h = struct.unpack(">II", f.read(8))
             if not (0 < w <= 1024 and 0 < h <= 1024):
                 return False
-            if source is not None and st.st_mtime_ns < source.st_mtime_ns:
+            # Thumb::MTime only records seconds. A rewrite or replacement
+            # can preserve the size and even restore the exact old mtime.
+            if source is not None and st.st_mtime_ns < max(source.st_mtime_ns, source.st_ctime_ns):
                 return False
             f.seek(33)
             metadata = {}
@@ -80,6 +82,8 @@ def valid_png(path, source=None, uri=None):
 
 
 def cached_thumbnail(path, st, key):
+    if valid_png(os.path.join(THUMBS, key + ".png")):
+        return "local" if os.access(path, os.R_OK) else ""
     # GIO's escaped local file URI. A matching filename alone says nothing
     # about the source's freshness or whether the PNG still belongs to it.
     uri = ("file://" + quote(path, safe="/!$&'()*+,=:@")).encode()
@@ -88,8 +92,6 @@ def cached_thumbnail(path, st, key):
         relative = size + "/" + name
         if valid_png(os.path.join(CACHE, "thumbnails", relative), st, uri):
             return relative if os.access(path, os.R_OK) else ""
-    if valid_png(os.path.join(THUMBS, key + ".png")) and os.access(path, os.R_OK):
-        return "local"
     return ""
 
 
@@ -218,6 +220,19 @@ def preview(folder, name, key, kind, look):
         return
 
 
+def preview_batch(folder, args, look, seconds=10):
+    deadline = time.monotonic() + seconds
+    for i in range(0, min(len(args), 3 if look else 3 * 120), 3):
+        if i and time.monotonic() >= deadline:
+            # Resume at the next source, even if some decoders failed.
+            print("more", args[i + 1], flush=True)
+            break
+        if not look and len(args) > 3:
+            # The outer timeout may interrupt even the first stat or open.
+            print("reading", args[i + 1], flush=True)
+        preview(folder, *args[i:i+3], look)
+
+
 if __name__ == "__main__":
     import resource
 
@@ -234,8 +249,4 @@ if __name__ == "__main__":
     look = mode == "look"
     if not look or args[2] != "text":
         prepare_cache()
-    deadline = time.monotonic() + 10
-    for i in range(0, min(len(args), 3 if look else 3 * 120), 3):
-        if time.monotonic() >= deadline:
-            break
-        preview(folder, *args[i:i+3], look)
+    preview_batch(folder, args, look)

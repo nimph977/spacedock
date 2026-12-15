@@ -63,6 +63,8 @@ def listing(folder, sort, limit):
     deadline = time.monotonic() + SCAN_SECONDS
     created = birth_time() if sort == "created" else None
 
+    by_date = sort not in ("name", "kind")
+
     def candidates():
         with os.scandir(folder) as scan:
             for index, entry in enumerate(scan):
@@ -77,11 +79,14 @@ def listing(folder, sort, limit):
                     # different file by replacing them with a display character.
                     name.encode("utf-8")
                     link = entry.is_symlink()
-                    st = entry.stat()
+                    # By name/kind, defer most metadata reads to the bounded
+                    # result. Still check links so broken targets don't count.
+                    st = entry.stat() if by_date or link else None
+                    if sort == "kind":
+                        directory = entry.is_dir()
                 except (OSError, UnicodeError):
                     result["partial"] = True
                     continue
-                directory = stat.S_ISDIR(st.st_mode)
                 if sort == "kind":
                     ext = "" if directory else os.path.splitext(name)[1].lower().lstrip(".")
                     order = (not directory, locale.strxfrm(ext))
@@ -95,7 +100,7 @@ def listing(folder, sort, limit):
                     # Moving a file into a directory changes its inode change time.
                     order = -(st.st_ctime_ns or st.st_mtime_ns)
                 result["count"] += 1
-                yield order, natural(name), entry.path, directory, link, st
+                yield order, natural(name), index, entry, link, st
 
     try:
         # Keep the heap bounded even if the directory is much larger than the popup.
@@ -106,8 +111,15 @@ def listing(folder, sort, limit):
 
     # Reserve room for the envelope and commas. Never cut a JSON record in half.
     remaining = MAX_BYTES - 128
-    for _, _, path, directory, link, st in top:
-        item = dict(name=os.path.basename(path), dir=directory, size=st.st_size)
+    for _, _, _, entry, link, st in top:
+        try:
+            st = st or entry.stat()
+        except OSError:
+            result["partial"] = True
+            result["count"] -= 1
+            continue
+        path = entry.path
+        item = dict(name=entry.name, dir=stat.S_ISDIR(st.st_mode), size=st.st_size)
         if not link and stat.S_ISREG(st.st_mode):
             item["key"] = version(path, st)
             if time.monotonic() < deadline:

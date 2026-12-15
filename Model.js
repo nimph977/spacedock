@@ -48,7 +48,7 @@ function motionDuration(mode, ms, themeOff) {
 
 function validFolderPath(path) {
   return typeof path === "string" && path.length <= 4096 &&
-    /^(\/|~(\/|$))/.test(path) && !/[\x00-\x1f\x7f]/.test(path)
+    /^(\/|~(\/|$))/.test(path) && !/[\x00-\x1f\x7f]|\/\.\.(?:\/|$)/.test(path)
 }
 
 function folderList(raw) {
@@ -64,8 +64,11 @@ function editFolder(raw, index, patch) {
   var list = folderList(raw).slice()
   for (var i = 0; i < list.length; i++) {
     if (!visibleFolder(list[i]) || index-- !== 0) continue
-    if (patch) list[i] = Object.assign({}, list[i], patch)
-    else list.splice(i, 1)
+    if (patch) {
+      // Copy "__proto__" as ordinary JSON data, then return a plain record.
+      var edited = Object.assign(Object.create(null), list[i], patch)
+      list[i] = Object.setPrototypeOf(edited, Object.prototype)
+    } else list.splice(i, 1)
     return list
   }
   return null
@@ -90,9 +93,12 @@ function normalizeConfig(raw) {
     if (list.length) pins[t] = list
   })
   var folders = folderList(c).filter(visibleFolder).map(function(f) {
+    // Keep the original spelling on disk. A dragged child needs a clean URI.
+    // "/.." can cross a symlink, so leave such entries hidden and untouched.
+    var path = f.path.replace(/\/+/g, "/").replace(/\/\.(?=\/|$)/g, "") || "/"
     return Object.assign({
-      path: f.path,
-      name: typeof f.name === "string" && f.name ? f.name : f.path.replace(/\/+$/, "").split("/").pop(),
+      path: path,
+      name: typeof f.name === "string" && f.name ? f.name : path.replace(/\/+$/, "").split("/").pop(),
       icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
     }, folderOptions(f))
   })
@@ -462,6 +468,14 @@ function parseListing(text, dir, limit) {
     item.ext = !item.dir && dot > 0 ? item.name.slice(dot + 1).toLowerCase() : ""
   }
   return data
+}
+
+// Thumbnail availability can change between scans of the same files.
+function sameFolderRows(before, after) {
+  return before.length === after.length && before.every(function(e, i) {
+    var next = after[i]
+    return e.path === next.path && e.dir === next.dir && e.size === next.size && e.key === next.key
+  })
 }
 
 function previewCommand(script, folder, args, look) {
@@ -1376,7 +1390,7 @@ if (typeof module !== "undefined") module.exports = {
   monitorArea: monitorArea, coversBottom: coversBottom, outputAwake: outputAwake, scratchpadOpen: scratchpadOpen,
   outputPresent: outputPresent, previewOutputsAwake: previewOutputsAwake,
   fitSize: fitSize, previewCaptures: previewCaptures,
-  parseListing: parseListing,
+  parseListing: parseListing, sameFolderRows: sameFolderRows,
   droppedPaths: droppedPaths, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
   agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentScanArgs: agentScanArgs,
   acknowledgeAgents: acknowledgeAgents, herdrState: herdrState, isT3Code: isT3Code,

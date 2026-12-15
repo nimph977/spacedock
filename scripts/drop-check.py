@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import sys
 
 from gi.repository import Gio, GioUnix, GLib
@@ -13,7 +14,24 @@ def version(path):
     return f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_size}"
 
 
+def accepts_batch(app):
+    # GIO can spawn once per file even if Exec has no file field. Require
+    # a single, standalone list field for a multi-file drop. %% is literal.
+    command = app.get_commandline()
+    if not command:
+        return False
+    fields = re.findall(r"%[fFuUdDnN]", command.replace("%%", ""))
+    # GIO expands file lists before parsing quotes. A quoted list becomes
+    # one argument. Mask quotes and escapes without creating word breaks.
+    raw = re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", "_", command)
+    return (fields in (["%F"], ["%U"])
+            and fields[0] in raw.split()[1:]
+            and fields[0] in GLib.shell_parse_argv(command)[1][1:])
+
+
 def checked_files(app, paths):
+    if len(paths) > 1 and not accepts_batch(app):
+        return None
     types = [t.lower() for t in (app.get_supported_types() or [])]
     if not types:
         return None

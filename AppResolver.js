@@ -20,14 +20,29 @@ function steamClient(id) {
   return /^(?:steam|com\.valvesoftware\.steam)(?:\.desktop)?$/i.test(id)
 }
 
+// Skip only known run options. An option value or an argument of some
+// other package must never be mistaken for the Steam package itself.
+function flatpakSteamArgs(command) {
+  if (!/(?:^|\/)flatpak$/.test(command[0]) || command[1] !== "run") return -1
+  var i = 2
+  while (i < command.length) {
+    var option = command[i]
+    if (/^--(?:branch|arch|command)$/.test(option)) {
+      if (!command[i + 1] || command[i + 1].startsWith("-")) return -1
+      i += 2
+    } else if (/^--(?:branch|arch|command)=.+$/.test(option) || option === "--file-forwarding") i++
+    else break
+  }
+  return command[i] === "com.valvesoftware.Steam" ? i + 1 : -1
+}
+
 function shortcutGame(entry, command) {
-  var flatpakSteam = /(?:^|\/)flatpak$/.test(command[0]) && command[1] === "run"
-    && command[2] === "com.valvesoftware.Steam"
+  var flatpakArgs = flatpakSteamArgs(command)
   for (var i = 1; i < command.length; i++) {
     var uri = /^steam:\/\/(?:rungameid|run)\/([0-9]+)(?:\/|$)/i.exec(command[i])
     if (uri) return uri[1]
     if (command[i] === "-applaunch" && /^[0-9]+$/.test(command[i + 1])
-        && (/(?:^|\/)steam$/i.test(command[0]) || (flatpakSteam && i === 3))) return command[i + 1]
+        && (/(?:^|\/)steam$/i.test(command[0]) || i === flatpakArgs)) return command[i + 1]
   }
   var icon = String(entry.icon || "").split("/").pop().replace(/\.(png|svg|ico)$/i, "")
   return steamGame(entry.id) || steamGame(entry.startupClass) || steamGame(icon)
@@ -72,7 +87,7 @@ function indexEntries(entries) {
 // app id and build the fallback index only on the first unresolved window.
 // Retain desktop ids only, as the underlying QObjects may be replaced.
 function create(desktop, edits) {
-  var keys = Object.create(null)
+  var keys = new Map()
   var fallback = null
   var classes = Object.create(null)
   edits = edits || Object.create(null)
@@ -80,8 +95,9 @@ function create(desktop, edits) {
   var changed = ids.map(function(id) { return edits[id] }).filter(function(entry) {
     return entry && !entry.noDisplay
   })
+  function wmClass(entry) { return String(entry.startupClass || "").toLowerCase() }
   for (var i = 0; i < changed.length; i++)
-    claim(classes, changed[i].startupClass, changed[i].id)
+    claim(classes, wmClass(changed[i]), changed[i].id)
 
   function resolve(id) {
     var entry = desktop.heuristicLookup(id)
@@ -90,11 +106,11 @@ function create(desktop, edits) {
     else if (entry && entry.id in edits) {
       var old = entry
       entry = edits[entry.id]
-      if (entry && entry.id.toLowerCase() !== id.toLowerCase() && entry.startupClass !== id
-          && (old.startupClass !== entry.startupClass || old.name !== entry.name
+      if (entry && entry.id.toLowerCase() !== id.toLowerCase() && wmClass(entry) !== id.toLowerCase()
+          && (wmClass(old) !== wmClass(entry) || old.name !== entry.name
             || JSON.stringify(old.command) !== JSON.stringify(entry.command))) entry = null
     }
-    if (!entry && classes[id]) entry = edits[classes[id]]
+    if (!entry && classes[id.toLowerCase()]) entry = edits[classes[id.toLowerCase()]]
     // Respect Quickshell's match unless it mixes the client and a game
     // or contradicts a specific Steam game number.
     if (steamClient(id)) return entry && !shortcutGame(entry, entry.command || []) ? entry.id : id
@@ -117,8 +133,13 @@ function create(desktop, edits) {
 
   return function(appId) {
     var id = String(appId || "")
-    if (!(id in keys)) keys[id] = resolve(id) || id
-    return keys[id]
+    // Terminal classes and web paths can be unique to a single window.
+    var cached = keys.get(id)
+    if (cached !== undefined) return cached
+    if (keys.size >= 256) keys.clear()
+    var key = resolve(id) || id
+    keys.set(id, key)
+    return key
   }
 }
 

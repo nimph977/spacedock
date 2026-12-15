@@ -10,12 +10,12 @@ Process {
   required property var paths
   required property int workspace
   required property int activeWs
-  required property int appsRevision
+  required property int appRevision
   required property var goTo
   property int revision: -1
   property string result: "pending"
   property bool dropped: false
-  readonly property bool accepted: result === "yes" && revision === appsRevision
+  readonly property bool accepted: result === "yes" && revision === appRevision
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("scripts/drop-check.py").toString().replace(/^file:\/\//, ""))
   readonly property string request: JSON.stringify([appId + ".desktop", paths]) + "\n"
 
@@ -26,13 +26,13 @@ Process {
   stdinEnabled: true
   stdout: StdioCollector { id: stamp; waitForEnd: true }
   Component.onCompleted: {
-    revision = appsRevision
+    revision = appRevision
     running = true
   }
   onStarted: write(request)
 
   function submit(key, files, ws) {
-    if (dropped || revision !== appsRevision || key !== appId || ws !== workspace
+    if (dropped || revision !== appRevision || key !== appId || ws !== workspace
         || JSON.stringify(files) !== JSON.stringify(paths) || result === "no") return false
     dropped = true
     if (accepted) opener.running = true

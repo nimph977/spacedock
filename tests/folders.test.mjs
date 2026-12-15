@@ -17,6 +17,7 @@ const M = model.exports
 const list = join(root, "scripts/list-folder.py")
 const previews = join(root, "scripts/previews.py")
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
+const wide = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR4nGNgYAAAAAMAAbitOmMAAAAASUVORK5CYII=", "base64")
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), "sd-f-"))
@@ -58,6 +59,28 @@ test("worker handles newline names, hidden entries, subfolders, errors and empty
   assert.equal(scan().partial, true)
 })
 
+test("configured folders round-trip through drag URLs without resolving '..' across links", t => {
+  const { home, scan } = fixture(t)
+  mkdirSync(join(home, "target/nested"), { recursive: true })
+  symlinkSync("target/nested", join(home, "link"))
+  writeFileSync(join(home, "target/nested/100% #.txt"), "data")
+  const raw = { folders: [
+    { path: home + "/link/..", extra: 1 },
+    { path: home + "/link/../nested", extra: 2 },
+    { path: home + "//./link/./.", extra: 3 },
+    { path: "~//./A//.hidden", extra: 4 }
+  ] }
+  const folders = M.normalizeConfig(raw).folders
+  assert.deepEqual(folders.map(f => f.path), [home + "/link", "~/A/.hidden"])
+  assert.equal(folders[0].name, "link")
+  const child = scan("name", 120, folders[0].path).items[0]
+  assert.deepEqual(M.droppedPaths([M.fileUrl(child.path)]), [home + "/link/100% #.txt"])
+  assert.deepEqual(M.editFolder(raw, 0, { sort: "name" }),
+    [raw.folders[0], raw.folders[1], { ...raw.folders[2], sort: "name" }, raw.folders[3]])
+  assert.equal(M.validFolderPath("~/link//../dir"), false)
+  assert.deepEqual(M.droppedPaths(["file:///a//b"]), [])
+})
+
 test("sort before limiting, with natural names, folder-first kinds and date tie breaks", t => {
   const { dir, scan } = fixture(t)
   mkdirSync(join(dir, "z"))
@@ -95,6 +118,29 @@ test("LC_COLLATE preserves Polish letters and numeric order, including date ties
   assert.deepEqual(scan("name", 3).items.map(e => e.name), names.slice(0, 3))
   env.LC_COLLATE = "no_such_locale"
   assert.deepEqual(scan("name").items.map(e => e.name).filter(s => s.startsWith("zapis")), ["zapis2", "zapis10"])
+})
+
+test("name and kind fetch metadata only for the selected rows and symlinks", t => {
+  const { dir, run } = fixture(t)
+  for (let i = 0; i < 160; i++) writeFileSync(join(dir, "file" + i), "data")
+  symlinkSync("missing", join(dir, "broken"))
+  const result = run(["python3", "-BES", "-c", `import os, runpy, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+listing = runpy.run_path(sys.argv[1])["listing"]
+def count(frame, event, fn):
+    global reads
+    if event == "c_call" and fn.__name__ == "stat" and isinstance(fn.__self__, os.DirEntry):
+        reads += 1
+for sort in ("name", "kind"):
+    for limit in (3, 120):
+        reads = 0
+        sys.setprofile(count)
+        result = listing(sys.argv[2], sort, limit)
+        sys.setprofile(None)
+        assert result["count"] == 160 and result["partial"] and len(result["items"]) == limit
+        print(reads)
+`, list, dir])
+  assert.deepEqual(result.trim().split("\n").map(Number), [4, 121, 4, 121])
 })
 
 test("added uses change time and created follows birth time, falling back to mtime", async t => {
@@ -176,6 +222,43 @@ test("freedesktop thumbnails require matching URI, mtime and size, with a fallba
   assert.notEqual(item.key, next.key)
   utimesSync(join(cache, "thumbnails/large", key), 1, 1)
   assert.equal(scan().items[0].thumb, "normal/" + key)
+})
+
+test("a same-size rewrite with restored mtime invalidates the desktop thumbnail and prefers the local version", async t => {
+  const { dir, cache, scan } = fixture(t)
+  const file = join(dir, "test.png")
+  writeFileSync(file, png)
+  utimesSync(file, 100, 100)
+  const uri = M.fileUrl(file)
+  const name = createHash("md5").update(uri).digest("hex") + ".png"
+  const desktop = join(cache, "thumbnails/large", name)
+  mkdirSync(join(cache, "thumbnails/large"), { recursive: true })
+  writeFileSync(desktop, withMetadata({ "Thumb::URI": uri, "Thumb::MTime": 100, "Thumb::Size": png.length }))
+  const original = scan().items[0]
+  assert.equal(original.thumb, "large/" + name)
+  await delay(20)
+  assert.equal(wide.length, png.length)
+  writeFileSync(file, wide)
+  utimesSync(file, 100, 100)
+  const changed = scan().items[0]
+  assert.notEqual(changed.key, original.key)
+  assert.equal(changed.thumb, undefined)
+  assert.equal(M.thumbKind(changed), "image")
+  mkdirSync(join(cache, "spacedock/thumbs"), { recursive: true })
+  writeFileSync(join(cache, "spacedock/thumbs", changed.key + ".png"), wide)
+  utimesSync(desktop, 1, Math.ceil(Date.now() / 1000) + 1)
+  assert.equal(scan().items[0].thumb, "local")
+})
+
+test("folder rows ignore cache hits but track actual file changes and order", () => {
+  const file = { path: "/dir/image.png", dir: false, key: "a".repeat(32), size: 23 }
+  const folder = { path: "/dir/child", dir: true, size: 0 }
+  const rows = [file, folder]
+  assert.ok(M.sameFolderRows(rows, [{ ...file, thumb: "local" }, folder]))
+  for (const patch of [{ key: "b".repeat(32) }, { size: 12 }, { dir: true }, { path: "/new" }])
+    assert.equal(M.sameFolderRows(rows, [{ ...file, ...patch }, folder]), false)
+  assert.equal(M.sameFolderRows(rows, [folder, file]), false)
+  assert.equal(M.sameFolderRows(rows, [file]), false)
 })
 
 test("previews reject replaced files, symlinks, pipes, oversized and binary input", t => {
@@ -263,14 +346,48 @@ function offscreen(t, { home, env }, source) {
   return log
 }
 
-test("Qt reloads a desktop thumbnail at the same path when the entry key changes", t => {
+test("a closed stack scans once when the watcher attaches and still works without it", t => {
+  const fx = fixture(t)
+  const { home } = fx
+  for (const file of ["Model.js", "FolderListing.qml"]) writeFileSync(join(home, file), readFileSync(join(root, file)))
+  mkdirSync(join(home, "scripts"))
+  writeFileSync(join(home, "scripts/list-folder.py"), `import sys
+with open("calls", "a") as log:
+    print(sys.argv[1], sys.argv[3], file=log)
+print('{"count":0,"failed":false,"partial":false,"items":[]}')
+`)
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+ShellRoot {
+  id: root
+  property bool fsWatchOk: false
+  property bool displayAwake: true
+  signal folderDirty(string dir)
+  function thumbCommand() { return null }
+  FolderListing { dock: root; path: "/stack"; sort: "name"; limit: 3 }
+  FolderListing { dock: root; path: "/fallback"; sort: "name"; limit: 3 }
+  FolderListing { id: opening; dock: root; path: "/opened"; sort: "name"; limit: 3 }
+  Timer {
+    running: true
+    interval: 100
+    onTriggered: { opening.limit = 120; root.fsWatchOk = true; root.folderDirty("/stack") }
+  }
+  Timer { running: true; interval: 1000; onTriggered: Qt.quit() }
+}`)
+  if (log) assert.deepEqual(readFileSync(join(home, "calls"), "utf8").trim().split("\n").sort(),
+    ["/fallback 3", "/opened 120", "/stack 3"])
+})
+
+test("Qt switches from an evicted local thumbnail to the desktop hit and reloads it when the key changes", t => {
   const fx = fixture(t)
   const { home, cache } = fx
   for (const file of ["Model.js", "FileThumb.qml"]) symlinkSync(join(root, file), join(home, file))
   const thumbSource = readFileSync(join(root, "Spacedock.qml"), "utf8").match(/function thumbSource\(entry\) \{[\s\S]*?\n  \}/)[0]
+  mkdirSync(join(cache, "spacedock/thumbs"), { recursive: true })
+  writeFileSync(join(cache, "spacedock/thumbs", "a".repeat(32) + ".png"), png)
   mkdirSync(join(cache, "thumbnails/normal"), { recursive: true })
   const path = join(cache, "thumbnails/normal/fixture.png")
-  writeFileSync(path, "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR4nGNgYAAAAAMAAbitOmMAAAAASUVORK5CYII=", "base64")
+  writeFileSync(path, wide)
   writeFileSync(path + ".new", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAAAAAC86un7AAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64")
   const log = offscreen(t, fx, `import QtQuick
 import Quickshell
@@ -279,13 +396,20 @@ import "Model.js" as Model
 ShellRoot {
   id: root
   property string cacheDir: Quickshell.env("XDG_CACHE_HOME")
+  property string thumbDir: cacheDir + "/spacedock/thumbs/"
+  property var thumbs: ({ ["a".repeat(32)]: true })
   property int artRadius: 0
+  function kindIconSource() { return "" }
   ${thumbSource}
   FileThumb {
     id: thumb
     width: 128; height: 128
     dock: root
-    entry: ({ thumb: "normal/fixture.png", key: "a".repeat(32) })
+    entry: ({ key: "a".repeat(32) })
+  }
+  Process {
+    id: evict
+    onExited: thumb.entry = ({ thumb: "normal/fixture.png", key: "a".repeat(32) })
   }
   Process {
     id: swap
@@ -293,20 +417,22 @@ ShellRoot {
   }
   Timer {
     running: true; repeat: true; interval: 20
-    property bool replaced: false
+    property int step: 0
     onTriggered: {
       const image = thumb.children.find(child => child instanceof Image)
-      if (image.status !== Image.Ready) return
+      if (evict.running || swap.running || thumb.thumbFailed || image.status !== Image.Ready) return
       console.log("THUMB", image.paintedWidth, image.paintedHeight)
-      if (!replaced) {
-        replaced = true
+      if (step === 0) {
+        evict.exec(["rm", root.thumbDir + thumb.entry.key + ".png"])
+      } else if (step === 1) {
         const path = root.cacheDir + "/thumbnails/normal/fixture.png"
         swap.exec(["mv", path + ".new", path])
       } else if (thumb.entry.key[0] === "b") Qt.quit()
+      step++
     }
   }
 }`)
-  if (log) assert.match(log, /THUMB 128 64[\s\S]*THUMB 64 128/, log)
+  if (log) assert.match(log, /THUMB 128 128[\s\S]*THUMB 128 64[\s\S]*THUMB 64 128/, log)
 })
 
 test("Quickshell drops cancelled output and executes only the latest queued request", t => {
@@ -357,12 +483,7 @@ ShellRoot {
   if (log) assert.match(log, /QUEUE failed,first,latest/)
 })
 
-test("a busy stack opens at full size and refreshes the current subfolder after stale Quick Look", t => {
-  const fx = fixture(t)
-  const { env, home, dir } = fx
-  mkdirSync(join(dir, "sub"))
-  writeFileSync(join(dir, "sub/note.txt"), "old")
-  for (let i = 0; i < 30; i++) writeFileSync(join(dir, "file" + i), "")
+function popupComponents(home) {
   for (const file of ["Model.js", "FolderIcon.qml", "FolderListing.qml", "FolderPopup.qml",
     "QuickLook.qml", "FileThumb.qml", "SmoothIcon.qml"])
     writeFileSync(join(home, file), readFileSync(join(root, file)))
@@ -378,6 +499,22 @@ test("a busy stack opens at full size and refreshes the current subfolder after 
       property var popups: menu`,
     Util: "function alpha(c, a) { return c }"
   })) writeFileSync(join(home, "Commons", type + ".qml"), "pragma Singleton\nimport QtQuick\nQtObject { " + body + " }")
+}
+
+test("folder popups fit short and narrow displays and Quick Look tracks keyless metadata", t => {
+  const fx = fixture(t)
+  popupComponents(fx.home)
+  const log = offscreen(t, fx, readFileSync(join(root, "tests/folder-popup.qml"), "utf8"))
+  if (log) assert.match(log, /POPUP_OK/)
+})
+
+test("a busy stack opens at full size and refreshes the current subfolder after stale Quick Look", t => {
+  const fx = fixture(t)
+  const { env, home, dir } = fx
+  popupComponents(home)
+  mkdirSync(join(dir, "sub"))
+  writeFileSync(join(dir, "sub/note.txt"), "old")
+  for (let i = 0; i < 30; i++) writeFileSync(join(dir, "file" + i), "")
 
   mkdirSync(join(home, "scripts"))
   Object.assign(env, { FIXTURE: dir, LIST: list, READER: previews, WRAPPER: join(home, "reader.py") })
@@ -400,4 +537,260 @@ runpy.run_path(os.environ["READER"], run_name="__main__")
 `)
   const log = offscreen(t, fx, readFileSync(join(root, "tests/folders.qml"), "utf8"))
   if (log) assert.match(log, /FOLDER_OK/)
+})
+
+for (const deadline of ["soft", "hard"]) test(`${deadline} thumbnail deadlines advance past failures and resume only the current folder`, t => {
+  const fx = fixture(t)
+  const { dir, home, env } = fx
+  for (const file of ["Model.js", "FolderListing.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  const other = join(home, "other")
+  mkdirSync(other)
+  for (const name of ["bad.png", "leave.png", "obsolete.png"]) writeFileSync(join(dir, name), png)
+  for (const name of ["bad.png", "one.png", "two.png", "z.png"]) writeFileSync(join(other, name), png)
+  Object.assign(env, { FIXTURE: dir, READER: previews, WRAPPER: join(home, "batch.py") })
+  if (deadline === "hard") {
+    env.PATH = home + ":" + env.PATH
+    env.STALL = "1"
+    // Keep the worker's real timeout and signal handling, but shorten the wait.
+    writeFileSync(join(home, "timeout"), `#!/bin/bash
+if [[ $3 == 13 ]]; then shift 3; exec /usr/bin/timeout -k 0.3 0.4 "$@"; fi
+exec /usr/bin/timeout "$@"
+`, { mode: 0o700 })
+  }
+  // Give the real batch loop a zero-second budget. Each run must attempt
+  // exactly one entry, even when the decoder reports no successful key.
+  writeFileSync(env.WRAPPER, `import os, runpy, sys
+batch = runpy.run_path(os.environ["READER"])["preview_batch"]
+def decode(folder, name, key, kind, look):
+    with open("attempts", "a") as log:
+        print(name, file=log)
+    if name == "bad.png" and os.getenv("STALL"):
+        import time
+        time.sleep(20)
+    if name != "bad.png":
+        print(key, flush=True)
+batch.__globals__["preview"] = decode
+batch(sys.argv[2], sys.argv[3:], False, seconds=0)
+`)
+  const thumbCommand = readFileSync(join(root, "Spacedock.qml"), "utf8").match(/function thumbCommand\(folder, entries\) \{[\s\S]*?\n  \}/)[0]
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+import "Model.js" as Model
+ShellRoot {
+  id: root
+  property bool fsWatchOk: true
+  property var thumbs: ({})
+  property string previewScript: Quickshell.env("WRAPPER")
+  signal folderDirty(string dir)
+  ${thumbCommand}
+  function thumbReady(key) {
+    thumbs[key] = true
+    const name = listing.entries.find(e => e.key === key).name
+    console.log("READY", name)
+    if (name === "leave.png") listing.path = Quickshell.env("HOME") + "/other"
+    if (name === "z.png") Qt.quit()
+  }
+  FolderListing {
+    id: listing
+    dock: root
+    path: Quickshell.env("FIXTURE")
+    sort: "name"
+    limit: 120
+  }
+}`)
+  if (!log) return
+  assert.deepEqual(readFileSync(join(home, "attempts"), "utf8").trim().split("\n"),
+    ["bad.png", "leave.png", "bad.png", "one.png", "two.png", "z.png"])
+  assert.match(log, /READY leave\.png[\s\S]*READY one\.png[\s\S]*READY two\.png[\s\S]*READY z\.png/)
+})
+
+test("watch replacement keeps state events flowing until the new watches are confirmed", t => {
+  if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
+  const fx = fixture(t)
+  const { home, dir, env } = fx
+  env.FIXTURE = dir
+  env.PATH = home + ":" + env.PATH
+  symlinkSync(join(root, "FolderWatch.qml"), join(home, "FolderWatch.qml"))
+  symlinkSync(join(root, "scripts"), join(home, "scripts"))
+  // Delay the second installation beyond the old fixed health interval.
+  writeFileSync(join(home, "inotifywait"), `#!/bin/bash
+for path; do
+  [[ $path == "$FIXTURE" ]] || continue
+  sleep 0.9
+  echo updated > "$HOME/state/background"
+  sleep 0.2
+done
+exec /usr/bin/inotifywait "$@"
+`, { mode: 0o700 })
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+ShellRoot {
+  FolderWatch {
+    property bool received: false
+    stateDir: Quickshell.env("HOME") + "/state"
+    layoutDir: ""
+    directories: [stateDir]
+    onChanged: function(path) {
+      if (path === stateDir + "/background" && !ready) received = true
+    }
+    onInstalled: function(dir) {
+      if (dir === stateDir) directories = [stateDir, Quickshell.env("FIXTURE")]
+      else {
+        console.log("HANDOVER", received, ready)
+        Qt.quit()
+      }
+    }
+  }
+}`)
+  if (log) assert.match(log, /HANDOVER true true/, log)
+})
+
+test("folder edits preserve __proto__ as data through a settings save and reload", t => {
+  const fx = fixture(t)
+  const { home } = fx
+  const path = join(home, ".config/omarchy/spacedock.json")
+  mkdirSync(join(home, ".config/omarchy"), { recursive: true })
+  const raw = JSON.parse('{"folders":[{"path":"/fixture","__proto__":{"custom":true},"sort":"added"}]}')
+  writeFileSync(path, JSON.stringify(raw))
+  const expected = { ...raw.folders[0], sort: "name" }
+  assert.deepEqual(M.editFolder(raw, 0, { sort: "name" }), [expected])
+  for (const file of ["Model.js", "ConfigStore.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+import "Model.js" as Model
+ShellRoot {
+  ConfigStore {
+    onLoadedChanged: if (loaded) {
+      change({ folders: Model.editFolder(value, 0, { sort: "name" }) }, () => Qt.quit())
+    }
+  }
+}`)
+  if (log) assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).folders, [expected])
+})
+
+test("one watch follows parent replacements and retargeted links and refreshes both aliases", t => {
+  if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
+  const fx = fixture(t)
+  const { home, dir, env } = fx
+  env.FIXTURE = dir
+  for (const file of ["Model.js", "FolderListing.qml", "FolderWatch.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  mkdirSync(join(dir, "parent/sub"), { recursive: true })
+  mkdirSync(join(dir, "other"))
+  writeFileSync(join(dir, "parent/sub/first"), "")
+  writeFileSync(join(dir, "other/new"), "")
+  symlinkSync("parent/sub", join(dir, "link"))
+  symlinkSync("link", join(dir, "alias"))
+  const log = offscreen(t, fx, readFileSync(join(root, "tests/folder-watch.qml"), "utf8"))
+  if (log) assert.match(log, /ALIAS_OK/)
+})
+
+test("restarting a lost watch reconciles launcher and layout edits made only during the gap", t => {
+  if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
+  const fx = fixture(t)
+  const { home, env } = fx
+  if (spawnSync("/usr/bin/python3", ["-I", "-c", "from gi.repository import GioUnix"], { env }).status !== 0)
+    return t.skip("requires python-gobject")
+  for (const file of ["AppCatalog.qml", "AppResolver.js", "FolderWatch.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  Object.assign(env, { PATH: home + ":" + env.PATH, XDG_DATA_HOME: join(home, "data"),
+    XDG_DATA_DIRS: join(home, "system"), GIO_USE_VFS: "local" })
+  for (const path of ["data/applications", "system/applications", "layouts"]) mkdirSync(join(home, path), { recursive: true })
+  const entry = icon => "[Desktop Entry]\nType=Application\nName=Fixture\nExec=/usr/bin/true\nIcon=" + icon + "\n"
+  writeFileSync(join(home, "data/applications/Fixture.desktop"), entry("before"))
+  writeFileSync(join(home, "edited"), entry("missed"))
+  writeFileSync(join(home, "layouts/1"), "before")
+  writeFileSync(join(home, "inotifywait"), `#!/bin/bash
+if mkdir "$HOME/once" 2>/dev/null; then exec timeout 0.9 /usr/bin/inotifywait "$@"; fi
+exec /usr/bin/inotifywait "$@"
+`, { mode: 0o700 })
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+import Quickshell.Io
+ShellRoot {
+  id: root
+  property bool started: false
+  property bool edited: false
+  AppCatalog { id: catalog; onWatchInvalidated: watch.restart() }
+  Process {
+    id: writer
+    command: ["bash", "-ec", "cp edited data/applications/Fixture.desktop; echo missed > layouts/1"]
+    onExited: function(code) { root.edited = code === 0 && !watch.ready }
+  }
+  Process {
+    id: layout
+    command: ["cat", "layouts/1"]
+    stdout: StdioCollector { id: result; waitForEnd: true }
+  }
+  FolderWatch {
+    id: watch
+    stateDir: Quickshell.env("HOME") + "/state"
+    layoutDir: Quickshell.env("HOME") + "/layouts"
+    directories: [stateDir, layoutDir].concat(catalog.watchDirectories)
+    onReadyChanged: {
+      if (ready) Qt.callLater(catalog.watchReady)
+      else if (root.started && !root.edited) writer.running = true
+    }
+    onChanged: function(full) { catalog.changed(full) }
+    onInstalled: function(dir, replaced) {
+      if (!replaced) return
+      if (dir === layoutDir) layout.running = true
+      if (catalog.directories.includes(dir)) catalog.replaced[dir] = true
+    }
+  }
+  Timer {
+    running: true
+    repeat: true
+    interval: 30
+    onTriggered: {
+      if (!watch.ready) return
+      const icon = catalog.entry("Fixture")?.icon
+      if (icon === "before") root.started = true
+      if (root.edited && icon === "missed" && result.text.trim() === "missed") {
+        console.log("OUTAGE_OK")
+        Qt.quit()
+      }
+    }
+  }
+}`)
+  if (log) assert.match(log, /OUTAGE_OK/)
+})
+
+test("the observer verifies link targets again before announcing readiness", t => {
+  if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
+  const fx = fixture(t)
+  const { home, env } = fx
+  env.PATH = home + ":" + env.PATH
+  for (const file of ["FolderWatch.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  mkdirSync(join(home, "old"))
+  mkdirSync(join(home, "new"))
+  symlinkSync("old", join(home, "alias"))
+  // Change the alias after resolving its target, before inotify can see the rename.
+  writeFileSync(join(home, "inotifywait"), `#!/bin/bash
+if mkdir "$HOME/once" 2>/dev/null; then ln -sfn new "$HOME/alias"; fi
+exec /usr/bin/inotifywait "$@"
+`, { mode: 0o700 })
+  const log = offscreen(t, fx, `import QtQuick
+import Quickshell
+import Quickshell.Io
+ShellRoot {
+  Process { id: writer; command: ["touch", "new/created"] }
+  FolderWatch {
+    property string aliasPath: Quickshell.env("HOME") + "/alias"
+    stateDir: Quickshell.env("HOME") + "/state"
+    layoutDir: ""
+    directories: [stateDir, aliasPath]
+    onReadyChanged: if (ready) writer.running = true
+    onChanged: function(full) {
+      if (ready && full === aliasPath + "/created") {
+        console.log("VERIFIED")
+        Qt.quit()
+      }
+    }
+  }
+}`)
+  if (log) assert.match(log, /VERIFIED/)
 })

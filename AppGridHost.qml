@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "AppGridSearch.js" as GridSearch
 import "Model.js" as Model
 
 // The apps button's launcher: Omarchy's own app grid, the one its dock opens,
@@ -11,6 +12,7 @@ Item {
   id: host
 
   required property var dock
+  property var catalog: null
   property string omarchyPath: ""
   readonly property string gridPath: (omarchyPath || "/usr/share/omarchy") + "/shell/plugins/dock/AppGrid.qml"
   // The shell hands plugins no app library: Omarchy's own is loaded here for
@@ -29,13 +31,13 @@ Item {
     host.wanted = true
   }
 
-  // What Omarchy's AppGrid calls on its dock.
+  // AppGrid passes desktop ids, not filenames. A trailing ".desktop" can
+  // be part of the id (org.telegram.desktop.desktop on disk).
   QtObject {
     id: gridDock
-    function launchEntry(entry) { if (entry) host.dock.launch(host.key(entry.id)) }
-    function isPinned(key) { return host.dock.pinnedAt(host.key(key)) !== "" }
+    function launchEntry(entry) { if (entry) host.dock.launch(entry.id) }
+    function isPinned(key) { return host.dock.pinnedAt(key) !== "" }
     function setPinned(key, pinned) {
-      key = host.key(key)
       var d = host.dock
       if (!pinned) d.pin(key, "")
       else if (d.pinnedAt(key) === "") d.pin(key, d.config.shelf ? Model.SHELF : String(Math.max(1, d.activeWs)))
@@ -43,10 +45,8 @@ Item {
     // An app dragged out of the grid is pinned where it is dropped on a dock.
     function moveExternalDrag(screen, x, y) { host.dock.gridDragMove(screen, x, y) }
     function endExternalDrag() { host.dock.gridDragEnd() }
-    function dropExternalDrag(screen, x, y, key) { host.dock.dropFromGrid(screen, x, y, host.key(key)) }
+    function dropExternalDrag(screen, x, y, key) { host.dock.dropFromGrid(screen, x, y, key) }
   }
-
-  function key(id) { return String(id || "").replace(/\.desktop$/, "") }
 
   function loadFailed(what) {
     console.warn("[spacedock] Omarchy's " + what + " did not load; the apps button opens the menu")
@@ -56,7 +56,54 @@ Item {
   }
 
   readonly property bool useOwnLibrary: !(host.dock && host.dock.shell && host.dock.shell.appLibrary)
-  readonly property var library: useOwnLibrary && libraryLoader.status === Loader.Ready ? libraryLoader.item : null
+  readonly property var sourceLibrary: useOwnLibrary ? libraryLoader.item : host.dock.shell.appLibrary
+  readonly property var library: sourceLibrary && catalog ? gridLibrary : sourceLibrary
+
+  // AppLibrary normally searches Quickshell's snapshot. Give the same
+  // Omarchy search function the dock's edits before it filters and ranks.
+  QtObject {
+    id: gridLibrary
+    signal appsChanged()
+    signal removalNeedsTerminal()
+    function sortedEntries(query) {
+      const source = host.sourceLibrary
+      const edits = host.catalog.edits
+      if (!Object.keys(edits).length) return source.sortedEntries(query)
+      const rows = GridSearch.search(host.libraryPath, source, edits, query)
+      // AppGrid passes only the icon to iconSource. Version explicit file
+      // URLs on the grid's copy, leaving theme lookups and the dock alone.
+      for (const row of rows) {
+        const entry = row.entry
+        if (!entry.revision || !entry.icon) continue
+        const icon = entry.icon.startsWith("/") ? Model.fileUrl(entry.icon) : entry.icon
+        if (icon.startsWith("file://"))
+          row.entry = Object.assign({}, entry, { icon: icon + (icon.includes("?") ? "&" : "?") + "entry=" + entry.revision })
+      }
+      return rows
+    }
+    function entryName(entry) { return host.sourceLibrary.entryName(entry) }
+    function iconSource(icon) { return host.sourceLibrary.iconSource(icon) }
+    function version(entry) { return host.sourceLibrary.version ? host.sourceLibrary.version(entry) : "" }
+    function refreshVersions() { if (host.sourceLibrary.refreshVersions) host.sourceLibrary.refreshVersions() }
+    function refreshIcons() { if (host.sourceLibrary.refreshIcons) host.sourceLibrary.refreshIcons() }
+    function launch(id, name) { host.sourceLibrary.launch(id, name) }
+    // Omarchy's remover accepts a filename and only adds a missing suffix.
+    function remove(id, name) { if (id) host.sourceLibrary.remove(id + ".desktop", name) }
+  }
+  Connections {
+    target: host.sourceLibrary
+    ignoreUnknownSignals: true
+    function onAppsChanged() { gridLibrary.appsChanged() }
+    function onRemovalNeedsTerminal() { gridLibrary.removalNeedsTerminal() }
+  }
+  Connections {
+    target: host.catalog
+    function onEntriesUpdated() {
+      gridLibrary.appsChanged()
+      if (host.sourceLibrary && host.sourceLibrary.refreshDesktopEntries)
+        host.sourceLibrary.refreshDesktopEntries()
+    }
+  }
 
   Loader {
     id: libraryLoader

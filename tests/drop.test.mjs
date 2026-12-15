@@ -20,6 +20,17 @@ function fixture(t) {
   return { dir, dest }
 }
 
+function desktopEnv(dir) {
+  const system = join(dir, "system")
+  mkdirSync(system)
+  symlinkSync("/usr/share/mime", join(system, "mime"))
+  return {
+    HOME: dir, TMPDIR: dir, PATH: "/usr/bin", LANG: "C.UTF-8", XDG_RUNTIME_DIR: dir,
+    XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir, XDG_DATA_HOME: dir, XDG_DATA_DIRS: system,
+    GIO_USE_VFS: "local", DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus")
+  }
+}
+
 test("GIO checks every path, inherited and wildcard types, using the current desktop file", async t => {
   const python = "/usr/bin/python3"
   if (spawnSync(python, ["-c", "from gi.repository import Gio, GioUnix"]).status !== 0)
@@ -28,10 +39,7 @@ test("GIO checks every path, inherited and wildcard types, using the current des
   const apps = join(dir, "applications")
   mkdirSync(apps)
   const entry = "org.spacedock.DropTest.desktop"
-  const env = {
-    HOME: dir, PATH: "/usr/bin", XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir,
-    XDG_DATA_HOME: dir, XDG_DATA_DIRS: "/usr/share", GIO_USE_VFS: "local"
-  }
+  const env = desktopEnv(dir)
   function declare(types) {
     writeFileSync(join(apps, entry), [
       "[Desktop Entry]", "Type=Application", "Name=DropTest", "Exec=/usr/bin/false %F",
@@ -75,6 +83,52 @@ test("GIO checks every path, inherited and wildcard types, using the current des
   assert.equal(probe(entry, py), 1)
   declare("")
   assert.equal(probe(entry, txt), 1)
+})
+
+test("multi-file drops require a list field at hover and launch and start one GIO opener", async t => {
+  const python = "/usr/bin/python3"
+  const { dir } = fixture(t)
+  const env = desktopEnv(dir)
+  if (spawnSync(python, ["-I", "-c", "from gi.repository import Gio, GioUnix"], { env }).status !== 0)
+    return t.skip("requires python-gobject")
+  const entry = "org.spacedock.Batch.desktop"
+  mkdirSync(join(dir, "applications"))
+  const fake = join(dir, "fake-opener")
+  writeFileSync(fake, [
+    "#!/usr/bin/python3 -I", "import json, os, sys",
+    "with open(os.environ['HOME'] + '/opened', 'a') as f: print(json.dumps(sys.argv[1:]), file=f)"
+  ].join("\n"), { mode: 0o700 })
+  const paths = ["first", "second item", "third"].map(name => {
+    const path = join(dir, name + ".txt")
+    writeFileSync(path, "notes")
+    return path
+  })
+  function run(files, stamp = "") {
+    const input = JSON.stringify([entry, files]) + "\n" + stamp + (stamp ? "open\n" : "")
+    return spawnSync(python, ["-I", check, ...(stamp ? ["--launch"] : [])],
+      { input, env, cwd: dir, timeout: 5000, encoding: "utf8" })
+  }
+  for (const field of ["%f", "%u", "", "%%F", "--open=%F", "%f %F",
+    '"%F"', '"%U"', "'%F'", '""%U', '%F""', '"prefix %F suffix"', "%F", "%U"]) {
+    writeFileSync(join(dir, "applications", entry), [
+      "[Desktop Entry]", "Type=Application", "Name=Batch", 'Exec="' + fake + '" ' + field,
+      "MimeType=text/plain;", ""
+    ].join("\n"))
+    const single = run(paths.slice(0, 1))
+    assert.equal(single.status, 0, field + single.stderr)
+    const batch = field === "%F" || field === "%U"
+    assert.equal(run(paths).status, batch ? 0 : 1, field)
+    // Even a valid stamp from a single-file probe cannot bypass the limit.
+    const launch = run(paths, single.stdout)
+    assert.equal(launch.status, batch ? 0 : 1, field + launch.stderr)
+    assert.equal(launch.stdout, batch ? "spacedock-ready\n" : "", field)
+    if (!batch) continue
+    const opened = join(dir, "opened")
+    const deadline = Date.now() + 2000
+    while (!readdirSync(dir).includes("opened") && Date.now() < deadline) await delay(20)
+    assert.deepEqual(JSON.parse(readFileSync(opened, "utf8")), paths)
+    rmSync(opened)
+  }
 })
 
 test("folder drops never clobber files, merge directories or follow a destination link", t => {
@@ -124,10 +178,7 @@ test("failed copies publish no partial folder and leave no staging files", t => 
 function dropShell(t) {
   const { dir } = fixture(t)
   const env = {
-    PATH: dir + ":/usr/bin", LANG: "C.UTF-8", HOME: dir, TMPDIR: dir, XDG_RUNTIME_DIR: dir,
-    XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir, XDG_DATA_HOME: dir, XDG_DATA_DIRS: "/usr/share",
-    QT_QPA_PLATFORM: "offscreen", QS_NO_CRASH_HANDLER: "1", GIO_USE_VFS: "local",
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus")
+    ...desktopEnv(dir), PATH: dir + ":/usr/bin", QT_QPA_PLATFORM: "offscreen", QS_NO_CRASH_HANDLER: "1"
   }
   if (spawnSync("quickshell", ["--version"], { env }).error?.code === "ENOENT") {
     t.skip("requires Quickshell")

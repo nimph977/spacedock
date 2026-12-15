@@ -39,7 +39,9 @@ test("QML passes dynamic arguments as data and never builds code at runtime", ()
   }
 })
 
-test("failed icon rendering and symlinks leave the dock cache intact", t => {
+const svg = fill => '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="' + fill + '"/></svg>'
+
+test("failed icon rendering, broken SVGs and symlinks leave the dock cache intact", t => {
   const dir = mkdtempSync(join(tmpdir(), "sd-icons-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const src = join(dir, "icons/test")
@@ -51,16 +53,21 @@ test("failed icon rendering and symlinks leave the dock cache intact", t => {
       cwd: root, env: { HOME: dir, XDG_CACHE_HOME: dir, OMARCHY_PATH: dir, PATH: dir + ":/usr/bin" }
     }).status
   }
-  for (const data of ["first", "updated"]) {
+  for (const data of [svg("red"), svg("blue")]) {
     writeFileSync(join(src, "ok.svg"), data)
     assert.equal(render("test"), 0)
     assert.equal(readFileSync(join(cache, "test/ok.svg"), "utf8"), data)
+  }
+  for (const broken of ["", "<svg>", "<svg/>", "<html/>", "invalid"]) {
+    writeFileSync(join(src, "ok.svg"), broken)
+    assert.equal(render("test"), 1)
+    assert.equal(readFileSync(join(cache, "test/ok.svg"), "utf8"), svg("blue"))
   }
   writeFileSync(join(src, "ok.svg.tpl"), "unrendered")
   assert.equal(render("test"), 1)
   symlinkSync(join(cache, "test"), join(cache, "link"))
   assert.equal(render("link"), 1)
-  assert.equal(readFileSync(join(cache, "test/ok.svg"), "utf8"), "updated")
+  assert.equal(readFileSync(join(cache, "test/ok.svg"), "utf8"), svg("blue"))
   assert.deepEqual(readdirSync(cache).sort(), ["link", "test"])
 })
 
@@ -75,7 +82,7 @@ test("Papercraft darkens stock Spotify waves only in the dock, respecting user i
   writeFileSync(join(dir, "omarchy-theme-set-templates"), `#!/bin/bash
 for path in "$4"/*.svg.tpl; do name=\${path##*/}; cp "$path" "$3/\${name%.tpl}"; done
 `, { mode: 0o700 })
-  const paper = '<g fill="{{ icon_paper }}"/>'
+  const paper = svg("{{ icon_paper }}")
   for (const name of ["spotify-client", "omarchy-spotify", "other"])
     writeFileSync(join(src, name + ".svg.tpl"), paper)
   function render(set) {
@@ -88,12 +95,55 @@ for path in "$4"/*.svg.tpl; do name=\${path##*/}; cp "$path" "$3/\${name%.tpl}";
   for (const set of ["papercraft", "own"]) {
     const svg = render(set)
     for (const name of ["spotify-client", "omarchy-spotify"]) {
-      assert.equal(svg(name), '<g fill="#121212"/>')
+      assert.equal(svg(name), paper.replace("{{ icon_paper }}", "#121212"))
       assert.equal(readFileSync(join(src, name + ".svg.tpl"), "utf8"), paper)
     }
     if (set === "papercraft") assert.equal(svg("other"), paper)
   }
-  writeFileSync(join(user, "spotify-client.svg"), "custom")
-  assert.equal(render("papercraft")("spotify-client"), "custom")
+  writeFileSync(join(user, "spotify-client.svg"), svg("green"))
+  assert.equal(render("papercraft")("spotify-client"), svg("green"))
   assert.throws(() => render("own")("spotify-client"), {code: "ENOENT"})
+})
+
+test("an image decode error keeps the front buffer until a valid icon arrives", t => {
+  const dir = mkdtempSync(join(tmpdir(), "sd-icon-swap-"))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  writeFileSync(join(dir, "SmoothIcon.qml"), readFileSync(new URL("SmoothIcon.qml", root)))
+  writeFileSync(join(dir, "one.svg"), svg("red"))
+  writeFileSync(join(dir, "two.svg"), svg("blue"))
+  writeFileSync(join(dir, "bad.svg"), "<svg/>")
+  writeFileSync(join(dir, "test.qml"), `
+import QtQuick
+SmoothIcon {
+  id: icon
+  width: 32
+  height: 32
+  source: "one.svg"
+  property int step: 0
+  Timer {
+    running: true
+    repeat: true
+    interval: 10
+    onTriggered: {
+      var front = icon.children[icon.frontA ? 0 : 1]
+      var back = icon.children[icon.frontA ? 1 : 0]
+      if (icon.step === 0 && front.status === Image.Ready) {
+        icon.step = 1
+        icon.source = "bad.svg"
+      } else if (icon.step === 1 && (front.status === Image.Error || back.status === Image.Error)) {
+        if (front.status !== Image.Ready || !front.source.toString().endsWith("one.svg")) return Qt.exit(2)
+        icon.step = 2
+        icon.source = "two.svg"
+      } else if (icon.step === 2 && front.status === Image.Ready && front.source.toString().endsWith("two.svg")) {
+        icon.source = ""
+        if (String(front.source) || String(back.source)) return Qt.exit(3)
+        Qt.exit(0)
+      }
+    }
+  }
+}`)
+  const result = spawnSync("/usr/bin/qml6", ["test.qml"], {
+    cwd: dir, timeout: 5000, env: { HOME: dir, XDG_RUNTIME_DIR: dir, QT_QPA_PLATFORM: "offscreen" }
+  })
+  assert.equal(result.status, 0, String(result.stderr))
 })

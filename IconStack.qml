@@ -28,13 +28,19 @@ Item {
     delegate: SmoothIcon {
       required property int index
       readonly property var entry: stack.items[index]
+      readonly property string ownerKey: entry ? entry.key : ""
       x: index * stack.step
       y: Math.round((stack.height - stack.small) / 2) - index * 2 - stack.lift
       z: 3 - index
       width: stack.small
       height: stack.small
       sourceSize: Qt.size(stack.small * 2, stack.small * 2)
-      source: entry ? stack.dockWindow.dock.iconFor(entry.key) : ""
+      // Reusing a position must clear the previous app's buffer. Keep the
+      // binding live for theme changes and other refreshes of the same app.
+      onOwnerKeyChanged: {
+        source = ""
+        if (ownerKey) source = Qt.binding(function() { return stack.dockWindow.dock.iconFor(ownerKey) })
+      }
       opacity: (stack.running ? 1 : 0.45) * (1 - index * 0.18)
     }
   }

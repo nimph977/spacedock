@@ -13,7 +13,7 @@ ShellRoot {
     id: job
     AppDrop {
       id: drop
-      appsRevision: 1
+      appRevision: 1
       activeWs: 1
       goTo: function(ws) {
         harness.workspaces.push(ws)
@@ -70,7 +70,7 @@ ShellRoot {
     submit(probe("changed", 4))
     var stale = probe("stale", 8)
     submit(stale)
-    stale.appsRevision++
+    stale.appRevision++
     var shelf = probe("shelf", -1)
     shelf.exited.connect(function() {
       if (!shelf.accepted || shelf.submit("other", files, -1) || shelf.submit("shelf", files, 7)

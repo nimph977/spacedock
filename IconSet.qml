@@ -74,7 +74,6 @@ QtObject {
   }
 
   property bool ready: false
-  property bool hasIconSet: false
   onIconSetChanged: if (ready) redraw()
   Component.onCompleted: {
     ready = true

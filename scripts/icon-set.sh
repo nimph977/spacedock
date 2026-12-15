@@ -90,6 +90,31 @@ if [[ $SET != original ]]; then
     name=${icon##*/}
     [[ -s "$stage/${name%.tpl}" ]] || exit 1
   done
+  # Validate the staged set before exchanging the cache.
+  # Feeding bytes to librsvg gives the document no external base URI.
+  /usr/bin/python3 -I - "$stage" "${BASH_SOURCE[0]%/*}/check-icons.qml" <<'PY' || exit 1
+from pathlib import Path
+import os
+import sys
+import gi
+gi.require_version("Rsvg", "2.0")
+from gi.repository import GLib, Rsvg
+
+try:
+    urls = []
+    for icon in Path(sys.argv[1]).absolute().glob("*.svg"):
+        if icon.is_symlink() or not icon.is_file():
+            sys.exit(1)
+        Rsvg.Handle.new_from_data(icon.read_bytes())
+        urls.append(icon.as_uri())
+    # An empty document can be valid to librsvg and unreadable to Qt.
+    # Run the same Image decoder as the live dock without opening a window.
+    if urls:
+        os.execve("/usr/bin/qml6", ["qml6", sys.argv[2], "--", "--icons", *urls],
+                  dict(os.environ, QT_QPA_PLATFORM="offscreen", QML_DISABLE_DISK_CACHE="1"))
+except (GLib.Error, OSError):
+    sys.exit(1)
+PY
 fi
 
 # Publish in one rename. After an exchange the trap removes the previous set.

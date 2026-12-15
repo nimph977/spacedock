@@ -19,7 +19,7 @@ Item {
 
   // The shell's app library when it hands one over, else Omarchy's own
   // loaded by the grid host.
-  readonly property var appLibrary: shell && shell.appLibrary ? shell.appLibrary : appGrid.library
+  readonly property var appLibrary: appGrid.library
   readonly property string version: manifest && manifest.version ? manifest.version : ""
 
   readonly property var config: Model.normalizeConfig(settings.value)
@@ -52,10 +52,10 @@ Item {
 
   AppCatalog {
     id: appCatalog
+    onWatchInvalidated: fsWatch.restart()
     onEntriesUpdated: if (root.appLibrary && typeof root.appLibrary.refreshIcons === "function")
       root.appLibrary.refreshIcons()
   }
-  readonly property int appsRevision: appCatalog.revision
   readonly property var windowKey: appCatalog.windowKey
 
   // Keep hidden windows as process boundaries even on a scratchpad.
@@ -284,8 +284,7 @@ Item {
   Component.onCompleted: {
     blurDebounce.restart()
     backdropRead.restart()
-    fsWatchRestart.restart()
-    if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
+    if (root.wantT3) t3Read.restart()
     if (root.procScanArgs) procScanSoon.restart()
     if (root.config.tailnet) root.refreshTailnet()
   }
@@ -325,7 +324,11 @@ Item {
   signal folderDirty(string dir)
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/current"
   property bool backdropAgain: false
-  property bool fsWatchOk: false
+  readonly property bool fsWatchOk: fsWatch.ready && !fsWatch.missing.includes(stateDir)
+  readonly property var unwatchedDirs: fsWatch.missing
+  function watchRestoredFolder(dir) {
+    if (fsWatch.ready && fsWatch.missing.includes(dir)) fsWatch.restart(dir)
+  }
   readonly property var openFolderDirs: {
     const dirs = Object.create(null)
     for (const name in root.dockWindows) {
@@ -350,11 +353,9 @@ Item {
       if (list[i].display === "stack") add(root.expandPath(list[i].path))
     }
     root.openFolderDirs.forEach(add)
-    appCatalog.directories.forEach(add)
+    appCatalog.watchDirectories.forEach(add)
     return out
   }
-  readonly property string watchSignature: JSON.stringify(watchedDirs)
-  onWatchSignatureChanged: fsWatchRestart.restart()
 
   function sampleBackdrop() {
     if (backdropProc.running) { root.backdropAgain = true; return }
@@ -379,53 +380,38 @@ Item {
     }
     onExited: if (root.backdropAgain) { root.backdropAgain = false; root.sampleBackdrop() }
   }
-  Timer {
-    id: fsWatchRestart
-    interval: 150
-    onTriggered: {
-      fsWatch.submit(["bash", "-c",
-        "mkdir -p \"$1\"; [ -n \"$2\" ] && mkdir -p \"$2\"; shift 2; "
-        + "dirs=(); for d in \"$@\"; do [ -d \"$d\" ] && dirs+=(\"$d\"); done; "
-        + "[ ${#dirs[@]} -gt 0 ] || exit 1; "
-        + "exec inotifywait -m -q -e create,delete,moved_to,moved_from,close_write --no-newline --format '%w%f%0' -- \"${dirs[@]}\"",
-        "bash", root.stateDir, root.config.layoutIcons ? root.layoutDir : ""].concat(root.watchedDirs))
-    }
-  }
-  Timer {
-    id: fsWatchHealth
-    interval: 800
-    onTriggered: {
-      if (!fsWatch.running || !fsWatch.current || fsWatchRestart.running) return
-      root.fsWatchOk = true
-      // A file can change between the first scan and installing the watch.
-      // Reconcile visible levels once after startup, never poll idle stacks.
-      root.openFolderDirs.forEach(function(dir) { root.folderDirty(dir) })
-    }
-  }
-  LatestProcess {
+  FolderWatch {
     id: fsWatch
-    onStarted: fsWatchHealth.restart()
-    onDone: {
-      fsWatchHealth.stop()
-      root.fsWatchOk = false
-    }
-    stdout: SplitParser {
-      splitMarker: "\u0000"
-      onRead: function(line) {
-        var full = String(line || "")
-        if (!full) return
-        appCatalog.changed(full)
-        if (full.indexOf(root.stateDir + "/") === 0) {
-          const name = full.slice(root.stateDir.length + 1)
-          if (name === "background") backdropRead.restart()
-          else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
-          else if (name === "icons.revision") iconSet.notifyRevision()
-        } else if (root.config.layoutIcons && full.indexOf(root.layoutDir + "/") === 0) {
-          layoutRead.restart()
-        }
-        var slash = full.lastIndexOf("/")
-        if (slash >= 0) root.folderDirty(full.slice(0, slash) || "/")
+    directories: root.watchedDirs
+    // Let onInstalled collect all directories from this watch first.
+    onReadyChanged: if (ready) Qt.callLater(appCatalog.watchReady)
+    stateDir: root.stateDir
+    layoutDir: root.config.layoutIcons ? root.layoutDir : ""
+    onInstalled: function(dir, replaced) {
+      root.folderDirty(dir)
+      if (!replaced) return
+      if (dir === root.stateDir) {
+        themeColorsFile.reload()
+        backdropRead.restart()
+        iconSet.notifyRevision()
       }
+      if (dir === root.layoutDir && root.config.layoutIcons) layoutRead.restart()
+      // MOVE_SELF can arrive even without an event from the XDG parent.
+      // Reconcile those apps once, without restarting the new watch.
+      if (appCatalog.directories.includes(dir)) appCatalog.replaced[dir] = true
+    }
+    onChanged: function(full) {
+      appCatalog.changed(full)
+      if (full.indexOf(root.stateDir + "/") === 0) {
+        const name = full.slice(root.stateDir.length + 1)
+        if (name === "background") backdropRead.restart()
+        else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
+        else if (name === "icons.revision") iconSet.notifyRevision()
+      } else if (root.config.layoutIcons && full.indexOf(root.layoutDir + "/") === 0) {
+        layoutRead.restart()
+      }
+      var slash = full.lastIndexOf("/")
+      if (slash >= 0) root.folderDirty(full.slice(0, slash) || "/")
     }
   }
   Connections {
@@ -438,7 +424,7 @@ Item {
       backdropRead.restart()
     }
   }
-  // Fallback poll only if inotifywait is unavailable.
+  // Fall back to polling until inotifywait confirms the state watch.
   Timer {
     interval: 60000
     running: !root.fsWatchOk && root.displayAwake
@@ -708,13 +694,16 @@ Item {
   function launch(key) {
     var e = root.entry(key)
     if (!e) return
-    // AppLibrary reads terminal commands from Quickshell's original entry.
+    // Both sources supply the no-file argv. Pass it straight to the TUI
+    // launcher, even when AppLibrary still has the old command.
+    if (e.runInTerminal && e.command.length) {
+      Util.execArgv(["omarchy-launch-tui"].concat(Array.from(e.command)))
+      return
+    }
     var original = DesktopEntries.byId(key)
-    if (e.revision && (e.runInTerminal || (original && original.runInTerminal) || !root.appLibrary)) {
-      var command = e.command.filter(function(word) { return !/^%[a-zA-Z]$/.test(word) })
-      if (e.runInTerminal && command.length) Quickshell.execDetached(["omarchy-launch-tui"].concat(command))
-      else Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", e.id + ".desktop"])
-    } else if (root.appLibrary) root.appLibrary.launch(e.id, e.name)
+    if (e.revision && (!original || original.runInTerminal || !root.appLibrary))
+      Util.execArgv(["uwsm-app", "--", "gtk-launch", "--", e.id + ".desktop"])
+    else if (root.appLibrary) root.appLibrary.launch(e.id, e.name)
     else e.execute()
   }
 
@@ -837,6 +826,7 @@ Item {
   AppGridHost {
     id: appGrid
     dock: root
+    catalog: appCatalog
     omarchyPath: root.omarchyPath
   }
 
@@ -1032,8 +1022,10 @@ Item {
 
   // The scanner only supplies a desktop thumbnail after checking its metadata.
   function thumbSource(entry) {
+    // A verified desktop hit supersedes an in-session local hit that may have been evicted.
     if (entry.thumb && entry.thumb !== "local") return Model.fileUrl(root.cacheDir + "/thumbnails/" + entry.thumb) + "?v=" + entry.key
-    return entry.key && (entry.thumb === "local" || root.thumbs[entry.key]) ? Model.fileUrl(root.thumbDir + entry.key + ".png") : ""
+    if (entry.key && (entry.thumb === "local" || root.thumbs[entry.key])) return Model.fileUrl(root.thumbDir + entry.key + ".png")
+    return ""
   }
 
   // For a drag's picture.
@@ -1051,7 +1043,7 @@ Item {
   Component {
     id: dropProbe
     AppDrop {
-      appsRevision: root.appsRevision
+      appRevision: appCatalog.entryRevision(appId)
       activeWs: root.activeWs
       goTo: function(ws) { return root.goTo(ws) }
       onFinished: function(ok) {

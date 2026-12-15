@@ -16,6 +16,7 @@ Item {
   property var previous: null
   readonly property var entries: result ? result.items : []
   readonly property string directory: path.replace(/\/+$/, "") || "/"
+  readonly property bool missingWatch: !!dock && (dock.unwatchedDirs || []).includes(directory)
   readonly property string source: JSON.stringify([path, sort])
   readonly property string script: decodeURIComponent(Qt.resolvedUrl("scripts/list-folder.py").toString().replace(/^file:\/\//, ""))
 
@@ -23,6 +24,14 @@ Item {
   // previous limit when onLimitChanged starts a new scan.
   function request() { return JSON.stringify([path, sort, limit]) }
   function refresh() {
+    dirty.stop()
+    // A closed stack can wait for the watch to attach. Its installation
+    // notification starts the first scan. The timer also covers a failed
+    // or slow watch. Never delay opening a popup.
+    if (limit === 3 && !scan.group && !dock?.fsWatchOk) dirty.start()
+    else readDirectory()
+  }
+  function readDirectory() {
     scan.submit(Model.listCommand(script, path, sort, limit), request())
   }
 
@@ -38,19 +47,21 @@ Item {
   // directory must still make progress while changes keep arriving.
   Timer {
     id: dirty
-    interval: 250
-    onTriggered: files.refresh()
+    interval: files.limit === 3 && !scan.group ? 500 : 250
+    onTriggered: files.readDirectory()
   }
   Connections {
     target: files.limit ? files.dock : null
     function onFolderDirty(dir) {
-      if (dir === files.directory && !dirty.running) dirty.start()
+      if (dir !== files.directory) return
+      if (dirty.running && !scan.group && files.dock.fsWatchOk) files.refresh()
+      else if (!dirty.running) dirty.start()
     }
   }
   Timer {
     interval: 60000
     repeat: true
-    running: files.limit > 0 && !files.dock.fsWatchOk && files.dock.displayAwake
+    running: files.limit > 0 && (!files.dock.fsWatchOk || files.missingWatch) && files.dock.displayAwake
     onTriggered: files.refresh()
   }
 
@@ -76,9 +87,12 @@ Item {
     stdout: StdioCollector { id: output }
     onDone: function(ok) {
       var text = ok ? output.text : ""
-      if (files.previous === text) return
+      var same = files.previous === text
+      var listing = same ? files.result : Model.parseListing(text, files.path, files.limit)
+      // Creation can race the check for the nearest existing parent.
+      if (files.missingWatch && !listing.failed) files.dock.watchRestoredFolder(files.directory)
+      if (same) return
       files.previous = text
-      var listing = Model.parseListing(text, files.path, files.limit)
       listing.sample = files.limit === 3
       files.result = listing
       thumbs.submit(files.dock.thumbCommand(files.path, files.entries), files.request())
@@ -87,12 +101,27 @@ Item {
 
   LatestProcess {
     id: thumbs
+    property string resumeKey: ""
+    property string readingKey: ""
+    onStarted: { resumeKey = ""; readingKey = "" }
     stdout: SplitParser {
       onRead: function(key) {
         if (!thumbs.current) return
         if (key === "stale" && !dirty.running) dirty.start()
+        else if (/^reading [a-f0-9]{32}$/.test(key)) thumbs.readingKey = key.slice(8)
+        else if (/^more [a-f0-9]{32}$/.test(key)) thumbs.resumeKey = key.slice(5)
         else if (/^[a-f0-9]{32}$/.test(key)) files.dock.thumbReady(key)
       }
+    }
+    onDone: function(ok) {
+      // Navigation cancels the worker. A newer scan of the same view may
+      // already have queued a different set of files, which takes priority.
+      // On a hard timeout, skip the interrupted source instead of retrying it forever.
+      const key = ok ? resumeKey : readingKey
+      readingKey = "" // A failed start of the next batch has no started signal.
+      if (!key || queued || group !== files.request()) return
+      const index = files.entries.findIndex(e => e.key === key)
+      if (index >= 0) submit(files.dock.thumbCommand(files.path, files.entries.slice(ok ? index : index + 1)), group)
     }
   }
 }
