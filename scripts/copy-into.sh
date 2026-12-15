@@ -9,6 +9,11 @@ dest=$1; shift
 requested=$dest
 exec {folder}< "$requested"
 dest=/proc/self/fd/$folder
+if [[ $1 == --drive ]]; then
+  (( $# >= 6 )) || exit 1
+  /usr/bin/python3 -I -S "${BASH_SOURCE[0]%/*}/drives.py" "$folder" "$requested" "$2" "$3" "$4" "$5"
+  shift 5
+fi
 limit=$(getconf NAME_MAX "$dest")
 [[ $limit =~ ^[1-9][0-9]*$ ]] || exit 1
 # Count bytes for the filesystem, but trim whole UTF-8 characters below.
@@ -19,7 +24,18 @@ fits() {
 }
 
 stage=$(mktemp -d -- "$dest/.spacedock-XXXXXXXX") || exit 1
-trap 'rm -rf -- "$stage"' EXIT
+cleanup() {
+  # cp can leave read-only copies behind on an error. Only adjust the
+  # directories in our unpublished copy, never symlinks or the source.
+  if [[ -d $stage/item && ! -L $stage/item ]]; then
+    find -P "$stage" -type d -exec chmod u+rwx -- {} \; 2>/dev/null || :
+  fi
+  if ! rm -rf -- "$stage"; then
+    printf '%s\n' "${stage##*/}"
+    exit 1
+  fi
+}
+trap cleanup EXIT
 
 for src in "$@"; do
   src=${src%/}

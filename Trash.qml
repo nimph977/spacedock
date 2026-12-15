@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons as Commons
 import "Model.js" as Model
 
 // One GIO monitor for all screens, including Trash on mounted volumes.
@@ -13,8 +14,9 @@ Item {
   property int revision: 0
   property bool current: false
   property var ticket: null
-  readonly property bool busy: operation.active
-  readonly property string icon: dock.svgSource(Model.trashArt(count > 0, dock.solidPalette))
+  readonly property bool busy: operation.active || recovery.active
+  readonly property bool recoveryIncomplete: recovery.failed
+  readonly property string icon: dock.svgSource(Model.trashArt(count > 0 || recoveryIncomplete, dock.solidPalette))
   readonly property string scripts: decodeURIComponent(Qt.resolvedUrl("scripts/").toString().replace(/^file:\/\//, ""))
 
   // A failed exec can produce neither started nor exited. Gate writes on
@@ -63,6 +65,7 @@ Item {
   }
   Component.onCompleted: monitor.running = watching
   onWatchingChanged: {
+    if (watching && recovery.failed) recovery.pending = true
     changed()
     monitor.running = watching
   }
@@ -78,6 +81,10 @@ Item {
     onTriggered: {
       if (!trash.watching || trash.busy) return
       if (query.active) return restart()
+      if (recovery.pending) {
+        recovery.start(trash.helper("recover", 5))
+        return
+      }
       query.revision = trash.revision
       query.start(["/usr/bin/timeout", "-k", "1", "5", "gio", "info", "-a", "trash::item-count", "trash:///"])
     }
@@ -94,17 +101,32 @@ Item {
   }
   // Recover from a failed read or a monitor lost on a GVfs restart.
   Timer {
-    running: trash.watching && (!monitor.running || trash.count < 0)
+    running: trash.watching && (!monitor.running || trash.count < 0 || recovery.failed)
     interval: 30000
     repeat: true
     onTriggered: {
       if (!monitor.running) monitor.running = true
+      if (recovery.failed) recovery.pending = true
       trash.changed()
     }
   }
 
   function helper(action, seconds) {
     return ["/usr/bin/timeout", "-k", "2", String(seconds), "/usr/bin/python3", "-I", scripts + "trash.py", action]
+  }
+
+  // An interrupted rename may hide the last item from GVfs. Repair even
+  // an apparently empty basket on startup and after an interrupted worker.
+  Job {
+    id: recovery
+    property bool pending: true
+    property bool failed: false
+    onDone: function(code) {
+      pending = false
+      if (code !== 0 && !failed) trash.notify("trash.recoveryFailed")
+      failed = code !== 0
+      trash.changed()
+    }
   }
 
   // Only enumerate when someone asks for the menu. The list never crosses
@@ -134,8 +156,8 @@ Item {
     }
   }
 
-  function notify(key) {
-    Quickshell.execDetached(["omarchy-notification-send", dock.t(key)])
+  function notify(key, first, second) {
+    Quickshell.execDetached(["omarchy-notification-send", dock.t(key, first, second)])
   }
 
   // Resolve the default at click time so changing file managers works live.
@@ -173,10 +195,19 @@ Item {
     id: operation
     property bool emptying
     stdinEnabled: true
+    stdout: StdioCollector { id: progress; waitForEnd: true }
     onDone: function(code) {
+      if (emptying && code !== 0) recovery.pending = true
       trash.changed()
-      if (code !== 0)
-        trash.notify(!emptying ? "trash.moveFailed" : code === 2 ? "trash.changed" : "trash.emptyFailed")
+      if (code === 0) return
+      if (!emptying) return trash.notify("trash.moveFailed")
+      // The helper flushes each successful unlink/rmdir before continuing.
+      // A hard timeout may have prevented the last update from arriving.
+      var last = /(?:^|\n)(\d{1,4}) (\d{1,4})$/.exec(progress.text.trim())
+      if (last && +last[1] > 0 && +last[1] <= +last[2] && +last[2] <= 4096)
+        return trash.notify(code === 3 ? "trash.partial" : "trash.interruptedAfter",
+          Commons.I18n.formatNumber(+last[1]), Commons.I18n.formatNumber(+last[2]))
+      trash.notify(code === 2 ? "trash.changed" : code === 1 ? "trash.emptyFailed" : "trash.interrupted")
     }
   }
 }

@@ -1330,8 +1330,9 @@ function driveLabel(value) {
 // the same device name and mount point before the user chooses Eject.
 function parseDrives(raw) {
   var list
-  try { list = JSON.parse(raw).blockdevices } catch (e) { return [] }
-  if (!Array.isArray(list)) return []
+  // Only a valid inventory can tell us that a drive was unplugged.
+  try { list = JSON.parse(raw).blockdevices } catch (e) { return null }
+  if (!Array.isArray(list)) return null
   var byPath = Object.create(null)
   list.forEach(function(b) { if (b && b.path) byPath[b.path] = b })
   function top(b) {
@@ -1343,7 +1344,8 @@ function parseDrives(raw) {
   }).map(function(b) {
     var name = driveLabel(b.label) || driveLabel(b.mountpoint.split("/").pop()) || driveLabel(b.path)
     var disk = top(b)
-    return { dev: b.path, disk: disk, sequence: String(byPath[disk]["disk-seq"] || ""), path: b.mountpoint, name: name }
+    return { dev: b.path, disk: disk, sequence: String(byPath[disk]["disk-seq"] || ""),
+      mountId: String(b.mountId || ""), path: b.mountpoint, name: name }
   })
 }
 

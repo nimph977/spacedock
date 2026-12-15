@@ -1063,15 +1063,24 @@ Item {
   function copyInto(folder, paths) {
     var script = decodeURIComponent(Qt.resolvedUrl("scripts/copy-into.sh").toString().replace(/^file:\/\//, ""))
     var dest = root.expandPath(folder.path)
-    copyProcess.createObject(root, { destination: dest }).submit(["bash", script, dest].concat(paths))
+    var args = ["bash", script, dest]
+    if (folder.dev)
+      args.push("--drive", folder.dev, folder.disk, folder.sequence || "", folder.mountId || "")
+    copyProcess.createObject(root, { destination: dest }).submit(args.concat(paths))
   }
   Component {
     id: copyProcess
     LatestProcess {
       id: copy
       required property string destination
+      stdout: StdioCollector { id: copyResult; waitForEnd: true }
       onDone: function(ok) {
-        if (!ok) Quickshell.execDetached(["omarchy-notification-send", root.t("drop.copyFailed")])
+        if (!ok) {
+          const leftover = String(copyResult.text || "").trim()
+          const partial = /^\.spacedock-[a-zA-Z0-9]{8}$/.test(leftover)
+          const message = root.t(partial ? "drop.cleanupFailed" : "drop.copyFailed", partial ? leftover : undefined)
+          Quickshell.execDetached(["omarchy-notification-send", message])
+        }
         // The icon may already be gone. Notify only surviving subscribers.
         root.folderDirty(copy.destination.replace(/\/+$/, "") || "/")
         copy.destroy()
@@ -1095,31 +1104,40 @@ Item {
   readonly property var driveFolders: root.config.drives ? root.drives.map(function(d) {
     return Object.assign({ icon: Model.DRIVE_ICON }, root.config.driveFolder, d)
   }) : []
-  Process {
+  LatestProcess {
     id: driveProc
-    command: ["lsblk", "-J", "-l", "-p", "-o", "PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG,DISK-SEQ"]
-    // Unchanged, the drives keep their icons (a popup may be open on one).
-    stdout: StdioCollector {
-      id: driveOut
-      onStreamFinished: {
-        var txt = String(driveOut.text || "")
-        if (txt === root._lastDriveJson) return
-        root._lastDriveJson = txt
-        var next = Model.parseDrives(txt)
-        if (JSON.stringify(next) !== JSON.stringify(root.drives)) root.drives = next
+    stdout: StdioCollector { id: driveOut }
+    onDone: function(ok) {
+      if (!root.config.drives) return
+      var txt = driveOut.text
+      if (ok && txt && txt === root._lastDriveJson) return
+      var next = ok ? Model.parseDrives(txt) : null
+      if (next === null) {
+        // Keep open popups on a failed read. A mount change may be the
+        // last event, so give the system one more chance to settle.
+        if (!driveRead.retrying && !driveRead.running) {
+          driveRead.retrying = true
+          driveRead.restart()
+        }
+        return
       }
+      root._lastDriveJson = txt
+      if (JSON.stringify(next) !== JSON.stringify(root.drives)) root.drives = next
     }
   }
   Process {
     running: root.config.drives
     command: ["findmnt", "--poll", "-n", "-o", "ACTION"]
-    onRunningChanged: if (running) driveRead.restart()
-    stdout: SplitParser { onRead: driveRead.restart() }
+    onRunningChanged: if (running) driveRead.schedule()
+    stdout: SplitParser { onRead: driveRead.schedule() }
   }
   Timer {
     id: driveRead
-    interval: 300
-    onTriggered: { driveProc.running = false; driveProc.running = true }
+    property bool retrying: false
+    function schedule() { retrying = false; restart() }
+    interval: retrying ? 1000 : 300
+    onTriggered: if (root.config.drives)
+      driveProc.submit(["/usr/bin/python3", "-I", "-S", decodeURIComponent(Qt.resolvedUrl("scripts/drives.py").toString().replace(/^file:\/\//, ""))])
   }
 
   // Unmounts the drive's disk, locks it if encrypted, powers it off; a
@@ -1185,7 +1203,7 @@ Item {
   // Omarchy's Files opens a machine over sftp; without it a click copies.
   property bool hasFiles: false
   Process {
-    running: true
+    running: root.config.trash || root.config.tailnet
     command: ["bash", "-c", "command -v folio"]
     onExited: function(code) { root.hasFiles = code === 0 }
   }
@@ -1195,18 +1213,17 @@ Item {
     if (peer) Quickshell.execDetached(["folio", "sftp://" + peer.dns + "/"])
   }
 
-  // No paths: Omarchy's sender asks which files.
+  // With no paths the helper opens Omarchy's picker before rechecking the peer.
   function sendTo(device, paths) {
     var peer = Model.currentPeer(root.tailnet.devices, device)
     if (!root.config.tailnet || !peer || !peer.canSend) {
       Quickshell.execDetached(["omarchy-notification-send", root.t("tailnet.unavailable")])
       return
     }
-    if (!paths) Quickshell.execDetached(["omarchy-tailscale-send", peer.dns])
-    else if (paths.length) {
-      var script = decodeURIComponent(Qt.resolvedUrl("scripts/tailnet-send.sh").toString().replace(/^file:\/\//, ""))
-      Quickshell.execDetached(["bash", script, "--notify", root.t("tailnet.prepareFailed"), peer.dns].concat(paths))
-    }
+    if (paths && !paths.length) return
+    var script = decodeURIComponent(Qt.resolvedUrl("scripts/tailnet-send.sh").toString().replace(/^file:\/\//, ""))
+    Quickshell.execDetached(["bash", script, peer.id, peer.dns,
+      root.t("tailnet.prepareFailed"), root.t("tailnet.unavailable")].concat(paths || []))
   }
 
   function copyText(text) {

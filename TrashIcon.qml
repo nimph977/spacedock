@@ -10,7 +10,9 @@ Item {
   readonly property var dock: dockWindow.dock
   readonly property var trash: dock.trash
   readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
-  readonly property string label: trash.count > 0 ? dock.t("trash.count", Commons.I18n.formatNumber(trash.count)) : dock.t("trash.empty")
+  readonly property string label: trash.count > 0
+    ? dock.t(trash.recoveryIncomplete ? "trash.recoveryIncompleteCount" : "trash.count", Commons.I18n.formatNumber(trash.count))
+    : dock.t(trash.recoveryIncomplete ? "trash.recoveryIncomplete" : "trash.empty")
   readonly property bool unpin: dockWindow.iconDragging && dockWindow.dropTarget === ""
     && (dockWindow.dragFolder >= 0 || !!dock.pinnedAt(dockWindow.dragKey)) && dockWindow.inside(icon, dockWindow.dragAt)
   readonly property bool highlighted: (drop.containsDrag && dockWindow.dropOwner === drop) || unpin
@@ -24,6 +26,7 @@ Item {
 
   function openMenu() {
     var w = dockWindow
+    armedAction = null
     w.closeFolder()
     w.closePreview()
     w.hovered = null
@@ -37,20 +40,53 @@ Item {
     var count = trash.count
     var confirmed = trash.ticket
     var entries = [{ text: dock.t("trash.open"), run: function() { trash.open() } }]
+    if (trash.recoveryIncomplete)
+      entries.push({ header: dock.t("trash.recoveryIncomplete") })
     if (count > 0 && dock.hasFiles)
       entries.push({ text: dock.t("trash.restore"), run: function() { trash.open(true) } })
     if (count > 0 && !trash.busy) {
       if (!confirmed || !confirmed.digest)
         return entries.concat([{ header: dock.t(confirmed ? "trash.unavailable" : "trash.checking") }])
-      // Cancel stays under the pointer if the user double clicks Empty.
+      const remove = function() {
+        if (icon.armedAction !== remove) return
+        icon.armedAction = null
+        trash.empty(confirmed)
+      }
       entries.push({ text: dock.t("trash.emptyAction"), submenu: [
         { header: dock.t("trash.warning") },
+        { text: dock.t("trash.cancel"), defaultAction: true, run: function() {} },
         { text: dock.t("trash.confirm", Commons.I18n.formatNumber(count)), destructive: true,
-          run: function() { trash.empty(confirmed) } },
-        { text: dock.t("trash.cancel"), run: function() {} }
+          run: remove }
       ] })
     }
     return entries
+  }
+
+  // A clipped, scrolling submenu can put Delete under the original click.
+  // Arm only this visit to the confirmation, never the outer menu.
+  property var armedAction: null
+  Timer {
+    id: confirmDelay
+    interval: Math.max(600, (Qt.styleHints.mouseDoubleClickInterval || 0) + 100)
+    onTriggered: {
+      if (icon.dockWindow.menuAnchor !== icon) return
+      var row = icon.dockWindow.menuEntries.find(function(entry) { return entry.destructive })
+      if (row) icon.armedAction = row.run
+    }
+  }
+  Connections {
+    target: icon.dockWindow
+    function onMenuEntriesChanged() {
+      confirmDelay.stop()
+      if (icon.dockWindow.menuAnchor !== icon) {
+        // The menu closes immediately before invoking the selected action.
+        if (icon.armedAction) Qt.callLater(function() { icon.armedAction = null })
+        return
+      }
+      icon.armedAction = null
+      if (icon.dockWindow.menuEntries.some(function(entry) { return entry.destructive }))
+        confirmDelay.start()
+    }
   }
 
   Connections {

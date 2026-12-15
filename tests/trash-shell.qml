@@ -10,8 +10,8 @@ ShellRoot {
   property var trash: basket
   property bool hasFiles: false
   property bool failStart: false
-  function t(key) { return key }
-  function svgSource(svg) { return "" }
+  function t(key, a, b) { return b === undefined ? key : key + " " + a + " " + b }
+  function svgSource(svg) { return svg }
   function duration(n) { return 0 }
 
   Trash { id: basket; dock: shell }
@@ -28,13 +28,19 @@ ShellRoot {
     property var menuAnchor: null
     function closeFolder() {}
     function closePreview() {}
-    function closeMenu() { menuAnchor = null }
-    function confirm() { return menuEntries[1].submenu[1].run }
+    function closeMenu() { menuAnchor = null; menuEntries = [] }
+    function showConfirmation() {
+      menuEntries = [{ back: menuEntries }, { header: "" }].concat(menuEntries[1].submenu)
+      return menuEntries.find(function(entry) { return entry.destructive }).run
+    }
   }
 
   Timer {
     property int step: 0
     property var stale
+    property var confirm
+    property string fullIcon
+    property double openedAt
     running: true
     repeat: true
     interval: 10
@@ -53,7 +59,7 @@ ShellRoot {
         icon.openMenu()
         step++
       } else if (step === 2 && basket.ticket) {
-        stale = win.confirm()
+        stale = win.showConfirmation()
         Quickshell.execDetached(["change"])
         step++
       } else if (step === 3 && !basket.current) {
@@ -71,18 +77,71 @@ ShellRoot {
         check(basket.ticket.digest === "a".repeat(64))
         stale()
         check(!basket.busy)
-        win.confirm()()
+        confirm = win.showConfirmation()
+        check(win.menuEntries[3].defaultAction && win.menuEntries[3].text === "trash.cancel")
+        // Even if scrolling puts Delete exactly under Empty, an immediate
+        // second activation cannot delete. The menu closes before run().
+        win.closeMenu()
+        confirm()
+        check(!basket.busy)
+        icon.openMenu()
+        openedAt = Date.now()
+        confirm = win.showConfirmation()
+        step++
+      } else if (step === 6 && icon.armedAction) {
+        check(Date.now() - openedAt >= 500)
+        // Going back and reopening the same submenu starts a fresh delay.
+        win.menuEntries = win.menuEntries[0].back
+        openedAt = Date.now()
+        confirm = win.showConfirmation()
+        confirm()
+        check(!basket.busy)
+        step++
+      } else if (step === 7 && icon.armedAction) {
+        check(Date.now() - openedAt >= 500)
+        stale()
+        check(!basket.busy)
+        win.closeMenu()
+        confirm()
         check(basket.busy)
         step++
-      } else if (step === 6 && basket.current) {
+      } else if ((step === 8 || step === 10 || step === 12) && basket.current) {
+        icon.openMenu()
+        step++
+      } else if ((step === 9 || step === 11 || step === 13) && basket.ticket) {
+        basket.empty(basket.ticket)
+        check(basket.busy)
+        step++
+      } else if (step === 14 && basket.current) {
         shell.failStart = true
         check(basket.move(["/never"]))
         step++
-      } else if (step === 7 && !basket.busy) {
+      } else if (step === 15 && !basket.busy) {
         shell.failStart = false
         check(basket.move(["/fake"]))
         step++
-      } else if (step === 8 && basket.current) {
+      } else if (step === 16 && basket.current) {
+        fullIcon = basket.icon
+        icon.openMenu()
+        step++
+      } else if (step === 17 && basket.ticket) {
+        basket.empty(basket.ticket)
+        check(basket.busy)
+        step++
+      } else if ((step === 18 || step === 19) && basket.current) {
+        // A missing drive can hide the last item from the GVfs count.
+        const label = step === 18 ? "trash.recoveryIncomplete" : "trash.recoveryIncompleteCount"
+        check(basket.count === (step === 18 ? 0 : 1) && basket.recoveryIncomplete)
+        check(icon.label === label && basket.icon === fullIcon)
+        check(icon.menuEntries()[1].header === "trash.recoveryIncomplete")
+        shell.displayAwake = false
+        shell.displayAwake = true
+        check(!basket.current && icon.label === label)
+        step++
+      } else if (step === 20 && basket.current) {
+        check(basket.count === 0 && !basket.recoveryIncomplete)
+        check(icon.label === "trash.empty" && basket.icon !== fullIcon)
+        check(icon.menuEntries().length === 1)
         console.log("SD_DONE")
         Qt.quit()
       }

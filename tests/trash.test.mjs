@@ -56,7 +56,7 @@ test("Trash follows the directory handler on every click and preserves Folio Res
   assert.equal(failed.stderr, "")
 })
 
-test("Trash snapshots bind to specific items, even if a name is reused during removal", t => {
+test("Trash snapshots bind to specific items and interrupted claims recover without overwriting", t => {
   const python = "/usr/bin/python3"
   if (spawnSync(python, ["-c", "from gi.repository import Gio"]).status !== 0)
     return t.skip("requires python-gobject")
@@ -69,7 +69,7 @@ test("Trash snapshots bind to specific items, even if a name is reused during re
   })
 })
 
-test("Trash closes stale menus before debounce and survives a worker that fails to start", t => {
+test("Trash delays confirmation, closes stale menus, recovers and reports partial deletion", t => {
   if (!existsSync("/usr/bin/quickshell")) return t.skip("requires Quickshell")
   const dir = mkdtempSync(join(tmpdir(), "spacedock-trash-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -85,7 +85,7 @@ QtObject { property var spacing: ({ md: 4 }); property int cornerRadius: 4; prop
   write("SmoothIcon.qml", "import QtQuick\nItem { property string source }")
   write("Model.js", read("Model.js"))
   write("TrashIcon.qml", read("TrashIcon.qml").replaceAll("import qs.Commons", 'import "mocks"'))
-  write("Trash.qml", read("Trash.qml").replace("function helper(action, seconds) {",
+  write("Trash.qml", read("Trash.qml").replaceAll("import qs.Commons", 'import "mocks"').replace("function helper(action, seconds) {",
     'function helper(action, seconds) { if (dock.failStart) return ["/nonexistent/worker"]'))
   write("shell.qml", read("tests/trash-shell.qml"))
   // These are the only executables on PATH. No system bus, input or file manager.
@@ -98,14 +98,28 @@ if [ "$1" = monitor ]; then
   echo changed
   exec /usr/bin/sleep 15
 fi
-echo 'trash::item-count: 1'
+count=1
+if [ -e "$HOME/retry" ]; then
+  read -r retry < "$HOME/retry"
+  if [ "$retry" != 2 ]; then count=0; fi
+fi
+echo "trash::item-count: $count"
 `)
   write("change", '#!/bin/sh\n: > "$HOME/changed"\n')
   write("omarchy-notification-send", '#!/bin/sh\necho "$1" >> "$HOME/log"\n')
   write("scripts/open-trash.py", "raise SystemExit(3)")
   write("scripts/trash.py", `import os, sys
 action = sys.argv[1]
-if action == "snapshot":
+if action == "recover":
+    with open(os.environ["HOME"] + "/log", "a") as out:
+        print("recover", file=out)
+    from pathlib import Path
+    retry = Path.home() / "retry"
+    if retry.exists():
+        retry.write_text(str(int(retry.read_text()) + 1))
+        if int(retry.read_text()) <= 2:
+            raise SystemExit(2)
+elif action == "snapshot":
     from pathlib import Path
     from time import sleep
     home = Path.home()
@@ -121,9 +135,27 @@ if action == "snapshot":
 else:
     with open(os.environ["HOME"] + "/log", "a") as out:
         print(action, sys.argv[2:], sys.stdin.readline().strip(), file=out)
+    if action == "empty":
+        from pathlib import Path
+        marker = Path.home() / "attempt"
+        attempt = int(marker.read_text()) + 1 if marker.exists() else 1
+        marker.write_text(str(attempt))
+        if attempt == 2:
+            raise SystemExit(2)
+        if attempt == 3:
+            print(1, 4)
+            raise SystemExit(137)
+        if attempt == 4:
+            raise SystemExit(124)
+        if attempt == 5:
+            (Path.home() / "retry").write_text("0")
+            raise SystemExit(2)
+        print(1, 3)
+        print(2, 3)
+        raise SystemExit(3)
 `)
   const run = spawnSync("/usr/bin/quickshell", ["--no-color", "-p", dir], {
-    cwd: dir, timeout: 8000, killSignal: "SIGKILL", encoding: "utf8",
+    cwd: dir, timeout: 12000, killSignal: "SIGKILL", encoding: "utf8",
     env: { HOME: dir, XDG_RUNTIME_DIR: dir, LANG: "C.UTF-8", QT_QPA_PLATFORM: "offscreen",
       QS_DISABLE_FILE_WATCHER: "1", PATH: dir, DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus") }
   })
@@ -132,6 +164,8 @@ else:
   assert.match(log, /SD_DONE/, log)
   assert.doesNotMatch(log, /SD_FAIL|TypeError|ReferenceError|Unable to assign/, log)
   assert.deepEqual(readFileSync(join(dir, "log"), "utf8").trim().split("\n").sort(), [
-    "empty ['1'] " + "a".repeat(64), 'move [] ["/fake"]', "trash.folioMissing", "trash.moveFailed"
+    ...Array(5).fill("empty ['1'] " + "a".repeat(64)), 'move [] ["/fake"]', ...Array(8).fill("recover"),
+    "trash.changed", "trash.changed", "trash.folioMissing", "trash.interrupted", "trash.interruptedAfter 1 4",
+    "trash.moveFailed", "trash.partial 2 3", "trash.recoveryFailed"
   ])
 })

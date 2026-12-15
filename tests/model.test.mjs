@@ -621,7 +621,7 @@ test("dockRadius follows Omarchy on Theme, the slider on Rounded", () => {
 test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
   const raw = JSON.stringify({ blockdevices: [
     { path: "/dev/sda", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true, "disk-seq": 71 },
-    { path: "/dev/sda1", pkname: "/dev/sda", type: "part", label: "A&Ł all", mountpoint: "/run/media/u/A&Ł all", hotplug: true },
+    { path: "/dev/sda1", pkname: "/dev/sda", type: "part", label: "A&Ł all", mountId: "123", mountpoint: "/run/media/u/A&Ł all", hotplug: true },
     { path: "/dev/sda2", pkname: "/dev/sda", type: "part", label: null, mountpoint: null, hotplug: true },
     { path: "/dev/sdb", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true },
     { path: "/dev/sdb1", pkname: "/dev/sdb", type: "part", label: null, mountpoint: null, hotplug: true },
@@ -632,11 +632,12 @@ test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
     { path: "/dev/nvme0n1", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: false }
   ] })
   assert.deepEqual(M.parseDrives(raw), [
-    { dev: "/dev/sda1", disk: "/dev/sda", sequence: "71", path: "/run/media/u/A&Ł all", name: "AŁ all" },
-    { dev: "/dev/mapper/luks-1", disk: "/dev/sdb", sequence: "", path: "/run/media/u/secret", name: "secret" }
+    { dev: "/dev/sda1", disk: "/dev/sda", sequence: "71", mountId: "123", path: "/run/media/u/A&Ł all", name: "AŁ all" },
+    { dev: "/dev/mapper/luks-1", disk: "/dev/sdb", sequence: "", mountId: "", path: "/run/media/u/secret", name: "secret" }
   ])
-  assert.deepEqual(M.parseDrives(""), [])
-  assert.deepEqual(M.parseDrives("{}"), [])
+  assert.deepEqual(M.parseDrives('{"blockdevices":[]}'), [])
+  for (const failed of ["", "{}", '{"blockdevices":', '{"blockdevices":null}'])
+    assert.equal(M.parseDrives(failed), null)
 })
 
 test("drive labels and fallback names are bounded and safe for display", () => {
