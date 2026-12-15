@@ -63,3 +63,37 @@ test("failed icon rendering and symlinks leave the dock cache intact", t => {
   assert.equal(readFileSync(join(cache, "test/ok.svg"), "utf8"), "updated")
   assert.deepEqual(readdirSync(cache).sort(), ["link", "test"])
 })
+
+test("Papercraft darkens stock Spotify waves only in the dock, respecting user icons", t => {
+  const dir = mkdtempSync(join(tmpdir(), "sd-papercraft-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const src = join(dir, "icons/papercraft")
+  const user = join(dir, ".config/omarchy/icons/papercraft")
+  const current = join(dir, ".local/state/omarchy/current")
+  for (const path of [src, user, current]) mkdirSync(path, { recursive: true })
+  writeFileSync(join(current, "icons.name"), "papercraft\n")
+  writeFileSync(join(dir, "omarchy-theme-set-templates"), `#!/bin/bash
+for path in "$4"/*.svg.tpl; do name=\${path##*/}; cp "$path" "$3/\${name%.tpl}"; done
+`, { mode: 0o700 })
+  const paper = '<g fill="{{ icon_paper }}"/>'
+  for (const name of ["spotify-client", "omarchy-spotify", "other"])
+    writeFileSync(join(src, name + ".svg.tpl"), paper)
+  function render(set) {
+    const result = spawnSync("bash", ["scripts/icon-set.sh", set], {
+      cwd: root, env: { HOME: dir, XDG_CACHE_HOME: dir, OMARCHY_PATH: dir, PATH: dir + ":/usr/bin" }
+    })
+    assert.equal(result.status, 0, String(result.stderr))
+    return name => readFileSync(join(dir, "spacedock/icons", set, name + ".svg"), "utf8")
+  }
+  for (const set of ["papercraft", "own"]) {
+    const svg = render(set)
+    for (const name of ["spotify-client", "omarchy-spotify"]) {
+      assert.equal(svg(name), '<g fill="#121212"/>')
+      assert.equal(readFileSync(join(src, name + ".svg.tpl"), "utf8"), paper)
+    }
+    if (set === "papercraft") assert.equal(svg("other"), paper)
+  }
+  writeFileSync(join(user, "spotify-client.svg"), "custom")
+  assert.equal(render("papercraft")("spotify-client"), "custom")
+  assert.throws(() => render("own")("spotify-client"), {code: "ENOENT"})
+})

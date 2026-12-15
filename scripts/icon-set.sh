@@ -70,7 +70,20 @@ if [[ $SET != original ]]; then
       cp -- "$icon" "$src/$name" || exit 1
     done
   done
-  for icon in "$src"/*.svg; do mv -- "$icon" "$stage/" || exit 1; done
+  # In Papercraft the three waves show through the disc onto the paper
+  # layer. Darken that layer only in the dock's copy of the stock template.
+  # Apply this when following the desktop too, but respect user artwork.
+  if [[ $SET == papercraft ]]; then
+    for name in spotify-client omarchy-spotify; do
+      icon="$OMARCHY_PATH/icons/$SET/$name.svg.tpl"
+      user="$USER_SETS/$SET/$name.svg"
+      [[ -f $icon && ! -L $icon && ! -e $user && ! -e $user.tpl ]] || continue
+      sed 's/{{ icon_paper }}/#121212/g' "$icon" > "$src/$name.svg.tpl" || exit 1
+    done
+  fi
+  for icon in "$src"/*.svg; do
+    [[ -s $icon ]] && mv -- "$icon" "$stage/" || exit 1
+  done
   omarchy-theme-set-templates --icons "$CURRENT/theme" "$stage" "$src" >/dev/null 2>&1 || exit 1
   # The renderer can return success when a palette is missing.
   for icon in "$src"/*.svg.tpl; do
