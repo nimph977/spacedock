@@ -56,37 +56,27 @@ Item {
   // Files dragged over the icon: taken when the app opens all of their
   // types, then opened with it (in a section, on its workspace).
   property var dropCheck: null
-  readonly property bool dropOver: drop.containsDrag && dockWindow.dropOwner === drop
+  readonly property bool dropOver: dockWindow.dropOwner === drop
   readonly property bool dropOk: dropOver && !!dropCheck && dropCheck.accepted
+  onDropOverChanged: if (!dropOver) cancelDrop()
   function cancelDrop() {
     if (dropCheck) dropCheck.destroy()
     dropCheck = null
   }
   Component.onDestruction: cancelDrop()
-  DropArea {
+  readonly property alias fileDrop: drop
+  Item {
     id: drop
     anchors.fill: parent
-    onEntered: function(drag) {
-      icon.cancelDrop()
-      if (drag.supportedActions & Qt.CopyAction)
-        icon.dropCheck = icon.dockWindow.dock.probeDrop(icon.key, Model.droppedPaths(drag.urls), icon.ws)
-      if (!icon.dropCheck) { drag.accepted = false; return }
-      icon.dockWindow.dropOwner = drop
-      drag.accept(Qt.CopyAction)
+    function key() { return JSON.stringify(["app", icon.ws, icon.key]) }
+    function enter(paths) {
+      icon.dropCheck = icon.dockWindow.dock.probeDrop(icon.key, paths, icon.ws)
+      return !!icon.dropCheck
     }
-    onExited: {
-      icon.dockWindow.leaveDrop(drop)
-      icon.cancelDrop()
-    }
-    onDropped: function(event) {
-      if (!icon.dockWindow.finishDrop(drop, event) || !(event.supportedActions & Qt.CopyAction) || !icon.dropCheck
-          || !icon.dropCheck.submit(icon.key, Model.droppedPaths(event.urls), icon.ws)) {
-        icon.cancelDrop()
-        event.accepted = false
-        return
-      }
+    function submit(paths) {
+      if (!icon.item || !icon.dropCheck || !icon.dropCheck.submit(icon.key, paths, icon.ws)) return false
       icon.dropCheck = null
-      event.accept(Qt.CopyAction)
+      return true
     }
   }
 

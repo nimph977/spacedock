@@ -17,15 +17,27 @@ Item {
   property bool alone: false
 
   readonly property real full: dockWindow.slotSize + (alone ? 0 : dockWindow.iconGap)
-  readonly property real progress: width / full
+  property real progress: 0
+  readonly property bool active: dockWindow.gridDragging && !dockWindow.gapSnap
   // The icon's share of the room as it opens.
   readonly property real room: width * dockWindow.slotSize / full
-  width: open ? full : 0
+  width: full * progress
   height: dockWindow.slotSize
-  Behavior on width {
-    // The app has landed: its icon takes the room in the same frame.
-    enabled: gap.dockWindow.gridDragging && !gap.dockWindow.gapSnap
-    NumberAnimation { duration: gap.dockWindow.dock.duration(240); easing.type: Easing.OutCubic }
+  // An already closing gap would outlive gridEnd and even leak into a
+  // second drag. Stop it when the row returns to its planned width.
+  onActiveChanged: {
+    if (!active) { slide.stop(); progress = 0 }
+    else if (open) slide.restart()
+  }
+  onOpenChanged: {
+    slide.to = open ? 1 : 0
+    if (active) slide.restart()
+  }
+  NumberAnimation on progress {
+    id: slide
+    running: false
+    duration: gap.dockWindow.dock.duration(240)
+    easing.type: Easing.OutCubic
   }
 
   Rectangle {

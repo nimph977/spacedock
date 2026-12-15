@@ -49,10 +49,10 @@ Item {
       preview.section = section
     }
 
-    function pending() {
+    function pending(streams = 0) {
       tryVerify(() => Hyprland.query && Hyprland.query.running, 2000)
       compare(Hyprland.query.command.slice(-3), ["hyprctl", "-j", "monitors"])
-      compare(Hyprland.streams, 0)
+      compare(Hyprland.streams, streams)
       compare(preview.layout.length, 6)
     }
 
@@ -98,9 +98,9 @@ Item {
       tryCompare(Hyprland, "streams", 4)
       panel.windows = panel.windows.map(w => Object.assign({}, w, { at: [w.at[0], 80] }))
       replacement.lastIpcObject = { dpmsStatus: true }
-      wait(550)
+      pending(4)
+      reply(true, true)
       compare(Hyprland.starts, 4)
-      verify(!Hyprland.query.running)
       panel.windows = panel.windows.map((w, i) => i ? w : Object.assign({}, w, { toplevel: {} }))
       pending()
       compare(Hyprland.starts, 4)
@@ -132,6 +132,46 @@ Item {
       wait(600)
       compare(Hyprland.refreshes, checks)
       compare(Hyprland.queries, queries)
+    }
+
+    function test_renewal() {
+      Quickshell.screens = [a, b]
+      Hyprland.monitors = { values: [a, b] }
+      show(2, b)
+      pending()
+      const before = Hyprland.starts
+      reply(true, true)
+      // Stay live across the initial deadline with no loader churn.
+      for (let i = 0; i < 4; ++i) {
+        pending(4)
+        reply(true, true)
+        compare(Hyprland.starts, before + 4)
+      }
+      // A hung worker cannot keep an earlier approval alive.
+      pending(4)
+      const queries = Hyprland.queries
+      wait(1700)
+      compare(Hyprland.streams, 0)
+      compare(Hyprland.queries, queries)
+      reply(true, true)
+      compare(Hyprland.starts, before + 4)
+      // A fresh answer restores streams. Either output can veto renewal.
+      for (const dockAwake of [false, true]) {
+        pending()
+        reply(true, true)
+        pending(4)
+        reply(dockAwake, !dockAwake)
+        tryCompare(Hyprland, "streams", 0)
+      }
+      pending()
+      reply(true, true)
+      pending(4)
+      preview.section = null
+      reply(true, true)
+      tryCompare(Hyprland, "streams", 0)
+      const closed = Hyprland.queries
+      wait(600)
+      compare(Hyprland.queries, closed)
     }
   }
 }

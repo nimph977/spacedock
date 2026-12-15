@@ -41,8 +41,7 @@ PanelWindow {
     revealTimer.stop()
     window.hovered = null
     window.revealed = false
-    window.dropOwner = null
-    window.dropSlot = null
+    window.clearFileDrop()
     window.draggingOut = false
     window.closeMenu()
     window.closeFolder()
@@ -113,47 +112,82 @@ PanelWindow {
     x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, scale: monitor.scale,
     transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform || 0 : 0
   }) : null
-  readonly property bool covered: autohide === "always" || (autohide === "smart" && !!area
-    && Model.coversBottom(dock.windows.filter(function(w) { return w.ws === window.monitorWs }), area, dockHeight + gap * 2))
+  readonly property bool covered: {
+    if (autohide !== "smart") return autohide === "always"
+    if (!area || monitorWs < 1) return false
+    // Use the compositor's geometry directly. Dialogs cover the dock even
+    // though they share a parent's icon and have no window menu of their own.
+    const clients = []
+    const list = Hyprland.toplevels.values
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i]
+      if (!t.workspace || t.workspace.id !== window.monitorWs || (t.monitor && t.monitor !== window.monitor)) continue
+      const ipc = t.lastIpcObject
+      if (ipc && !ipc.hidden && ipc.mapped !== false) clients.push(ipc)
+    }
+    return Model.coversBottom(clients, area, dockHeight + gap * 2)
+  }
   property bool revealed: false
-  // A removed DropArea may never get exited. The Item reference clears on
-  // destruction, and a late exit cannot clear the next target.
+  // One persistent DropArea owns the gesture. A delegate can vanish without
+  // receiving an exit, or receive one just because the row moved under it.
+  property var dropPaths: null
+  readonly property bool dropHover: dropPaths !== null
   property Item dropOwner: null
-  // A Repeater can destroy a target and synthesize a fresh enter at the
-  // same point. Keep the original occupant outside the delegate until the
-  // pointer actually leaves its slot.
   property var dropSlot: null
-  function enterSlot(area, event, key) {
-    var p = area.mapToItem(window.contentItem, event.x, event.y)
-    var old = window.dropSlot
-    window.dropOwner = area
-    if (old && old.key !== key && p.x >= old.x && p.x < old.right && p.y >= old.y && p.y < old.bottom)
-      return false
-    var origin = area.mapToItem(window.contentItem, 0, 0)
-    window.dropSlot = {key: key, x: origin.x, y: origin.y, right: origin.x + area.width, bottom: origin.y + area.height}
-    return true
-  }
-  function exitSlot(area, stillCurrent) {
-    if (window.dropOwner === area && stillCurrent) window.dropSlot = null
-    window.leaveDrop(area)
-  }
-  readonly property bool dropHover: !!dropOwner
   Connections {
     target: window.dropOwner
-    function onVisibleChanged() { if (target && !target.visible) window.leaveDrop(target) }
-    function onEnabledChanged() { if (target && !target.enabled) window.leaveDrop(target) }
+    function onVisibleChanged() { if (target && !target.visible) window.dropOwner = null }
+    function onEnabledChanged() { if (target && !target.enabled) window.dropOwner = null }
   }
-  function leaveDrop(area) {
-    if (window.dropOwner === area) window.dropOwner = null
-  }
-  // Qt may still deliver the drop to an icon that moved under a still
-  // pointer. Check its current bounds before releasing the layout.
-  function finishDrop(area, event) {
+  function clearFileDrop() {
+    window.dropOwner = null
     window.dropSlot = null
-    var hit = window.dropOwner === area && area.visible && area.enabled && !window.obscured
-      && area.contains(Qt.point(event.x, event.y))
-    window.leaveDrop(area)
-    return hit
+    window.dropPaths = null
+  }
+
+  // Follow the visible row down to the icon. Each fileDrop supplies its
+  // identity, an optional hover check and the action to submit.
+  function fileTargetAt(item, at) {
+    while (item && item.visible && item.enabled) {
+      const drop = item.fileDrop
+      if (drop) return drop
+      const p = item.mapFromItem(window.contentItem, at.x, at.y)
+      item = item.childAt(p.x, p.y)
+    }
+    return null
+  }
+
+  function trackFileDrop(at, paths) {
+    var target = window.fileTargetAt(strip, at)
+    var key = target ? target.key() : ""
+    // Measure from the panel's fixed left and bottom edges, even when
+    // the dock recentres or fitting a new row changes the panel height.
+    var old = window.dropSlot
+    var y = at.y - window.height
+    if (old && (at.x < old.x || at.x >= old.right || y < old.y || y >= old.bottom)) {
+      // Crossing the old edge isn't a fresh entry if the replacement
+      // already covered the previous pointer position.
+      if (!target || key === old.key
+          || !target.contains(target.mapFromItem(window.contentItem, old.lastX, old.lastY + window.height)))
+        window.dropSlot = null
+    }
+    if (!window.dropSlot && target) {
+      const origin = target.mapToItem(window.contentItem, 0, 0)
+      const end = target.mapToItem(window.contentItem, target.width, target.height)
+      window.dropSlot = { key: key, x: origin.x, right: end.x,
+                          y: origin.y - window.height, bottom: end.y - window.height }
+    }
+    if (window.dropSlot) {
+      window.dropSlot.lastX = at.x
+      window.dropSlot.lastY = y
+      if (key !== window.dropSlot.key) target = null
+    }
+    if (target !== window.dropOwner) {
+      window.dropOwner = null
+      if (target && (!target.enter || target.enter(paths))) window.dropOwner = target
+    }
+    if (!window.dropHover) window.dropPaths = paths
+    if (!window.dropSlot) window.unfoldForFiles(at)
   }
   readonly property bool busy: window.dropHover || window.menuOpen || window.previewOpen || window.folderOpen || window.dragging || window.gridDragging || bodyHover.hovered
   readonly property bool shown: !window.obscured && (!window.covered || window.revealed || window.busy)
@@ -240,6 +274,7 @@ PanelWindow {
         workspaceDrag.cancel()
     }
     function onShelfChanged() { window.checkMenuOwner(); window.syncShelf() }
+    function onWindowsChanged() { window.checkMenuWindows() }
     function onTailnetChanged() { window.checkMenuOwner() }
     function onDriveFoldersChanged() { window.syncDrives() }
   }
@@ -255,7 +290,7 @@ PanelWindow {
   // leaving, until it has sunk away (DriveSlot), then forgetDrive drops it.
   ListModel { id: driveKeys }
   property var driveByKey: ({})
-  function folderKey(d) { return JSON.stringify([d.dev, d.disk, d.sequence, d.path]) }
+  function folderKey(d) { return JSON.stringify([d.dev, d.disk, d.sequence, d.mountId, d.path]) }
   function syncDrives() {
     var map = Object.assign({}, window.driveByKey)
     var keys = window.dock.driveFolders.map(function(d) {
@@ -330,11 +365,10 @@ PanelWindow {
 
   // The background owns the drag over folded groups. Refit once, before
   // choosing an icon, and keep the group open across gaps between icons.
-  function unfoldForFiles(area, drag) {
+  function unfoldForFiles(at) {
     if (window.dragging || window.gridDragging || window.dock.reordering) return
-    var at = area.mapToItem(window.contentItem, drag.x, drag.y)
     var item = window.inside(tailnetGroup, at) ? tailnetGroup : window.targetItem(at)
-    if (!item || !item.collapsed || !(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) return
+    if (!item || !item.collapsed) return
     window.holdAnchor(item)
     window.openItem(item, true)
   }
@@ -458,7 +492,9 @@ PanelWindow {
     if (!engaged) { window.lastDwellX = -100; settle.restart() }
     // Back mid-slide: stop where the dock is.
     else {
-      window.heldHeight = window.slotSize
+      // Re-entering with files before settle fires must not shrink the
+      // surface under the selected icon.
+      window.heldHeight = window.dropHover ? Math.max(window.heldHeight, window.slotSize) : window.slotSize
       if (window.anchorItem && window.centring > 0) window.holdAnchor(window.anchorItem)
     }
   }
@@ -689,17 +725,51 @@ PanelWindow {
   // The workspace of the app whose menu is open, -1 on the shelf.
   property int menuWs: 0
 
+  // Keep the original row order and titles. A shelf window can move while
+  // its menu stays open, but no other window can take over its row.
+  function checkMenuWindows() {
+    var group = window.menuEntries[0]
+    if (!window.menuAnchor || !group || !group.choices) return
+    var live = Model.liveWindows(group.choices, window.dock.windows, group.key, group.ws)
+    if (live.length !== group.choices.length) { window.closeMenu(); return }
+    var byHandle = new Map(live.map(function(w) { return [w.toplevel, w] }))
+    if (byHandle.size !== group.choices.length) { window.closeMenu(); return }
+    var entries = null
+    group.choices.forEach(function(row, i) {
+      var current = byHandle.get(row.toplevel)
+      var ws = group.ws === -1 ? current.ws : 0
+      if (row.ws === ws && row.focused === current.focused) return
+      if (!entries) entries = window.menuEntries.slice()
+      row.ws = ws
+      row.focused = current.focused
+      entries[i + 1] = Object.assign({}, entries[i + 1], {
+        text: ws ? window.dock.t("menu.shelfWindow", ws, row.title) : row.title, checked: row.focused
+      })
+    })
+    if (entries) window.menuEntries = entries
+  }
+
   // Hidden workspaces need not have delegates. A menu anchored at » still
   // belongs to the app on its original workspace, or the original peer.
   property var menuOwner: null
+  function menuDevice(owner) {
+    return window.dock.tailnet.devices.find(function(p) {
+      return p.id === owner.id && p.dns === owner.dns && p.canSend === owner.canSend
+    })
+  }
   function checkMenuOwner() {
     var owner = window.menuOwner
     if (!owner) return
     var d = window.dock
     if (window.menuWs === 0) {
-      if (!d.tailnet.devices.some(function(p) {
-        return p.id === owner.id && p.dns === owner.dns && p.canSend === owner.canSend
-      })) window.closeMenu()
+      const peer = window.menuDevice(owner)
+      if (!peer) window.closeMenu()
+      else if (peer.name !== owner.name || peer.ipv4 !== owner.ipv4 || peer.ipv6 !== owner.ipv6) {
+        const entries = window.deviceEntries(peer)
+        window.menuOwner = peer
+        // Copy is the device menu's only submenu. Refresh its parent too.
+        window.menuEntries = window.menuEntries[0].back ? window.submenuEntries(entries, entries.length - 1) : entries
+      }
     } else {
       var section = d.sections.find(function(s) { return s.id === window.menuWs })
       var items = window.menuWs < 0 ? d.shelf : section && section.items
@@ -713,14 +783,17 @@ PanelWindow {
     var out = []
     var choices = Model.windowChoices(item.windows, ws)
     if (choices.length) {
-      out.push({ header: d.t("menu.windows") })
+      const group = { header: d.t("menu.windows"), choices: choices, key: item.key, ws: ws }
+      out.push(group)
       choices.forEach(function(row, i) {
-        var title = row.title || d.t("menu.window", i + 1)
+        if (!row.title) row.title = d.t("menu.window", i + 1)
         out.push({
-          text: row.ws ? d.t("menu.shelfWindow", row.ws, title) : title,
+          text: row.ws ? d.t("menu.shelfWindow", row.ws, row.title) : row.title,
           checked: row.focused,
           run: function() {
-            d.focusWindow(d.windows.find(function(w) { return w.toplevel === row.toplevel }))
+            // The overlay closes the menu before invoking its action.
+            var live = Model.liveWindows([row], d.windows, group.key, group.ws)
+            if (live.length === 1) d.focusWindow(live[0])
           }
         })
       })
@@ -755,21 +828,35 @@ PanelWindow {
 
   // A tailnet machine: open it in Files, send it files, copy its names and
   // addresses (a submenu).
-  function openDeviceMenu(anchor, device) {
+  function deviceEntries(device) {
     var d = window.dock
-    var copy = [device.name, device.dns, device.ipv6, device.ipv4]
-      .filter(function(v) { return !!v })
-      .map(function(v) { return { text: v, run: function() { d.copyText(v) } } })
-    window.hovered = null
-    window.closePreview()
-    window.closeFolder()
-    window.menuEntries = [].concat(
+    var copy = ["name", "dns", "ipv6", "ipv4"]
+      .filter(function(field) { return !!device[field] })
+      .map(function(field) {
+        var value = device[field]
+        return { text: value, run: function() {
+          var peer = window.menuDevice(device)
+          if (peer && peer[field] === value) d.copyText(value)
+        } }
+      })
+    return [].concat(
       d.hasFiles ? [{ text: d.t("tailnet.open"), run: function() { d.openDevice(device) } }] : [],
       device.canSend ? [{ text: d.t("tailnet.send"), run: function() { d.sendTo(device) } }] : [],
       [{ text: d.t("tailnet.copy"), submenu: copy }])
+  }
+  function openDeviceMenu(anchor, device) {
+    window.hovered = null
+    window.closePreview()
+    window.closeFolder()
+    window.menuEntries = window.deviceEntries(device)
     window.menuWs = 0
-    window.menuOwner = anchor === more ? device : null
     window.menuAnchor = anchor
+    window.menuOwner = device
+  }
+
+  function submenuEntries(entries, index) {
+    var entry = entries[index]
+    return [{ text: "‹  " + entry.text, back: entries, backIndex: index }, { header: "" }].concat(entry.submenu)
   }
 
   // The apps button's and the empty dock's menu: smart auto-hide at hand, and
@@ -830,25 +917,42 @@ PanelWindow {
     }
     return null
   }
+  // Validate both keyboard selection and mouse presses by the occupant
+  // of the slot, which can move independently of the overflow cut.
+  function overflowKey(entry, item) {
+    if (entry.index !== undefined && !item) return ""
+    var key = [entry.kind, entry.key]
+    if (entry.kind === "app") key.push(item.key)
+    // Two shortcuts can share a path but have different names or options.
+    else if (entry.kind === "folder") key.push(item.path, item.name, item.icon, item.sort, item.display, item.view)
+    else if (entry.kind === "drive") key.push(window.folderKey(item))
+    else if (entry.kind === "device") key.push(item.id, item.dns)
+    return JSON.stringify(key)
+  }
   function overflowAction(entry, context, value) {
+    if (!window.overflowOpen) return
     var d = window.dock, key = entry.key
     var section = window.sectionsById[key]
     var item = window.overflowValue(entry)
-    window.closeMenu()
-    if (value !== item) return
+    // A focus change rebuilds app objects between press and release. Keep
+    // the original scope and key, but act on the freshly resolved object.
+    var selected = window.overflowKey(entry, value)
+    if (!selected || selected !== window.overflowKey(entry, item)) { window.closeMenu(); return }
+    // Leave the grab in place. Setting the new anchor dismisses » once
+    // the context menu is ready, without a frame with no keyboard owner.
+    if (entry.kind === "workspace" || (!context && entry.kind !== "device")) window.closeMenu()
     if (entry.kind === "app") {
-      if (!item) return
       if (context) window.openMenu(more, item, key === "shelf" ? -1 : Number(key))
       else if (key === "shelf") d.activateOnShelf(item)
       else d.activateInSection(item, Number(key))
     } else if (entry.kind === "workspace" && section) d.activateSpace(section)
     else if (entry.kind === "folder" || entry.kind === "drive") {
       var folder = window.overflowFolder(entry)
-      if (!item || !folder || folder.folder.path !== item.path || folder.folder.dev !== item.dev) return
+      if (!folder || window.overflowKey(entry, folder.folder) !== selected) { window.closeMenu(); return }
       if (context) window.openFolderMenu(folder)
       else window.toggleFolder(folder)
     } else if (entry.kind === "device") {
-      if (item) window.openDeviceMenu(more, item)
+      window.openDeviceMenu(more, item)
     } else if (entry.kind === "trash") {
       if (context) trashIcon.openMenu()
       else d.trash.open()
@@ -968,16 +1072,37 @@ PanelWindow {
       Item { id: menuSpot; width: 1; height: 1 }
     }
     DropArea {
-      id: backgroundDrop
       anchors.fill: parent
-      // Taken, so it hears the drag leave; the icons above it take drops.
+      function point(event) { return mapToItem(window.contentItem, event.x, event.y) }
       onEntered: function(drag) {
-        window.dropOwner = backgroundDrop
-        window.unfoldForFiles(backgroundDrop, drag)
+        window.clearFileDrop()
+        var paths = Model.droppedPaths(drag.urls)
+        if (window.obscured || !(drag.supportedActions & Qt.CopyAction) || !paths.length) {
+          drag.accepted = false
+          return
+        }
+        window.trackFileDrop(point(drag), paths)
+        drag.accept(Qt.CopyAction)
       }
-      onPositionChanged: function(drag) { window.unfoldForFiles(backgroundDrop, drag) }
-      onExited: window.leaveDrop(backgroundDrop)
-      onDropped: function(event) { window.leaveDrop(backgroundDrop); event.accepted = false }
+      onPositionChanged: function(drag) {
+        if (!window.dropHover) { drag.accepted = false; return }
+        window.trackFileDrop(point(drag), window.dropPaths)
+        drag.accept(Qt.CopyAction)
+      }
+      onExited: window.clearFileDrop()
+      onDropped: function(event) {
+        // A release can arrive without a last move. Never select a new
+        // recipient here, and keep the layout held until submission.
+        const target = window.fileTargetAt(strip, point(event))
+        const paths = Model.droppedPaths(event.urls)
+        const original = window.dropPaths
+        if (target && !window.obscured && target === window.dropOwner && window.dropSlot
+            && target.key() === window.dropSlot.key && (event.supportedActions & Qt.CopyAction)
+            && original && paths.length === original.length && paths.every((path, i) => path === original[i])
+            && target.submit(paths)) event.accept(Qt.CopyAction)
+        else event.accepted = false
+        window.clearFileDrop()
+      }
     }
 
     // No animation of its own: it follows its sections' frame by frame, so
@@ -1064,8 +1189,11 @@ PanelWindow {
         function insertIndex(at) { return collapsed ? -1 : window.slotIndex(shelfCells, count, at) }
         readonly property int extraWidth: Math.max(0, Fit.rowWidth(window.fit, count) - Math.max(window.slotSize, shelfStack.width))
         readonly property bool collapsed: plan.folded && window.springKey !== dropKey
-        readonly property var stackItems: window.dock.shelf.filter(function(i) { return i.windows.length > 0 })
-          .concat(window.dock.shelf.filter(function(i) { return i.windows.length === 0 }))
+        readonly property var stackItems: {
+          var items = window.dock.shelf.slice(0, count)
+          return items.filter(function(i) { return i.windows.length > 0 })
+            .concat(items.filter(function(i) { return i.windows.length === 0 }))
+        }
         width: Math.max(shelfContent.width, window.slotSize)
         height: window.slotSize
         radius: Model.corner(Style.cornerRadius, 8)

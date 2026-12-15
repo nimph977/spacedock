@@ -27,6 +27,11 @@ Item {
     enabled: group.dockWindow.animateFold
     NumberAnimation { duration: group.dock.duration(220); easing.type: Easing.OutCubic }
   }
+  // A file drag snaps both the geometry and the crossfade to the same
+  // state, so the highlighted recipient can take an immediate drop.
+  property real fade: collapsed ? 0 : 1
+  readonly property real reveal: dockWindow.fitFrozen ? (collapsed ? 0 : 1) : fade
+  Behavior on fade { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
   readonly property int rowWidth: Fit.rowWidth(dockWindow.fit, Math.min(plan.count, devices.length))
   width: Math.round(dockWindow.slotSize + (rowWidth - dockWindow.slotSize) * unfold)
   clip: unfold < 1
@@ -38,10 +43,10 @@ Item {
     id: row
     spacing: group.dockWindow.iconGap
     // Folded, the machines under the mark take no hover, clicks or drops.
-    enabled: !group.collapsed && group.unfold === 1
-    opacity: group.collapsed ? 0 : 1
+    // Let a drag enter a visible icon during an automatic unfold.
+    enabled: !group.collapsed
+    opacity: group.reveal
     visible: opacity > 0
-    Behavior on opacity { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
     Repeater {
       model: group.devices
       delegate: Device {}
@@ -53,9 +58,8 @@ Item {
     width: group.dockWindow.slotSize
     height: group.dockWindow.slotSize
     enabled: group.collapsed
-    opacity: group.collapsed ? 1 : 0
+    opacity: 1 - group.reveal
     visible: opacity > 0
-    Behavior on opacity { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
     readonly property string art: group.dock.glyphSource("tailscale")
     // The icon set's Tailscale icon in the theme's colours, where the set has one.
     SmoothIcon {
@@ -109,42 +113,24 @@ Item {
     onHoveredChanged: group.dockWindow.hoverIcon(hovered ? device : null, modelData.name)
     readonly property string hoverStyle: group.dock.config.hover
 
-    readonly property bool dropOver: drop.containsDrag && group.dockWindow.dropOwner === drop
-    readonly property bool dropOk: dropOver && drop.armed && modelData.canSend
-    DropArea {
+    readonly property bool dropOver: group.dockWindow.dropOwner === drop
+    readonly property bool dropOk: dropOver && modelData.canSend
+    readonly property alias fileDrop: drop
+    Item {
       id: drop
-      property string peerId: ""
-      property string dns: ""
-      property bool armed: false
       anchors.fill: parent
-      onEntered: function(drag) {
-        if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
-          drag.accepted = false
-          return
-        }
-        peerId = device.modelData.id || ""
-        dns = device.modelData.dns || ""
-        armed = group.dockWindow.enterSlot(drop, drag, JSON.stringify([peerId, dns]))
-        drag.accept(Qt.CopyAction)
+      function key() { return JSON.stringify(["peer", device.modelData.id, device.modelData.dns]) }
+      function enter(paths) {
+        if (group.unfold < 1) group.dockWindow.holdAnchor(group)
+        return true
       }
-      onExited: {
-        var peer = group.devices[device.index]
-        group.dockWindow.exitSlot(drop, peer && peer.id === peerId && peer.dns === dns)
-      }
-      onDropped: function(event) {
+      function submit(paths) {
         // Capture the recipient while the row is still held open. The
         // backing list can change before Qt retires its old delegates.
-        var peer = group.devices[device.index]
-        var current = armed && row.opacity === 1
-          && peerId && dns && peer && peer.id === peerId && peer.dns === dns && peer.canSend
-          && !group.devices.some(function(p) { return p.id !== peerId && p.dns === dns })
-        var paths = Model.droppedPaths(event.urls)
-        if (!group.dockWindow.finishDrop(drop, event) || !current || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
-          event.accepted = false
-          return
-        }
-        event.accept(Qt.CopyAction)
+        var peer = Model.currentPeer(group.devices, device.modelData)
+        if (row.opacity !== 1 || !peer || !peer.canSend || peer !== group.devices[device.index]) return false
         group.dock.sendTo(peer, paths)
+        return true
       }
     }
 
@@ -181,6 +167,7 @@ Item {
 
     MouseArea {
       id: mouse
+      enabled: group.unfold === 1
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor

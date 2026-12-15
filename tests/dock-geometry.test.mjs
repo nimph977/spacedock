@@ -28,7 +28,8 @@ test("Qt Quick lays out the dock within the plan", t => {
     PanelWindow: `Item {
       id: win
       property Item contentItem: win
-      property var screen: ({ name: "test", height: 480, width: width })
+      property int screenHeight: 480
+      property var screen: ({ name: "test", height: screenHeight, width: width })
       width: screen.width
       property var mask
       property color color
@@ -42,11 +43,11 @@ test("Qt Quick lays out the dock within the plan", t => {
     ScreencopyView: "Item { property var captureSource; property bool live; property bool hasContent; property size constraintSize; property size sourceSize }"
   })
   mock("Quickshell.Hyprland", {
-    Hyprland: "QtObject { property var toplevels: ({values: []}); property var monitors: toplevels; property var workspaces: toplevels }",
+    Hyprland: "QtObject { property var toplevels: ({values: []}); property var monitors: toplevels; property var workspaces: toplevels; function refreshToplevels() {} }",
     HyprlandFocusGrab: "Item { property bool active; property var windows; signal cleared() }"
   })
   mock("Quickshell.Io", {
-    Process: "Item { property bool running; property var command; property var stdout; signal exited(int code, int status) }",
+    Process: "Item { property bool running; property var command; property var stdout; signal started(); signal exited(int code, int status) }",
     SplitParser: "Item { signal read(string line) }",
     StdioCollector: "Item { property string text; signal streamFinished() }"
   })
@@ -63,6 +64,7 @@ test("Qt Quick lays out the dock within the plan", t => {
     Color: `QtObject {
       property color accent: "blue"
       property color warning: "yellow"
+      property color urgent: "red"
       property var menu: ({background:"black", text:"white", border:"gray", selectedBackground:"gray", selectedText:"white"})
       property var popups: menu
       property var tooltip: menu

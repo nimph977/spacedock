@@ -92,18 +92,36 @@ Item {
   property var confirmed: null
   readonly property bool canCapture: !!request && confirmed === request
 
-  function checkOutputs() {
+  function revoke() {
+    expiry.stop()
     confirmed = null
+  }
+
+  function checkOutputs(renew) {
+    if (!renew) revoke()
     // Even switching away and back to the same monitor cancels the old reply.
+    probe.sentAt = Date.now()
     probe.submit(request ? ["timeout", "2", "hyprctl", "-j", "monitors"] : null)
   }
-  onRequestChanged: checkOutputs()
+  onRequestChanged: checkOutputs(false)
+  // Count from submission so a late reply cannot extend an old observation.
+  // Expiry is independent of the worker, including when it stops replying.
+  Timer { id: expiry; onTriggered: preview.confirmed = null }
   LatestProcess {
     id: probe
+    property double sentAt: 0
     stdout: StdioCollector { id: reply }
     onDone: function(ok) {
       var r = preview.request
-      if (ok && r && Model.previewOutputsAwake(reply.text, r.dock, r.source)) preview.confirmed = r
+      var age = Date.now() - sentAt
+      var lifetime = 3 * refresh.interval
+      if (!ok || !r || age < 0 || age >= lifetime || !Model.previewOutputsAwake(reply.text, r.dock, r.source)) {
+        preview.revoke()
+        return
+      }
+      expiry.interval = lifetime - age
+      expiry.restart()
+      if (preview.confirmed !== r) preview.confirmed = r
     }
   }
 
@@ -111,19 +129,20 @@ Item {
     target: Hyprland
     ignoreUnknownSignals: true
     function onRawEvent(event) {
-      if (event.name === "dpms") preview.checkOutputs()
+      if (event.name === "dpms") preview.checkOutputs(false)
     }
   }
 
-  // Keep the existing wake/sleep check only while tiles are showing. Retry
-  // a failed probe, but never interrupt a slow reply or restart live streams.
+  // Renew both outputs together while tiles are showing. A pending renewal
+  // neither interrupts a still-valid stream nor extends its deadline.
   Timer {
+    id: refresh
     running: preview.shown && preview.layout.length > 0
     repeat: true
     interval: 500
     onTriggered: {
       Hyprland.refreshMonitors()
-      if (preview.request && !preview.canCapture && !probe.running && !probe.queued) preview.checkOutputs()
+      if (preview.request && !probe.running && !probe.queued) preview.checkOutputs(true)
     }
   }
 

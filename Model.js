@@ -830,7 +830,7 @@ function previewLayout(windows, area, boxW, boxH, inset) {
       y: Math.round((w.at[1] - area.y) * sy) + g,
       width: Math.max(1, Math.round(w.size[0] * sx) - g * 2),
       height: Math.max(1, Math.round(w.size[1] * sy) - g * 2),
-      z: -(w.focusHistory >= 0 ? w.focusHistory : 99)
+      z: -(Number.isFinite(w.focusHistory) && w.focusHistory >= 0 ? w.focusHistory : Number.MAX_SAFE_INTEGER)
     }
   })
 }

@@ -284,7 +284,7 @@ Item {
       id: stack
       dockWindow: sec.dockWindow
       height: parent.height
-      items: sec.count ? sec.items : []
+      items: sec.items.slice(0, sec.count)
       running: !!sec.section && sec.section.running
       agentState: sec.collapsed ? sec.agentState : ""
       urgent: sec.urgent && sec.dock.config.attention === "bounce"

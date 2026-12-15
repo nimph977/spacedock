@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
@@ -20,6 +21,35 @@ Rectangle {
   readonly property var entries: !dockWindow.fit.overflow ? [] : Fit.hidden(dockWindow.fit.source, dockWindow.fit).filter(function(e) {
     return e.kind !== "drive" || !!menu.dockWindow.overflowFolder(e)
   })
+
+  // Fit and the underlying lists can change in either order. Reconcile
+  // them together, keeping the previous keys until the new cut is ready.
+  readonly property var keys: entries.map(e => dockWindow.overflowKey(e, dockWindow.overflowValue(e)))
+  property var rowKeys: null
+  property var rows: []
+  function restoredIndex(previous, index) {
+    const selected = previous && previous[index]
+    if (!selected) return -1
+    // Identical shortcuts have no persistent ID. Keep the same occurrence
+    // on a refresh, but never guess which one moved after a list change.
+    if (previous === keys || (previous.length === keys.length && previous.every((key, i) => key === keys[i]))) return index
+    const next = keys.indexOf(selected)
+    return previous.indexOf(selected) === previous.lastIndexOf(selected)
+      && next === keys.lastIndexOf(selected) ? next : -1
+  }
+  function syncRows() {
+    if (rowKeys === keys || !dockWindow.overflowOpen) return
+    var previous = rowKeys
+    var selected = restoredIndex(previous, list.currentIndex)
+    rowKeys = keys
+    if (rows !== entries) {
+      rows = entries
+      Qt.callLater(list.ensureVisible)
+    }
+    if (previous) list.currentIndex = selected
+  }
+  onKeysChanged: Qt.callLater(syncRows)
+  Component.onCompleted: syncRows()
 
   width: Math.max(1, Math.min(maxWidth, Math.round(Style.spacing.dropdownWidth * 1.25)))
   height: Math.max(1, Math.min(maxHeight, entries.length * rowHeight + 2 * pad))
@@ -48,18 +78,37 @@ Rectangle {
     anchors.margins: menu.pad
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    model: menu.entries
+    model: menu.rows
     Component.onCompleted: forceActiveFocus()
     Controls.ScrollBar.vertical: Controls.ScrollBar {}
+    function ensureVisible() {
+      if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+    }
+    onCurrentIndexChanged: Qt.callLater(ensureVisible)
+    onHeightChanged: Qt.callLater(ensureVisible)
+    function activateSelection(context) {
+      if (!currentItem) return
+      if (currentItem.y < contentY || currentItem.y + currentItem.height > contentY + height) {
+        ensureVisible()
+        return
+      }
+      currentItem.activate(context)
+    }
     Keys.onEscapePressed: menu.dockWindow.closeMenu()
-    Keys.onReturnPressed: if (currentItem) currentItem.activate(false)
-    Keys.onMenuPressed: if (currentItem) currentItem.activate(true)
+    Keys.onReturnPressed: activateSelection(false)
+    Keys.onEnterPressed: activateSelection(false)
+    Keys.onMenuPressed: activateSelection(true)
     delegate: Rectangle {
       id: row
       required property var modelData
       required property int index
       readonly property var value: menu.dockWindow.overflowValue(modelData)
-      function activate(context) { menu.dockWindow.overflowAction(modelData, context, value) }
+      function activate(context) {
+        // The delegate may already show a replacement before syncRows runs.
+        if (menu.restoredIndex(menu.rowKeys, index) !== index) return
+        if (menu.rowKeys[index] === menu.dockWindow.overflowKey(modelData, value))
+          menu.dockWindow.overflowAction(modelData, context, value)
+      }
       width: list.width
       height: menu.rowHeight
       radius: Model.corner(Style.cornerRadius, 4)
@@ -87,10 +136,17 @@ Rectangle {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onEntered: list.currentIndex = row.index
+        // A newly created row under a still pointer must not steal selection.
+        onPositionChanged: list.currentIndex = row.index
+        property var pressedEntry
         property var pressedValue
-        onPressed: pressedValue = row.value
-        onClicked: function(event) { menu.dockWindow.overflowAction(row.modelData, event.button === Qt.RightButton, pressedValue) }
+        property var pressedKeys
+        onPressed: { pressedEntry = row.modelData; pressedValue = row.value; pressedKeys = menu.rowKeys }
+        onClicked: function(event) {
+          if (pressedEntry.kind === row.modelData.kind && pressedEntry.key === row.modelData.key
+              && pressedEntry.index === row.modelData.index && menu.restoredIndex(pressedKeys, row.index) === row.index)
+            menu.dockWindow.overflowAction(pressedEntry, event.button === Qt.RightButton, pressedValue)
+        }
       }
     }
   }

@@ -81,35 +81,19 @@ Item {
   }
 
   // Files dropped on the folder are copied into it.
-  readonly property bool dropOver: drop.containsDrag && dockWindow.dropOwner === drop
-  DropArea {
+  readonly property bool dropOver: dockWindow.dropOwner === drop
+  readonly property alias fileDrop: drop
+  Item {
     id: drop
-    property string selectedKey: ""
-    property bool armed: false
     anchors.fill: parent
-    onEntered: function(drag) {
-      if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
-        drag.accepted = false
-        return
-      }
-      selectedKey = folderIcon.dockWindow.folderKey(folderIcon.folder)
-      armed = folderIcon.dockWindow.enterSlot(drop, drag, selectedKey)
-      drag.accept(Qt.CopyAction)
-    }
-    function current() {
+    function key() { return "folder:" + folderIcon.dockWindow.folderKey(folderIcon.folder) }
+    function submit(paths) {
       var w = folderIcon.dockWindow
-      return selectedKey === w.folderKey(folderIcon.folder)
-        && (!folderIcon.drive || folderIcon.dock.driveFolders.some(d => w.folderKey(d) === selectedKey))
-    }
-    onExited: folderIcon.dockWindow.exitSlot(drop, current())
-    onDropped: function(event) {
-      var paths = Model.droppedPaths(event.urls)
-      if (!folderIcon.dockWindow.finishDrop(drop, event) || !armed || !current() || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
-        event.accepted = false
-        return
-      }
-      event.accept(Qt.CopyAction)
+      var selected = w.folderKey(folderIcon.folder)
+      var folders = folderIcon.drive ? folderIcon.dock.driveFolders : folderIcon.dock.config.folders
+      if (!folders.some(d => w.folderKey(d) === selected)) return false
       folderIcon.dock.copyInto(folderIcon.folder, paths)
+      return true
     }
   }
 

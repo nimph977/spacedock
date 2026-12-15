@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -14,10 +14,16 @@ const commons = "/usr/share/omarchy/shell/Commons"
 test("Quickshell opens and releases Spacedock popups on a private Wayland display",
   t => runShell(t, "shell.qml"))
 
+test("Quick Look keeps text readable above a nearly full-width folder on a portrait display",
+  t => runShell(t, "shell.qml", "540x960"))
+
 test("the full dock watches a nested folder and desktop entries through the same process",
   t => runShell(t, "services.qml"))
 
-async function runShell(t, fixture) {
+test("Omarchy's real grid and TUI launcher follow late edits and exact desktop ids",
+  t => runShell(t, "grid.qml"))
+
+async function runShell(t, fixture, mode = "1280x720") {
   for (const path of ["/usr/bin/sway", "/usr/bin/quickshell", commons]) {
     if (!existsSync(path)) return t.skip("requires " + path)
   }
@@ -34,19 +40,19 @@ async function runShell(t, fixture) {
   // No inherited display, Hyprland signature, session bus or user config.
   // Commons.Style polls hyprctl at startup. Give it a no-op in a private PATH.
   const env = {
-    HOME: dir, TMPDIR: dir, XDG_RUNTIME_DIR: dir, PATH: join(dir, "bin"),
+    HOME: dir, TMPDIR: dir, XDG_RUNTIME_DIR: dir, PATH: join(dir, "bin"), TEST_MODE: mode,
     DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus"), LANG: "C.UTF-8"
   }
   mkdirSync(env.PATH)
   for (const name of ["uname", "fc-match"]) symlinkSync("/usr/bin/" + name, join(env.PATH, name))
   symlinkSync("/usr/bin/true", join(env.PATH, "hyprctl"))
-  if (fixture === "services.qml") {
+  if (fixture === "services.qml" || fixture === "grid.qml") {
     if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
     if (spawnSync("/usr/bin/python3", ["-I", "-c", "from gi.repository import GioUnix"], { env }).status !== 0)
       return t.skip("requires python-gobject")
     for (const name of ["scripts", "i18n", "icons"])
       symlinkSync(join(root, name), join(dir, "Dock", name))
-    for (const tool of ["timeout", "cp", "bash", "sh", "inotifywait", "mkdir", "readlink", "python3", "sort"])
+    for (const tool of ["timeout", "cp", "mv", "bash", "sh", "inotifywait", "mkdir", "rmdir", "readlink", "python3", "sort"])
       symlinkSync("/usr/bin/" + tool, join(env.PATH, tool))
     env.XDG_DATA_HOME = join(dir, "data")
     env.XDG_DATA_DIRS = join(dir, "system")
@@ -56,14 +62,58 @@ async function runShell(t, fixture) {
     const app = "[Desktop Entry]\nType=Application\nName=Test\nExec=/usr/bin/true\nIcon="
     writeFileSync(join(dir, "data/applications/Fixture.desktop"), app + "original\n")
     writeFileSync(join(dir, "edited"), app + "updated\n")
+    writeFileSync(join(dir, "replacement"), app + "replaced\n")
+    writeFileSync(join(dir, "swapped"), app + "swapped\n")
     writeFileSync(join(dir, "Downloads/Sub/first"), "ok")
     writeFileSync(join(dir, "Other/last"), "ok")
     writeFileSync(join(dir, ".config/omarchy/spacedock.json"), JSON.stringify({
       trash: false, drives: false, tailnet: false, agentStatus: false, agentIcons: false,
+      driveFolder: { sort: "kind", extra: { custom: true } },
       folders: [{ path: "~/Downloads", display: "stack" }, { path: "~/Other" }]
     }))
   }
-  writeFileSync(join(dir, "sway.conf"), "xwayland disable\nswaybg_command -\noutput * mode 1280x720\n")
+  if (fixture === "grid.qml") {
+    const shell = "/usr/share/omarchy/shell"
+    for (const name of ["Ui", "plugins/dock/AppGrid.qml", "services/AppLibrary.qml", "services/AppSearch.js"])
+      if (!existsSync(join(shell, name))) return t.skip("requires Omarchy's " + name)
+    symlinkSync(join(shell, "Ui"), join(dir, "Ui"))
+    env.OMARCHY_PATH = dir
+    env.DBUS_SYSTEM_BUS_ADDRESS = env.DBUS_SESSION_BUS_ADDRESS
+    for (const tool of ["env", "awk"]) symlinkSync("/usr/bin/" + tool, join(env.PATH, tool))
+    for (const tool of ["omarchy-launch-versions", "find"])
+      symlinkSync("/usr/bin/true", join(env.PATH, tool))
+    mkdirSync(join(dir, "shell/services"), { recursive: true })
+    writeFileSync(join(dir, "shell/services/desktop-entries.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o700 })
+    const app = "[Desktop Entry]\nType=Application\nExec=/usr/bin/true\nName="
+    writeFileSync(join(dir, "data/applications/org.telegram.desktop.desktop"), app + "Chat\nIcon=chat\n")
+    writeFileSync(join(dir, "other-app"), app + "Other\nIcon=other\n")
+    const icon = join(dir, "changed.svg")
+    writeFileSync(icon, '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16"/></svg>')
+    writeFileSync(join(dir, "edited"), app + "Updated\nIcon=" + icon + "\nGenericName=Painter\nKeywords=canvas;\nComment=Illustrator\n")
+    writeFileSync(join(dir, "later"), app + "Renamed\nIcon=latest\n")
+
+    // Nothing outside this artificial login profile can resolve the editor.
+    env.MALLOC_CONF = "dirty_decay_ms:1000"
+    mkdirSync(join(dir, "login"))
+    writeFileSync(join(dir, ".bash_profile"), 'export PATH="$HOME/login:$PATH"\n')
+    rmSync(join(env.PATH, "bash"))
+    writeFileSync(join(env.PATH, "bash"), [
+      "#!/bin/sh", '[ "$1" = -lc ] || exec /usr/bin/bash "$@"', '. "$HOME/.bash_profile"',
+      "shift", 'exec /usr/bin/bash --noprofile --norc -c "$@"'
+    ].join("\n"), { mode: 0o700 })
+    writeFileSync(join(env.PATH, "omarchy-launch-tui"), '#!/bin/sh\nexec "$@"\n', { mode: 0o700 })
+    writeFileSync(join(env.PATH, "touch"), '#!/bin/sh\n: > "$HOME/unexpected"\n', { mode: 0o700 })
+    writeFileSync(join(dir, "login/editor"), [
+      "#!/usr/bin/python3 -I", "import json, os, sys",
+      "with open(os.environ['HOME'] + '/launched', 'a') as f:",
+      "    print(json.dumps([os.getenv('MALLOC_CONF'), *sys.argv[1:]]), file=f)"
+    ].join("\n"), { mode: 0o700 })
+    writeFileSync(join(dir, "launched"), "")
+    const tui = "[Desktop Entry]\nType=Application\nName=Editor\nTerminal=true\nExec=editor -f %F"
+    writeFileSync(join(dir, "data/applications/Editor.desktop"), tui + "\n")
+    writeFileSync(join(dir, "edited-tui"), tui + ' "two words" "$(touch unexpected)"\n')
+  }
+  writeFileSync(join(dir, "sway.conf"), "xwayland disable\nswaybg_command -\noutput * mode " + mode + "\n")
   const sway = spawn("/usr/bin/sway", ["-c", join(dir, "sway.conf")], {
     cwd: dir, timeout: 15000, env: { ...env, WLR_BACKENDS: "headless", WLR_RENDERER: "pixman",
       WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1" }
@@ -90,6 +140,15 @@ async function runShell(t, fixture) {
     // Sway lacks Hyprland's focus-grab protocol. QML diagnostics are failures.
     assert.doesNotMatch(log, /(?:WARN|ERROR).*\.qml[: ]|(?:Type|Reference|Syntax)Error:|Binding loop|ERROR:/)
     assert.match(log, /SPACEDOCK_POPUPS_OK/)
+    if (fixture === "grid.qml") {
+      const calls = readFileSync(join(dir, "launched"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+      assert.deepEqual(calls, [[null, "-f"], [null, "-f", "two words", "$(touch unexpected)"]])
+      assert.equal(existsSync(join(dir, "unexpected")), false)
+    }
+    if (fixture === "services.qml") {
+      const saved = JSON.parse(readFileSync(join(dir, ".config/omarchy/spacedock.json"), "utf8"))
+      assert.deepEqual(saved.driveFolder, { sort: "kind", extra: { custom: true }, view: "grid" })
+    }
   } finally {
     sway.kill()
     await exited

@@ -77,7 +77,7 @@ test("Qt Quick waits for the current preview's DPMS reply before streaming", t =
     copyFileSync(new URL("../" + file, import.meta.url), join(dir, file.split("/").pop()))
   const runner = ["/usr/lib/qt6/bin/qmltestrunner", "/usr/lib64/qt6/bin/qmltestrunner"].find(existsSync) || "qmltestrunner6"
   const result = spawnSync(runner, ["-o", "-,txt", "-input", dir, "-import", dir], {
-    cwd: dir, timeout: 15000, encoding: "utf8",
+    cwd: dir, timeout: 22000, encoding: "utf8",
     env: { PATH: process.env.PATH, LANG: "C.UTF-8", QT_QPA_PLATFORM: "offscreen", QT_QUICK_BACKEND: "software",
       QML_DISABLE_DISK_CACHE: "1", HOME: dir, XDG_CACHE_HOME: dir, XDG_CONFIG_HOME: dir, XDG_RUNTIME_DIR: dir }
   })

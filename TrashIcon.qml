@@ -150,23 +150,14 @@ Item {
 
   // GIO moves the originals itself. CopyAction transfers the URLs without
   // asking the source to delete anything, even when trashing fails.
-  DropArea {
+  readonly property alias fileDrop: drop
+  Item {
     id: drop
     anchors.fill: parent
-    onEntered: function(drag) {
-      if (icon.trash.busy || !(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
-        drag.accepted = false
-        return
-      }
-      icon.dockWindow.dropOwner = drop
-      drag.accept(Qt.CopyAction)
-    }
-    onExited: icon.dockWindow.leaveDrop(drop)
-    onDropped: function(event) {
-      if (icon.dockWindow.finishDrop(drop, event) && (event.supportedActions & Qt.CopyAction)
-          && icon.trash.move(Model.droppedPaths(event.urls))) event.accept(Qt.CopyAction)
-      else event.accepted = false
-    }
+    readonly property bool containsDrag: !!icon.dockWindow.dropHover && !icon.trash.busy
+    function key() { return "trash" }
+    function enter(paths) { return !icon.trash.busy }
+    function submit(paths) { return !icon.trash.busy && icon.trash.move(paths) }
   }
 
   MouseArea {
