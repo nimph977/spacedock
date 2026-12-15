@@ -51,34 +51,40 @@ fi
 # The name is joined into paths.
 [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || { echo "bad set name" >&2; exit 1; }
 
-mkdir -p "${OUT%/*}"
-stage=$(mktemp -d "${OUT%/*}/.stage.XXXXXX")
+umask 077
+mkdir -p "${OUT%/*}" || exit 1
+[[ ! -L $OUT && ( ! -e $OUT || -d $OUT ) ]] || exit 1
+stage=$(mktemp -d "${OUT%/*}/.stage.XXXXXX") || exit 1
 src=""
 trap 'rm -rf "$stage" ${src:+"$src"}' EXIT
 
 if [[ $SET != original ]]; then
-  src=$(mktemp -d)
+  src=$(mktemp -d) || exit 1
   for dir in "${DIRS[@]}"; do
     for icon in "$dir"/*.svg "$dir"/*.svg.tpl; do
       # A set cloned from git keeps its symlinks out, as Omarchy does.
       [[ -f $icon && ! ( -L $icon && -e $dir/.git ) ]] || continue
       name=${icon##*/}
       rm -f "$src/${name%.tpl}" "$src/${name%.tpl}.tpl"
-      cp "$icon" "$src/$name"
+      [[ $name != *[[:cntrl:]]* ]] || continue
+      cp -- "$icon" "$src/$name" || exit 1
     done
   done
-  for icon in "$src"/*.svg; do mv "$icon" "$stage/"; done
-  omarchy-theme-set-templates --icons "$CURRENT/theme" "$stage" "$src" >/dev/null 2>&1
+  for icon in "$src"/*.svg; do mv -- "$icon" "$stage/" || exit 1; done
+  omarchy-theme-set-templates --icons "$CURRENT/theme" "$stage" "$src" >/dev/null 2>&1 || exit 1
+  # The renderer can return success when a palette is missing.
+  for icon in "$src"/*.svg.tpl; do
+    name=${icon##*/}
+    [[ -s "$stage/${name%.tpl}" ]] || exit 1
+  done
 fi
 
-old=""
-if [[ -e $OUT ]]; then
-  old="${OUT}.old.$$"
-  rm -rf "$old"
-  mv "$OUT" "$old"
+# Publish in one rename. After an exchange the trap removes the previous set.
+if [[ -d $OUT ]]; then
+  mv -T --exchange --no-copy -- "$stage" "$OUT" || exit 1
+else
+  mv -T --no-copy -- "$stage" "$OUT" || exit 1
 fi
-mv "$stage" "$OUT"
-[[ -n $old ]] && rm -rf "$old"
 
 for icon in "$OUT"/*.svg; do
   name=${icon##*/}

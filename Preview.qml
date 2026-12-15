@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -21,15 +22,18 @@ Item {
   readonly property bool shown: !!section
 
   readonly property var workspace: Hyprland.workspaces.values.find(function(w) { return w.id === preview.ws }) || null
-  readonly property var monitor: workspace && workspace.monitor ? workspace.monitor : dockWindow.monitor
-  readonly property var area: monitor ? Model.monitorArea({
+  // The dock's screen can supply the shape for an empty workspace, but
+  // never stand in for a missing capture target.
+  readonly property var monitor: workspace ? workspace.monitor : null
+  readonly property var area: monitor && monitor.width > 0 && monitor.height > 0 ? Model.monitorArea({
     x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, scale: monitor.scale,
     transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform || 0 : 0
-  }) : { x: 0, y: 0, width: 16, height: 9 }
+  }) : dockWindow.area || { x: 0, y: 0, width: 16, height: 9 }
 
   readonly property int pad: Style.spacing.md
-  readonly property int boxHeight: dockWindow.previewHeight
-  readonly property int boxWidth: Math.min(Math.round(boxHeight * area.width / area.height), Math.round(dockWindow.width * 0.45))
+  readonly property var boxSize: Model.fitSize(area.width, area.height, dockWindow.width * 0.45, dockWindow.previewHeight)
+  readonly property int boxHeight: Math.round(boxSize.height)
+  readonly property int boxWidth: Math.round(boxSize.width)
 
   readonly property var windows: shown ? dock.windows.filter(function(w) { return w.ws === preview.ws }) : []
   readonly property var byAddress: {
@@ -38,6 +42,16 @@ Item {
     return map
   }
   readonly property var layout: Model.previewLayout(preview.windows, preview.area, boxWidth, boxHeight, 3)
+  readonly property var candidates: Model.previewCaptures(layout, byAddress, monitor, boxWidth, boxHeight)
+  // Keep the approval across geometry updates, but not a replacement
+  // window that reuses the same address.
+  property var sources: ({})
+  onCandidatesChanged: {
+    var keys = Object.keys(candidates)
+    if (keys.length !== Object.keys(sources).length || keys.some(k => candidates[k] !== sources[k]))
+      sources = candidates
+  }
+  readonly property var captures: canCapture ? confirmed.sources : ({})
   readonly property var layoutByAddress: {
     var map = {}
     preview.layout.forEach(function(t) { map[t.address] = t })
@@ -61,6 +75,57 @@ Item {
 
   // Window places come from Hyprland's last report; ask for a fresh one.
   onShownChanged: if (shown) Hyprland.refreshToplevels()
+
+  // refreshMonitors() has no per-request completion signal. The cache can
+  // veto a capture immediately, but cannot confirm that either output woke.
+  readonly property bool readyToCheck: shown && dockWindow.canPreview && Object.keys(sources).length > 0
+    && Model.outputAwake(dockWindow.monitor, Quickshell.screens, Hyprland.monitors.values)
+    && Model.outputAwake(monitor, Quickshell.screens, Hyprland.monitors.values)
+  // A new object invalidates the previous approval even when a connector
+  // is replaced by another with the same name and id.
+  readonly property var request: readyToCheck ? {
+    section: section, ws: ws, workspace: workspace, sources: sources, screens: Quickshell.screens,
+    dockMonitor: dockWindow.monitor, sourceMonitor: monitor,
+    dock: { name: dockWindow.monitor.name, id: dockWindow.monitor.id },
+    source: { name: monitor.name, id: monitor.id }
+  } : null
+  property var confirmed: null
+  readonly property bool canCapture: !!request && confirmed === request
+
+  function checkOutputs() {
+    confirmed = null
+    // Even switching away and back to the same monitor cancels the old reply.
+    probe.submit(request ? ["timeout", "2", "hyprctl", "-j", "monitors"] : null)
+  }
+  onRequestChanged: checkOutputs()
+  LatestProcess {
+    id: probe
+    stdout: StdioCollector { id: reply }
+    onDone: function(ok) {
+      var r = preview.request
+      if (ok && r && Model.previewOutputsAwake(reply.text, r.dock, r.source)) preview.confirmed = r
+    }
+  }
+
+  Connections {
+    target: Hyprland
+    ignoreUnknownSignals: true
+    function onRawEvent(event) {
+      if (event.name === "dpms") preview.checkOutputs()
+    }
+  }
+
+  // Keep the existing wake/sleep check only while tiles are showing. Retry
+  // a failed probe, but never interrupt a slow reply or restart live streams.
+  Timer {
+    running: preview.shown && preview.layout.length > 0
+    repeat: true
+    interval: 500
+    onTriggered: {
+      Hyprland.refreshMonitors()
+      if (preview.request && !preview.canCapture && !probe.running && !probe.queued) preview.checkOutputs()
+    }
+  }
 
   HoverHandler {
     id: hover
@@ -101,10 +166,13 @@ Item {
         required property string key
         readonly property var place: preview.layoutByAddress[key] || { x: 0, y: 0, width: 1, height: 1, z: 0 }
         readonly property var win: preview.byAddress[key] || null
+        readonly property var captureWindow: preview.canCapture && win && preview.captures[key] === win.toplevel
+          && win.ws === preview.confirmed.ws && win.monitor === preview.confirmed.sourceMonitor
+          ? win.toplevel : null
         x: place.x
         y: place.y
         // Above the box's own click area, the latest used on top.
-        z: 100 + place.z
+        z: 1 / (1 - place.z)
         width: place.width
         height: place.height
 
@@ -120,20 +188,26 @@ Item {
             sourceSize.width: side * 2
             sourceSize.height: side * 2
             source: tile.win ? preview.dock.iconFor(tile.win.key) : ""
-            visible: capture.opacity < 1
+            visible: !capture.item || (capture.item as Item).opacity < 1
             asynchronous: true
           }
         }
 
-        ScreencopyView {
+        Loader {
           id: capture
-          anchors.fill: parent
-          captureSource: tile.win && preview.shown ? tile.win.toplevel : null
-          live: true
-          // Fades in over the icon instead of popping.
-          opacity: hasContent ? 1 : 0
-          Behavior on opacity { NumberAnimation { duration: preview.dock.duration(160) } }
-          constraintSize: Qt.size(Math.round(tile.width * 2), Math.round(tile.height * 2))
+          anchors.centerIn: parent
+          active: !!tile.captureWindow
+          sourceComponent: ScreencopyView {
+            captureSource: tile.captureWindow
+            live: !!captureSource
+            constraintSize: Qt.size(tile.width * 2, tile.height * 2)
+            readonly property var frame: sourceSize.width > 0 && sourceSize.height > 0
+              ? Model.fitSize(sourceSize.width, sourceSize.height, tile.width, tile.height) : tile
+            width: frame.width
+            height: frame.height
+            opacity: hasContent ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: preview.dock.duration(160) } }
+          }
         }
 
         Rectangle {
@@ -189,6 +263,7 @@ Item {
       }
       Text {
         anchors.horizontalCenter: parent.horizontalCenter
+        textFormat: Text.PlainText
         text: preview.pinned.length ? preview.dock.t("preview.startSet") : preview.dock.t("preview.empty")
         color: Util.alpha(Commons.Color.foreground, 0.6)
         font.pixelSize: Math.round(preview.dockWindow.iconSize * 0.34)
@@ -200,6 +275,7 @@ Item {
     x: box.x + Style.spacing.md
     y: box.y + Style.spacing.sm
     z: 5
+    textFormat: Text.PlainText
     text: preview.ws
     color: Commons.Color.foreground
     style: Text.Outline

@@ -1,13 +1,12 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
 // A folder on the dock: its icon, or with "stack" its newest files piled up.
-// It lists the folder when it loads, when its popup opens and, as a stack,
-// every half minute. Left click shows the contents, right click the menu.
+// Opening it or changing a watched stack refreshes its contents.
+// Left click shows the contents, right click the menu.
 // A plugged-in drive is one too, which stays put: it leaves when ejected.
 Item {
   id: folderIcon
@@ -20,8 +19,8 @@ Item {
   readonly property var dock: dockWindow.dock
   readonly property string path: dock.expandPath(folder.path)
 
-  property var listing: []
-  readonly property var entries: Model.sortEntries(listing, folder.sort)
+  readonly property alias listing: files.result
+  readonly property alias entries: files.entries
   readonly property bool stack: folder.display === "stack" && entries.length > 0
 
   width: dockWindow.slotSize
@@ -31,69 +30,18 @@ Item {
   onHoveredChanged: dockWindow.hoverIcon(hovered && dockWindow.openFolderItem !== folderIcon ? this : null, folder.name)
 
   readonly property bool popupOpen: dockWindow.openFolderItem === folderIcon
+  property string nestedPath: ""
+  // The Loader can destroy the popup before its Binding gets to reset us.
+  onPopupOpenChanged: if (!popupOpen) nestedPath = ""
 
-  function refresh() {
-    if (!folderIcon.path) return
-    lister.running = false
-    lister.running = true
+  FolderListing {
+    id: files
+    dock: folderIcon.dock
+    path: folderIcon.path
+    sort: folderIcon.folder.sort
+    limit: folderIcon.popupOpen && !folderIcon.nestedPath ? Model.SHOWN_MAX : folderIcon.folder.display === "stack" ? 3 : 0
   }
-  Component.onCompleted: if (folder.display === "stack") refresh()
-  onPathChanged: if (folder.display === "stack" || popupOpen) refresh()
-  readonly property string displayMode: folder.display
-  onDisplayModeChanged: if (displayMode === "stack" && !listingText) refresh()
-
-  // Event-driven refresh from Spacedock's unified inotifywait watcher.
-  Timer {
-    id: dirtyDebounce
-    interval: 250
-    onTriggered: folderIcon.refresh()
-  }
-  Connections {
-    target: folderIcon.dock
-    function onFolderDirty(dir) {
-      if (dir === folderIcon.path && (folderIcon.folder.display === "stack" || folderIcon.popupOpen))
-        dirtyDebounce.restart()
-    }
-  }
-
-  // Fallback poll only when inotifywait is unavailable.
-  Timer {
-    interval: 60000
-    repeat: true
-    running: !folderIcon.dock.fsWatchOk && folderIcon.dock.displayAwake && folderIcon.folder.display === "stack"
-    onTriggered: folderIcon.refresh()
-  }
-
-  Process {
-    id: lister
-    command: Model.listCommand(folderIcon.path)
-    stdout: StdioCollector {
-      id: listOut
-      // An unchanged folder keeps its entries, so an open popup is not rebuilt.
-      onStreamFinished: if (listOut.text !== folderIcon.listingText) {
-        folderIcon.listingText = listOut.text
-        folderIcon.listing = Model.parseListing(listOut.text, folderIcon.path)
-      }
-    }
-  }
-  property string listingText: ""
-
-  // Thumbnails: only the top 3 while closed as a stack, the full popup batch
-  // when opened, and nothing when closed as a plain folder icon.
-  function requestThumbs(limit) {
-    if (limit <= 0 || !entries.length) return
-    var cmd = dock.thumbCommand(entries.slice(0, limit))
-    if (!cmd) return
-    thumbMaker.running = false
-    thumbMaker.command = cmd
-    thumbMaker.running = true
-  }
-  onEntriesChanged: requestThumbs(popupOpen ? Model.SHOWN_MAX : folder.display === "stack" ? 3 : 0)
-  onPopupOpenChanged: if (popupOpen) requestThumbs(Model.SHOWN_MAX)
-  Process {
-    id: thumbMaker
-    stdout: SplitParser { onRead: function(key) { folderIcon.dock.thumbReady(key) } }
-  }
+  function refresh() { files.refresh() }
 
   Item {
     id: art
@@ -133,23 +81,27 @@ Item {
   }
 
   // Files dropped on the folder are copied into it.
-  property var dropPaths: []
-  readonly property bool dropOver: drop.containsDrag
+  readonly property bool dropOver: drop.containsDrag && dockWindow.dropOwner === drop
   DropArea {
     id: drop
     anchors.fill: parent
     onEntered: function(drag) {
-      folderIcon.dropPaths = Model.droppedPaths(drag.urls)
-      folderIcon.dockWindow.dropHover = true
-      if (folderIcon.dropPaths.length) drag.accept(Qt.CopyAction)
-      else drag.accepted = false
+      if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
+        drag.accepted = false
+        return
+      }
+      folderIcon.dockWindow.dropOwner = drop
+      drag.accept(Qt.CopyAction)
     }
-    onExited: folderIcon.dockWindow.dropHover = false
-    onDropped: function(drop) {
-      folderIcon.dockWindow.dropHover = false
-      if (!folderIcon.dropPaths.length) return
-      drop.accept(Qt.CopyAction)
-      folderIcon.dock.copyInto(folderIcon.folder, folderIcon.dropPaths, folderIcon.refresh)
+    onExited: folderIcon.dockWindow.leaveDrop(drop)
+    onDropped: function(event) {
+      var paths = Model.droppedPaths(event.urls)
+      if (!folderIcon.dockWindow.finishDrop(drop, event) || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
+        event.accepted = false
+        return
+      }
+      event.accept(Qt.CopyAction)
+      folderIcon.dock.copyInto(folderIcon.folder, paths)
     }
   }
 
@@ -159,7 +111,7 @@ Item {
     color: Style.hoverFill
     border.width: 1
     border.color: folderIcon.dock.ink.accent
-    visible: folderIcon.dropOver && folderIcon.dropPaths.length > 0
+    visible: folderIcon.dropOver
   }
 
   // A press that moves becomes a drag: let go off the dock, the folder leaves it.

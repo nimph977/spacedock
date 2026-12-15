@@ -1,0 +1,98 @@
+import QtQuick
+import Quickshell.Io
+import "Model.js" as Model
+
+// Shared by the dock icon and by every level below it. Only a closed stack
+// needs a three-entry snapshot. A closed plain folder needs no work at all.
+Item {
+  id: files
+
+  required property var dock
+  required property string path
+  required property string sort
+  required property int limit
+
+  property var result: null
+  property var previous: null
+  readonly property var entries: result ? result.items : []
+  readonly property string directory: path.replace(/\/+$/, "") || "/"
+  readonly property string source: JSON.stringify([path, sort])
+  readonly property string script: decodeURIComponent(Qt.resolvedUrl("scripts/list-folder.py").toString().replace(/^file:\/\//, ""))
+
+  // Read the properties directly: a derived binding can still have the
+  // previous limit when onLimitChanged starts a new scan.
+  function request() { return JSON.stringify([path, sort, limit]) }
+  function refresh() {
+    scan.submit(Model.listCommand(script, path, sort, limit), request())
+  }
+
+  function reset() {
+    dirty.stop()
+    result = null
+    previous = null
+    thumbs.submit(null)
+    refresh()
+  }
+
+  // Throttle instead of restarting the timer on every write: a busy
+  // directory must still make progress while changes keep arriving.
+  Timer {
+    id: dirty
+    interval: 250
+    onTriggered: files.refresh()
+  }
+  Connections {
+    target: files.limit ? files.dock : null
+    function onFolderDirty(dir) {
+      if (dir === files.directory && !dirty.running) dirty.start()
+    }
+  }
+  Timer {
+    interval: 60000
+    repeat: true
+    running: files.limit > 0 && !files.dock.fsWatchOk && files.dock.displayAwake
+    onTriggered: files.refresh()
+  }
+
+  onSourceChanged: reset()
+  onLimitChanged: {
+    previous = null
+    if (limit === 3 && result && !result.failed) {
+      // Closing a popup only needs another scan if a refresh was pending.
+      result = Object.assign({}, result, { sample: true, items: entries.slice(0, 3) })
+      thumbs.submit(dock.thumbCommand(path, entries), request())
+      if (scan.activeRevision !== -1 || scan.queued) refresh()
+    } else if (limit === 0) {
+      reset()
+    } else {
+      thumbs.submit(null)
+      refresh()
+    }
+  }
+  Component.onCompleted: refresh()
+
+  LatestProcess {
+    id: scan
+    stdout: StdioCollector { id: output }
+    onDone: function(ok) {
+      var text = ok ? output.text : ""
+      if (files.previous === text) return
+      files.previous = text
+      var listing = Model.parseListing(text, files.path, files.limit)
+      listing.sample = files.limit === 3
+      files.result = listing
+      thumbs.submit(files.dock.thumbCommand(files.path, files.entries), files.request())
+    }
+  }
+
+  LatestProcess {
+    id: thumbs
+    stdout: SplitParser {
+      onRead: function(key) {
+        if (!thumbs.current) return
+        if (key === "stale" && !dirty.running) dirty.start()
+        else if (/^[a-f0-9]{32}$/.test(key)) files.dock.thumbReady(key)
+      }
+    }
+  }
+}

@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "DockFit.js" as Fit
 
 // The tailnet's online machines at the dock's end. Folded (as set) it is the
 // Tailscale mark, which opens while the pointer rests on it or files are
@@ -13,31 +14,34 @@ Item {
   required property var dockWindow
   readonly property var dock: dockWindow.dock
   readonly property var devices: dock.tailnet.devices
-  readonly property bool collapsed: Model.tailnetFolded(dock.config.tailnetFold, devices.length) && !dockWindow.isOpen(group)
+  readonly property string dropKey: "tailnet"
+  readonly property var plan: dockWindow.fit.rows.tailnet
+  readonly property bool collapsed: plan.folded
 
-  visible: dock.config.tailnet && devices.length > 0
+  visible: plan.count > 0 && devices.length > 0
   height: dockWindow.slotSize
   // As on the shelf: only the folding animates.
-  property real unfold: collapsed ? 0 : 1
-  Behavior on unfold { NumberAnimation { duration: group.dock.duration(220); easing.type: Easing.OutCubic } }
-  readonly property real rowWidth: row.visible && row.implicitWidth > 0 ? row.implicitWidth
-    : devices.length > 0 ? devices.length * dockWindow.slotSize + Math.max(0, devices.length - 1) * dockWindow.iconGap : 0
+  property real progress: collapsed ? 0 : 1
+  readonly property real unfold: dockWindow.animateFold ? progress : collapsed ? 0 : 1
+  Behavior on progress {
+    enabled: group.dockWindow.animateFold
+    NumberAnimation { duration: group.dock.duration(220); easing.type: Easing.OutCubic }
+  }
+  readonly property int rowWidth: Fit.rowWidth(dockWindow.fit, Math.min(plan.count, devices.length))
   width: Math.round(dockWindow.slotSize + (rowWidth - dockWindow.slotSize) * unfold)
   clip: unfold < 1
 
-  HoverHandler {
-    onHoveredChanged: if (hovered) openTimer.restart(); else openTimer.stop()
-  }
-  Timer { id: openTimer; interval: 450; onTriggered: group.dockWindow.openItem(group) }
+  HoverHandler { id: groupHover }
+  Timer { running: groupHover.hovered && group.dockWindow.canDwell; interval: 450; onTriggered: group.dockWindow.dwell(group) }
 
   Row {
     id: row
     spacing: group.dockWindow.iconGap
     // Folded, the machines under the mark take no hover, clicks or drops.
-    enabled: !group.collapsed
+    enabled: !group.collapsed && group.unfold === 1
     opacity: group.collapsed ? 0 : 1
     visible: opacity > 0
-    Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
+    Behavior on opacity { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
     Repeater {
       model: group.devices
       delegate: Device {}
@@ -51,7 +55,7 @@ Item {
     enabled: group.collapsed
     opacity: group.collapsed ? 1 : 0
     visible: opacity > 0
-    Behavior on opacity { NumberAnimation { duration: group.dock.duration(180) } }
+    Behavior on opacity { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
     readonly property string art: group.dock.glyphSource("tailscale")
     // The icon set's Tailscale icon in the theme's colours, where the set has one.
     SmoothIcon {
@@ -91,16 +95,13 @@ Item {
       cursorShape: Qt.PointingHandCursor
       onClicked: { group.dock.refreshTailnet(); group.dockWindow.openItem(group) }
     }
-    // Files brought over the mark open the group, as a folded shelf does for an app.
-    DropArea {
-      anchors.fill: parent
-      onEntered: function(drag) { group.dockWindow.dropHover = true; group.dockWindow.openItem(group); drag.accepted = false }
-    }
   }
 
   component Device: Item {
     id: device
     required property var modelData
+    required property int index
+    visible: index < group.plan.count
     width: group.dockWindow.slotSize
     height: group.dockWindow.slotSize
 
@@ -108,24 +109,38 @@ Item {
     onHoveredChanged: group.dockWindow.hoverIcon(hovered ? device : null, modelData.name)
     readonly property string hoverStyle: group.dock.config.hover
 
-    property var dropPaths: []
-    readonly property bool dropOver: drop.containsDrag
-    readonly property bool dropOk: dropOver && modelData.canSend && dropPaths.length > 0
+    readonly property bool dropOver: drop.containsDrag && group.dockWindow.dropOwner === drop
+    readonly property bool dropOk: dropOver && modelData.canSend
     DropArea {
       id: drop
+      property string peerId: ""
+      property string dns: ""
       anchors.fill: parent
       onEntered: function(drag) {
-        device.dropPaths = Model.droppedPaths(drag.urls)
-        group.dockWindow.dropHover = true
-        if (device.dropPaths.length) drag.accept(Qt.CopyAction)
-        else drag.accepted = false
+        if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
+          drag.accepted = false
+          return
+        }
+        peerId = device.modelData.id || ""
+        dns = device.modelData.dns || ""
+        group.dockWindow.dropOwner = drop
+        drag.accept(Qt.CopyAction)
       }
-      onExited: group.dockWindow.dropHover = false
-      onDropped: function(drop) {
-        group.dockWindow.dropHover = false
-        if (!device.dropOk) return
-        drop.accept(Qt.CopyAction)
-        group.dock.sendTo(device.modelData, device.dropPaths)
+      onExited: group.dockWindow.leaveDrop(drop)
+      onDropped: function(event) {
+        // Capture the recipient while the row is still held open. The
+        // backing list can change before Qt retires its old delegates.
+        var peer = group.devices[device.index]
+        var current = row.opacity === 1
+          && peerId && dns && peer && peer.id === peerId && peer.dns === dns && peer.canSend
+          && !group.devices.some(function(p) { return p.id !== peerId && p.dns === dns })
+        var paths = Model.droppedPaths(event.urls)
+        if (!group.dockWindow.finishDrop(drop, event) || !current || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
+          event.accepted = false
+          return
+        }
+        event.accept(Qt.CopyAction)
+        group.dock.sendTo(peer, paths)
       }
     }
 

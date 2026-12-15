@@ -14,6 +14,8 @@ Item {
   property int size: 14
   // Off with the dock's animations: the arc and the "!" hold still.
   property bool motion: true
+  readonly property real pulseScale: 1.25
+  readonly property int pulseMargin: Math.ceil(size * (pulseScale - 1) / 2)
 
   width: size
   height: size
@@ -34,8 +36,8 @@ Item {
       running: badge.state === "waiting" && badge.visible && badge.motion
       loops: Animation.Infinite
       onRunningChanged: if (!running) bg.scale = 1
-      ScaleAnimator { target: bg; from: 1; to: 1.25; duration: 450; easing.type: Easing.InOutSine }
-      ScaleAnimator { target: bg; from: 1.25; to: 1; duration: 450; easing.type: Easing.InOutSine }
+      ScaleAnimator { target: bg; from: 1; to: badge.pulseScale; duration: 450; easing.type: Easing.InOutSine }
+      ScaleAnimator { target: bg; from: badge.pulseScale; to: 1; duration: 450; easing.type: Easing.InOutSine }
     }
   }
 
@@ -58,6 +60,7 @@ Item {
   }
 
   Text {
+    textFormat: Text.PlainText
     anchors.centerIn: parent
     readonly property bool counts: badge.state === "working" && badge.count > 1
     visible: badge.state === "waiting" || badge.state === "done" || counts

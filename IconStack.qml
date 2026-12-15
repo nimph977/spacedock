@@ -43,7 +43,9 @@ Item {
     state: stack.agentState
     motion: stack.visible && stack.dockWindow.dock.animates && stack.dockWindow.shown
     size: Math.round(stack.dockWindow.iconSize * 0.36)
-    x: stack.small + stack.step * Math.max(0, stack.shown - 1) - width * 0.6
+    // Keep the ring clear of the next divider even at full pulse.
+    anchors.right: parent.right
+    anchors.rightMargin: pulseMargin
     y: Math.round((stack.height - stack.small) / 2) - height * 0.5 - stack.lift
     z: 5
   }

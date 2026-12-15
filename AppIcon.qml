@@ -34,7 +34,8 @@ Item {
   readonly property string hoverStyle: dockWindow.dock.config.hover
   readonly property string attention: dockWindow.dock.config.attention
   // A window of this app asked for attention and has not been seen since.
-  readonly property bool urgent: attention !== "off" && !!item && item.windows.length > 0 && dockWindow.dock.isUrgent(item.windows)
+  readonly property string urgency: attention !== "off" && item ? Model.windowUrgency(item.windows, dockWindow.dock.urgent) : ""
+  readonly property bool urgent: urgency !== ""
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, hovered ? dockWindow.dock.nameFor(key) : "")
 
   // Just dropped here from the launcher: it pops into the room it was given.
@@ -54,25 +55,38 @@ Item {
 
   // Files dragged over the icon: taken when the app opens all of their
   // types, then opened with it (in a section, on its workspace).
-  property var dropPaths: []
-  readonly property bool dropOver: drop.containsDrag
-  readonly property bool dropOk: dropOver && dockWindow.dock.canOpen(key, dropPaths)
+  property var dropCheck: null
+  readonly property bool dropOver: drop.containsDrag && dockWindow.dropOwner === drop
+  readonly property bool dropOk: dropOver && !!dropCheck && dropCheck.accepted
+  function cancelDrop() {
+    if (dropCheck) dropCheck.destroy()
+    dropCheck = null
+  }
+  Component.onDestruction: cancelDrop()
   DropArea {
     id: drop
     anchors.fill: parent
     onEntered: function(drag) {
-      icon.dropPaths = Model.droppedPaths(drag.urls)
-      icon.dockWindow.dropHover = true
-      if (!icon.dropPaths.length) { drag.accepted = false; return }
-      icon.dockWindow.dock.probeDrop(icon.dropPaths)
+      icon.cancelDrop()
+      if (drag.supportedActions & Qt.CopyAction)
+        icon.dropCheck = icon.dockWindow.dock.probeDrop(icon.key, Model.droppedPaths(drag.urls), icon.ws)
+      if (!icon.dropCheck) { drag.accepted = false; return }
+      icon.dockWindow.dropOwner = drop
       drag.accept(Qt.CopyAction)
     }
-    onExited: icon.dockWindow.dropHover = false
-    onDropped: function(drop) {
-      icon.dockWindow.dropHover = false
-      if (!icon.dropOk) return
-      drop.accept(Qt.CopyAction)
-      icon.dockWindow.dock.openWith(icon.key, icon.dropPaths, icon.ws)
+    onExited: {
+      icon.dockWindow.leaveDrop(drop)
+      icon.cancelDrop()
+    }
+    onDropped: function(event) {
+      if (!icon.dockWindow.finishDrop(drop, event) || !(event.supportedActions & Qt.CopyAction) || !icon.dropCheck
+          || !icon.dropCheck.submit(icon.key, Model.droppedPaths(event.urls), icon.ws)) {
+        icon.cancelDrop()
+        event.accepted = false
+        return
+      }
+      icon.dropCheck = null
+      event.accept(Qt.CopyAction)
     }
   }
 
@@ -84,7 +98,7 @@ Item {
     radius: width / 2
     color: icon.urgent && icon.attention === "pulse" ? icon.dockWindow.dock.ink.warning : icon.dockWindow.dock.ink.accent
     opacity: icon.dropOk ? 0.35
-      : icon.urgent && icon.attention === "pulse" ? 0.15 + 0.3 * icon.pulse
+      : icon.urgent && icon.attention === "pulse" ? (pulsing.running ? 0.15 + 0.3 * icon.pulse : 0.3)
       : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
     visible: opacity > 0
     scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
@@ -94,7 +108,8 @@ Item {
 
   property real pulse: 0
   SequentialAnimation on pulse {
-    running: icon.visible && icon.urgent && icon.attention === "pulse" && icon.dockWindow.dock.animates && icon.dockWindow.shown
+    id: pulsing
+    running: icon.visible && icon.urgency === "pulse" && icon.attention === "pulse" && icon.dockWindow.dock.animates && icon.dockWindow.shown
     loops: Animation.Infinite
     NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
     NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }

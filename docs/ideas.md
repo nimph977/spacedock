@@ -13,10 +13,6 @@ Not promised, roughly in order of value.
 ## Later
 
 - Hiding on tiled workspaces like Omarchy's dock.
-- Drives.
 - Per-monitor docks that show only that monitor's workspaces.
-- Dock fit and overflow when the dock outgrows the screen.
-- A gap preview while an app from the launcher is dragged onto the dock.
-- Terminal apps matched to their own entries (`org.omarchy.nvim`).
 - Named sets: save the windows of a workspace as its pins in one action.
 - Scroll on a section label to cycle its windows; middle-click to close.

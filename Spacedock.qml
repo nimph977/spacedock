@@ -22,8 +22,7 @@ Item {
   readonly property var appLibrary: shell && shell.appLibrary ? shell.appLibrary : appGrid.library
   readonly property string version: manifest && manifest.version ? manifest.version : ""
 
-  readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/spacedock.json"
-  property var config: Model.normalizeConfig({})
+  readonly property var config: Model.normalizeConfig(settings.value)
   readonly property real radius: Model.dockRadius(config, Style.cornerRadius)
   // Every dock animation runs for duration(ms), as the shell's run for
   // Style.duration(ms), but by the dock's own Animations setting.
@@ -39,49 +38,45 @@ Item {
   onDisplayAwakeChanged: if (displayAwake) {
     backdropRead.restart()
     if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
-    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0) procScanSoon.restart()
     if (root.config.tailnet) root.refreshTailnet()
   }
   // Looping cues (bounce, pulse, spinners) keep their tempo and only stop.
   readonly property bool animates: displayAwake && duration(100) > 0
   // A drag shows its result at once; the file catches up.
-  property var pins: config.pins
+  readonly property var pins: config.pins
 
   readonly property int activeWs: {
     var m = Hyprland.focusedMonitor
     return m && m.activeWorkspace ? m.activeWorkspace.id : -1
   }
 
-  // Cached DesktopEntries.heuristicLookup(appId), reset when installed apps change.
-  readonly property var _lookupStore: ({ map: {}, rev: -1 })
-  function lookupApp(appId) {
-    var store = root._lookupStore
-    var rev = root.appsRevision
-    if (store.rev !== rev) { store.map = {}; store.rev = rev }
-    var key = String(appId || "")
-    if (key in store.map) return store.map[key]
-    var entry = DesktopEntries.heuristicLookup(key)
-    store.map[key] = entry || null
-    return entry
+  AppCatalog {
+    id: appCatalog
+    onEntriesUpdated: if (root.appLibrary && typeof root.appLibrary.refreshIcons === "function")
+      root.appLibrary.refreshIcons()
   }
+  readonly property int appsRevision: appCatalog.revision
+  readonly property var windowKey: appCatalog.windowKey
 
-  // Every mapped app window on a normal workspace, keyed by desktop id.
-  readonly property var windows: {
-    var appsRevision = root.appsRevision
+  // Keep hidden windows as process boundaries even on a scratchpad.
+  readonly property var mappedWindows: {
     var out = []
     var list = Hyprland.toplevels.values
     for (var i = 0; i < list.length; i++) {
       var t = list[i]
       var w = t.wayland
-      if (!w || !w.appId || w.parent || !t.workspace || t.workspace.id < 1) continue
-      var entry = root.lookupApp(w.appId)
+      if (w && w.parent) continue
       var ipc = t.lastIpcObject || {}
-      var address = String(t.address || "")
+      if (!w || !w.appId || !t.workspace || t.workspace.id < 1) {
+        if (ipc.pid > 1) out.push({ pid: ipc.pid })
+        continue
+      }
+      var address = String(t.address || "").toLowerCase()
       if (address && address.indexOf("0x") !== 0) address = "0x" + address
       out.push({
-        // shortcut: terminal apps (org.omarchy.nvim) show as their own app id; claim them via Omarchy's TUI entries when that matters.
-        key: entry ? entry.id : w.appId,
+        key: root.windowKey(w.appId),
         ws: t.workspace.id,
+        monitor: t.monitor,
         address: address,
         focused: !!w.activated,
         pid: ipc.pid || 0,
@@ -93,14 +88,15 @@ Item {
     }
     return out
   }
+  // Only normal workspaces contribute icons and window actions.
+  readonly property var windows: root.mappedWindows.filter(function(w) { return w.ws >= 1 })
 
   // A pinned app that is not installed has nothing to launch: it is left out
   // until it is, and stays in the file.
   readonly property var shownPins: {
-    var appsRevision = root.appsRevision
     var out = {}
     for (var t in root.pins) {
-      var list = root.pins[t].filter(function(k) { return !!DesktopEntries.byId(k) })
+      var list = root.pins[t].filter(function(k) { return !!root.entry(k) })
       if (list.length) out[t] = list
     }
     return out
@@ -117,36 +113,34 @@ Item {
   signal reorderFinished(var path)
 
   function reorderWorkspaces(path) {
-    if (root.reordering || !root.raw || path.length < 2) return false
+    // Let pending application moves finish against the original workspace ids.
+    if (root.reordering || path.length < 2 || Object.keys(root.pendingMoves).length) return false
+    var pins = path.some(function(id) { return root.pins[id] }) ? Model.rotateSlots(root.pins, path) : null
+    if (!settings.move(path, pins)) { settings.failed(); return false }
     root.reorderPath = path
     root.reorderStarted()
-    var script = decodeURIComponent(Qt.resolvedUrl("scripts/reorder.lua").toString().replace(/^file:\/\//, ""))
-    reorderProc.command = ["hyprctl", "repl", "return assert(loadfile(" + JSON.stringify(script) + "))({" + path.join(",") + "})"]
-    reorderProc.running = true
     return true
   }
 
-  Process {
-    id: reorderProc
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var ok = text.trim() === "spacedock-ok"
-        if (ok) {
-          var path = root.reorderPath
-          if (path.some(function(id) { return root.pins[id] })) root.setPins(Model.rotateSlots(root.pins, path))
-          root.layouts = Model.rotateSlots(root.layouts, path)
-          layoutRead.restart()
-          Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.workspaces", "refresh"])
-        } else {
-          console.warn("[spacedock] Workspace reorder failed:", text.trim())
-          Quickshell.execDetached(["omarchy-notification-send", root.t("workspace.moveFailed")])
-        }
-        Hyprland.refreshMonitors()
-        Hyprland.refreshWorkspaces()
-        Hyprland.refreshToplevels()
-        reorderSettle.success = ok
-        reorderSettle.restart()
+  ConfigStore {
+    id: settings
+    onFailed: {
+      root.pendingMoves = Object.create(null)
+      Quickshell.execDetached(["omarchy-notification-send", root.t("settings.saveFailed")])
+    }
+    onMoveFinished: function(ok) {
+      if (ok) {
+        root.layouts = Model.rotateSlots(root.layouts, root.reorderPath)
+        Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.workspaces", "refresh"])
+      } else {
+        Quickshell.execDetached(["omarchy-notification-send", root.t("workspace.moveFailed")])
       }
+      layoutRead.restart()
+      Hyprland.refreshMonitors()
+      Hyprland.refreshWorkspaces()
+      Hyprland.refreshToplevels()
+      reorderSettle.success = ok
+      reorderSettle.restart()
     }
   }
 
@@ -189,8 +183,9 @@ Item {
     stdout: StdioCollector { onStreamFinished: root.layouts = Model.parseLayouts(this.text) }
   }
 
+  // Bind pins, icons and labels to the current entry even when the key stays put.
   function entry(key) {
-    return DesktopEntries.byId(key)
+    return appCatalog.entry(key)
   }
 
   IconSet {
@@ -204,20 +199,32 @@ Item {
 
   function iconFor(key) {
     var e = root.entry(key)
-    return iconSet.appIconSource(Model.iconNames(e && e.icon ? e.icon : "", key))
+    var src = iconSet.appIconSource(Model.iconNames(e && e.icon ? e.icon : "", key))
+    return e && e.revision && src.startsWith("file://")
+      ? src + (src.includes("?") ? "&" : "?") + "entry=" + e.revision : src
   }
 
   // ---- attention ----------------------------------------------------------
 
-  // { address: true } for windows that asked for attention and have not been
-  // in focus since. Hyprland reports it as a raw "urgent" event.
-  property var urgent: ({})
+  // One timer for the next settled request or pulse expiry across all docks.
+  property var attentionState: ({ requests: {}, urgent: {}, nextAt: 0 })
+  readonly property var urgent: attentionState.urgent
 
-  function isUrgent(windows) {
-    if (!windows || !windows.length) return false
-    for (var i = 0; i < windows.length; i++) if (root.urgent[windows[i].address]) return true
-    return false
+  function refreshAttention(event, data) {
+    var now = Date.now()
+    var next = Model.updateAttention(root.attentionState, root.windows, now, event, data)
+    if (next === root.attentionState) return
+    var reschedule = next.nextAt !== root.attentionState.nextAt || !attentionTimer.running
+    root.attentionState = next
+    if (!next.nextAt) attentionTimer.stop()
+    else if (reschedule) {
+      attentionTimer.interval = Math.max(1, next.nextAt - now)
+      attentionTimer.restart()
+    }
   }
+
+  Timer { id: attentionTimer; onTriggered: root.refreshAttention() }
+
   function itemsUrgent(items) {
     return Model.itemsUrgent(items, root.urgent)
   }
@@ -225,13 +232,10 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (event.name === "urgent") {
-        var address = "0x" + String(event.data || "").trim().replace(/^0x/i, "")
-        var focused = root.windows.some(function(w) { return w.focused && w.address === address })
-        if (focused || root.urgent[address]) return
-        var next = Object.assign({}, root.urgent)
-        next[address] = true
-        root.urgent = next
+      if (event.name === "urgent" || event.name === "activewindowv2" || event.name === "closewindow") {
+        root.refreshAttention(event.name, event.data)
+      } else if (event.name === "activespecial" || event.name === "activespecialv2" || event.name === "dpms") {
+        Hyprland.refreshMonitors()
       } else if (event.name === "configreloaded") {
         root._lastBlurSig = ""
         root.applyBlur()
@@ -241,11 +245,9 @@ Item {
       // Smart auto-hide needs window places, which Hyprland's data holds
       // only as of the last refresh.
       if (root.config.autohide === "smart" && root.placeEvents.indexOf(event.name) >= 0) placeRefresh.restart()
-      // Wake adaptive process scanner back to responsive cadence on desktop activity.
-      if ((root.config.agentStatus || root.config.agentIcons) && root.activityEvents.indexOf(event.name) >= 0) {
+      // Resume the short polling interval without spawning a scanner on every focus change.
+      if (root._procIdleStep && root.activityEvents.indexOf(event.name) >= 0)
         root._procIdleStep = 0
-        if (root.nonT3Pids.length > 0 && root.displayAwake) procScanSoon.restart()
-      }
     }
   }
 
@@ -284,7 +286,7 @@ Item {
     backdropRead.restart()
     fsWatchRestart.restart()
     if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
-    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0) procScanSoon.restart()
+    if (root.procScanArgs) procScanSoon.restart()
     if (root.config.tailnet) root.refreshTailnet()
   }
 
@@ -318,34 +320,40 @@ Item {
   }
 
   // Unified filesystem watcher: watches Omarchy's state dir, workspace layouts
-  // (when enabled) and stack folders in one inotifywait process instead of
-  // polling timers or multiple watchers.
+  // (when enabled), XDG applications, stacks and the visible level of
+  // each folder popup in one inotifywait process.
   signal folderDirty(string dir)
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/current"
   property bool backdropAgain: false
   property bool fsWatchOk: false
-  property bool _fsWatchRestarting: false
-
-  readonly property var stackFolderDirs: {
-    var seen = {}
-    var out = []
-    function add(f) {
-      if (!f || f.display !== "stack" || !f.path) return
-      var p = root.expandPath(f.path).replace(/\/+$/, "")
-      if (p && !seen[p]) { seen[p] = true; out.push(p) }
+  readonly property var openFolderDirs: {
+    const dirs = Object.create(null)
+    for (const name in root.dockWindows) {
+      const win = root.dockWindows[name]
+      const icon = win && win.openFolderItem
+      if (icon) dirs[(icon.nestedPath || icon.path).replace(/\/+$/, "") || "/"] = true
     }
-    var list = root.config.folders || []
-    for (var i = 0; i < list.length; i++) add(list[i])
-    var drives = root.driveFolders || []
-    for (var j = 0; j < drives.length; j++) add(drives[j])
-    return out
+    return Object.keys(dirs)
   }
   readonly property var watchedDirs: {
-    var out = [root.stateDir]
-    if (root.config.layoutIcons) out.push(root.layoutDir)
-    return out.concat(root.stackFolderDirs)
+    var seen = Object.create(null)
+    var out = []
+    function add(path) {
+      if (!path) return
+      var p = path.replace(/\/+$/, "") || "/"
+      if (!seen[p]) { seen[p] = true; out.push(p) }
+    }
+    add(root.stateDir)
+    if (root.config.layoutIcons) add(root.layoutDir)
+    var list = (root.config.folders || []).concat(root.driveFolders || [])
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].display === "stack") add(root.expandPath(list[i].path))
+    }
+    root.openFolderDirs.forEach(add)
+    appCatalog.directories.forEach(add)
+    return out
   }
-  readonly property string watchSignature: watchedDirs.join("\n")
+  readonly property string watchSignature: JSON.stringify(watchedDirs)
   onWatchSignatureChanged: fsWatchRestart.restart()
 
   function sampleBackdrop() {
@@ -375,45 +383,48 @@ Item {
     id: fsWatchRestart
     interval: 150
     onTriggered: {
-      root._fsWatchRestarting = true
-      fsWatch.running = false
-      fsWatch.command = ["bash", "-c",
+      fsWatch.submit(["bash", "-c",
         "mkdir -p \"$1\"; [ -n \"$2\" ] && mkdir -p \"$2\"; shift 2; "
         + "dirs=(); for d in \"$@\"; do [ -d \"$d\" ] && dirs+=(\"$d\"); done; "
         + "[ ${#dirs[@]} -gt 0 ] || exit 1; "
-        + "exec inotifywait -m -q -e create,delete,moved_to,moved_from,close_write --format '%w%f' \"${dirs[@]}\"",
-        "bash", root.stateDir, root.config.layoutIcons ? root.layoutDir : ""].concat(root.watchedDirs)
-      root._fsWatchRestarting = false
-      fsWatch.running = true
-      fsWatchHealth.restart()
+        + "exec inotifywait -m -q -e create,delete,moved_to,moved_from,close_write --no-newline --format '%w%f%0' -- \"${dirs[@]}\"",
+        "bash", root.stateDir, root.config.layoutIcons ? root.layoutDir : ""].concat(root.watchedDirs))
     }
   }
   Timer {
     id: fsWatchHealth
     interval: 800
-    onTriggered: if (fsWatch.running) root.fsWatchOk = true
+    onTriggered: {
+      if (!fsWatch.running || !fsWatch.current || fsWatchRestart.running) return
+      root.fsWatchOk = true
+      // A file can change between the first scan and installing the watch.
+      // Reconcile visible levels once after startup, never poll idle stacks.
+      root.openFolderDirs.forEach(function(dir) { root.folderDirty(dir) })
+    }
   }
-  Process {
+  LatestProcess {
     id: fsWatch
-    onExited: {
+    onStarted: fsWatchHealth.restart()
+    onDone: {
       fsWatchHealth.stop()
-      if (!root._fsWatchRestarting) root.fsWatchOk = false
+      root.fsWatchOk = false
     }
     stdout: SplitParser {
+      splitMarker: "\u0000"
       onRead: function(line) {
-        var full = String(line || "").trim()
+        var full = String(line || "")
         if (!full) return
+        appCatalog.changed(full)
         if (full.indexOf(root.stateDir + "/") === 0) {
-          var name = full.slice(root.stateDir.length + 1)
+          const name = full.slice(root.stateDir.length + 1)
           if (name === "background") backdropRead.restart()
           else if (name === "theme" || name === "theme.generation") { themeColorsFile.reload(); backdropRead.restart() }
           else if (name === "icons.revision") iconSet.notifyRevision()
         } else if (root.config.layoutIcons && full.indexOf(root.layoutDir + "/") === 0) {
           layoutRead.restart()
-        } else {
-          var slash = full.lastIndexOf("/")
-          if (slash > 0) root.folderDirty(full.slice(0, slash))
         }
+        var slash = full.lastIndexOf("/")
+        if (slash >= 0) root.folderDirty(full.slice(0, slash) || "/")
       }
     }
   }
@@ -444,7 +455,7 @@ Item {
 
   // { session: { state, pids } } as reported by hooks/agent-hook.
   property var agents: ({})
-  readonly property var agentByWindow: Model.agentWindows(root.agents, root.windows)
+  readonly property var agentByWindow: Model.agentWindows(root.agents, root.mappedWindows)
   // Process/herdr scan and T3 Code threads kept separately so T3 Code is
   // purely event-driven on its SQLite WAL and non-T3 process scans back off
   // on idle.
@@ -458,7 +469,7 @@ Item {
     sessions: root.procScan.sessions || {},
     t3: root.t3Scan
   })
-  readonly property var agentInfo: Model.agentInfo(root.agentScan, root.windows, root.agentByWindow)
+  readonly property var agentInfo: Model.agentInfo(root.agentScan, root.mappedWindows, root.agentByWindow)
 
   // { agent, state, count, rows } of an icon's windows, with what the
   // settings turn off left out.
@@ -498,27 +509,16 @@ Item {
   readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("scripts/agents.py").toString().replace(/^file:\/\//, ""))
   readonly property string t3Dir: (Quickshell.env("T3CODE_HOME") || Quickshell.env("HOME") + "/.t3") + "/userdata"
   readonly property bool hasT3Window: {
-    for (var i = 0; i < root.windows.length; i++) if (/t3code/i.test(root.windows[i].key)) return true
+    for (var i = 0; i < root.windows.length; i++) if (Model.isT3Code(root.windows[i].key)) return true
     return false
   }
-  readonly property var nonT3Pids: {
-    var out = []
-    var seen = {}
-    for (var i = 0; i < root.windows.length; i++) {
-      var w = root.windows[i]
-      if (w.pid > 0 && !/t3code/i.test(w.key) && !seen[w.pid]) {
-        seen[w.pid] = true
-        out.push(String(w.pid))
-      }
-    }
-    return out
-  }
-  readonly property string nonT3PidSig: nonT3Pids.join(",")
-  onNonT3PidSigChanged: {
+  readonly property string procScanArgs: root.displayAwake
+    ? Model.agentScanArgs(root.mappedWindows, root.config.agentStatus, root.config.agentIcons).join(" ") : ""
+  onProcScanArgsChanged: {
     root._procIdleStep = 0
-    if ((root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0 && root.displayAwake)
-      procScanSoon.restart()
-    else if (!root.nonT3Pids.length) {
+    if (root.procScanArgs) procScanSoon.restart()
+    else {
+      procScanSoon.stop()
       root._lastProcJson = ""
       root.procScan = { procs: {}, herdr: {}, sessions: {} }
     }
@@ -543,7 +543,7 @@ Item {
     stdout: SplitParser {
       onRead: function(name) {
         name = String(name || "").trim()
-        if (name.indexOf("statev2.sqlite") === 0 && !t3Read.running) t3Read.start()
+        if ((name === "statev2.sqlite" || name === "statev2.sqlite-wal") && !t3Read.running) t3Read.start()
       }
     }
   }
@@ -556,7 +556,8 @@ Item {
     id: t3Read
     interval: 600
     onTriggered: {
-      if (!root.config.agentStatus || !root.hasT3Window || t3ScanProc.running) return
+      if (!root.wantT3) return
+      if (t3ScanProc.running) { restart(); return }
       t3ScanProc.running = true
     }
   }
@@ -569,9 +570,10 @@ Item {
   }
   Process {
     id: t3ScanProc
-    command: ["python3", "-S", root.agentScript, "--t3-only"]
+    command: ["/usr/bin/python3", "-I", "-S", root.agentScript, "--t3-only"]
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root.wantT3) return
         var txt = String(this.text || "")
         if (txt === root._lastT3Json) return
         root._lastT3Json = txt
@@ -583,8 +585,8 @@ Item {
     }
   }
 
-  // Non-T3 process & herdr scan: immediate on window/focus changes, adaptive
-  // backoff on idle so idle CPU stays near zero.
+  // Scan on changes to window PIDs or settings. Poll for new children in
+  // existing terminals, backing off on idle.
   property int _procIdleStep: 0
   readonly property bool hasHerdrWindow: Object.keys(root.procScan.herdr || {}).length > 0
   readonly property bool herdrBusy: {
@@ -602,33 +604,32 @@ Item {
     : _procIdleStep === 0 ? 5000 : _procIdleStep === 1 ? 10000 : _procIdleStep === 2 ? 20000 : 30000
 
   function runProcScan() {
-    if (procScanProc.running || !root.nonT3Pids.length) return
-    procScanProc.command = ["python3", "-S", root.agentScript].concat(root.nonT3Pids)
+    if (procScanProc.running || !root.procScanArgs) return
+    procScanProc.scanArgs = root.procScanArgs
+    procScanProc.command = ["/usr/bin/python3", "-I", "-S", root.agentScript].concat(root.procScanArgs.split(" "))
     procScanProc.running = true
   }
   Timer {
     id: procScanSoon
     interval: 250
-    onTriggered: root.runProcScan()
+    onTriggered: {
+      if (procScanProc.running) { restart(); return }
+      root.runProcScan()
+    }
   }
   Timer {
     id: procScanTimer
     interval: root.procScanInterval
     repeat: true
-    triggeredOnStart: true
-    running: root.displayAwake && (root.config.agentStatus || root.config.agentIcons) && root.nonT3Pids.length > 0
-    onRunningChanged: {
-      if (!running && !(root.config.agentStatus || root.config.agentIcons)) {
-        root._lastProcJson = ""
-        root.procScan = { procs: {}, herdr: {}, sessions: {} }
-      }
-    }
-    onTriggered: root.runProcScan()
+    running: !!root.procScanArgs
+    onTriggered: if (!procScanSoon.running) root.runProcScan()
   }
   Process {
     id: procScanProc
+    property string scanArgs: ""
     stdout: StdioCollector {
       onStreamFinished: {
+        if (procScanProc.scanArgs !== root.procScanArgs) return
         var txt = String(this.text || "")
         if (txt === root._lastProcJson) {
           if (!root.hasHerdrWindow && root._procIdleStep < 3) root._procIdleStep++
@@ -655,27 +656,12 @@ Item {
 
   // "done" has been seen once its window is in focus: the badge goes.
   onWindowsChanged: {
-    // A window seen in focus, or gone, no longer asks for attention.
-    var still = {}
-    var dropped = false
-    for (var address in root.urgent) {
-      var w = root.windows.filter(function(x) { return x.address === address })[0]
-      if (w && !w.focused) still[address] = true
-      else dropped = true
-    }
-    if (dropped) root.urgent = still
+    // Also catch focus or closure when the Wayland model updates first.
+    if (Object.keys(root.attentionState.requests).length) root.refreshAttention()
 
     var focused = root.windows.filter(function(w) { return w.focused })[0]
     if (!focused || root.agentByWindow[focused.address] !== "done") return
-    var next = {}
-    var changed = false
-    for (var session in root.agents) {
-      var agent = root.agents[session]
-      var seen = agent.state === "done" && Model.agentWindows({ s: agent }, [focused])[focused.address]
-      if (seen) changed = true
-      else next[session] = agent
-    }
-    if (changed) root.agents = next
+    root.agents = Model.acknowledgeAgents(root.agents, root.mappedWindows, focused.address)
   }
 
   // An agent that died without reporting "end" (a killed terminal) is
@@ -713,13 +699,22 @@ Item {
   // ---- actions ------------------------------------------------------------
 
   function goTo(ws) {
-    if (ws >= 1 && ws !== root.activeWs) Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + ws + "\" })")
+    if (!Model.canVisit(ws)) return false
+    if (Number(ws) !== root.activeWs) Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + Number(ws) + "\" })")
+    return true
   }
 
   function launch(key) {
     var e = root.entry(key)
-    if (e && root.appLibrary) root.appLibrary.launch(e.id, e.name)
-    else if (e) e.execute()
+    if (!e) return
+    // AppLibrary reads terminal commands from Quickshell's original entry.
+    var original = DesktopEntries.byId(key)
+    if (e.revision && (e.runInTerminal || (original && original.runInTerminal) || !root.appLibrary)) {
+      var command = e.command.filter(function(word) { return !/^%[a-zA-Z]$/.test(word) })
+      if (e.runInTerminal && command.length) Quickshell.execDetached(["omarchy-launch-tui"].concat(command))
+      else Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", e.id + ".desktop"])
+    } else if (root.appLibrary) root.appLibrary.launch(e.id, e.name)
+    else e.execute()
   }
 
   function focusWindow(w) {
@@ -732,8 +727,7 @@ Item {
   // shortcut: the app opens on whichever workspace is in front when its window maps; launch through an exec rule if slow starters land elsewhere.
   function activateInSection(item, ws) {
     if (item.windows.length) { root.focusWindow(Model.nextWindow(item.windows)); return }
-    root.goTo(ws)
-    root.launch(item.key)
+    if (root.goTo(ws)) root.launch(item.key)
   }
 
   // An app on the shelf: its window on this workspace, else a new one here.
@@ -744,28 +738,43 @@ Item {
 
   // A workspace's label: an empty one starts all of its apps.
   function activateSpace(section) {
-    root.goTo(section.id)
-    if (section.running) return
+    if (!root.goTo(section.id) || section.running) return
     section.items.forEach(function(item) { if (item.pinned) root.launch(item.key) })
   }
 
   function moveWindows(list, ws) {
+    if (!Model.isSpaceId(ws)) return
     list.forEach(function(w) {
       if (/^0x[0-9a-f]+$/i.test(w.address))
         Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + ws + "\", follow = false, window = \"address:" + w.address + "\" })")
     })
   }
 
-  // A drop: target is "shelf", a workspace id, or "" (off the dock: unpin).
-  // Dropped on a section, the app is pinned there and its windows from the
-  // section it came from follow it.
+  // The pin updates immediately. Only move the original windows after the
+  // matching write succeeds, even when two drops share a single batch.
+  property var pendingMoves: Object.create(null)
   function drop(key, fromWs, target) {
     var current = Model.pinTarget(root.pins, key)
+    if (target && target !== Model.SHELF && !Model.isSpaceId(target)) return
     if (target === "" && !current) return
     if (target === String(fromWs) && current === target) return
-    root.setPins(Model.placePin(root.pins, key, target))
-    if (target && target !== Model.SHELF && fromWs >= 1 && String(fromWs) !== target)
-      root.moveWindows(root.windows.filter(function(w) { return w.key === key && w.ws === fromWs }), target)
+    var previous = root.pendingMoves[key]
+    delete root.pendingMoves[key]
+    var pins = Model.placePin(root.pins, key, target)
+    if (previous && previous.target === String(fromWs)) fromWs = previous.from
+    if (!target || target === Model.SHELF || fromWs < 1 || String(fromWs) === target)
+      return root.setPins(pins)
+    var originals = previous && previous.from === fromWs ? previous.windows
+      : root.windows.filter(function(w) { return w.key === key && w.ws === fromWs })
+    if (!originals.length) return root.setPins(pins)
+    var move = { from: fromWs, target: target, windows: originals }
+    root.pendingMoves[key] = move
+    if (!root.setPins(pins, function(saved) {
+      if (root.pendingMoves[key] !== move) return
+      delete root.pendingMoves[key]
+      if (Model.pinTarget(saved.pins, key) !== target || root.pinnedAt(key) !== target) return
+      root.moveWindows(Model.liveWindows(originals, root.windows, key, fromWs), target)
+    })) delete root.pendingMoves[key]
   }
 
   function pinnedAt(key) {
@@ -775,13 +784,17 @@ Item {
   // index counts the pins shown in target (uninstalled ones are hidden); -1
   // or missing puts the app at the end.
   function pin(key, target, index) {
+    if (target && target !== Model.SHELF && !Model.isSpaceId(target)) return
+    delete root.pendingMoves[key]
     var shown = root.shownPins[target] || []
     var at = index >= 0 && index < shown.length ? (root.pins[target] || []).indexOf(shown[index]) : -1
     root.setPins(Model.placePin(root.pins, key, target, at))
   }
 
-  function quit(item) {
-    item.windows.forEach(function(w) { w.toplevel.close() })
+  function quit(item, ws) {
+    Model.liveWindows(item.windows, root.windows, item.key, ws).forEach(function(w) {
+      if (w.toplevel) w.toplevel.close()
+    })
   }
 
   function openMenu() {
@@ -837,26 +850,22 @@ Item {
     Quickshell.execDetached(["xdg-open", root.expandPath(folder.path)])
   }
 
-  // Thumbnails live in our own disk cache, made in the
-  // background by scripts/thumbs.sh: a key names a file's version, so an
-  // edited file gets a new thumbnail and the old one ages out.
-  readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/spacedock/thumbs/"
-  function thumbKey(entry) {
-    return Qt.md5(entry.path + "\n" + entry.modified + "\n" + entry.size)
+  readonly property string cacheDir: {
+    var path = Quickshell.env("XDG_CACHE_HOME") || ""
+    return path[0] === "/" ? path : Quickshell.env("HOME") + "/.cache"
   }
-  // Makes the entries' thumbnails in their order, printing each key as it is ready.
-  // Returns null when every entry either needs no thumbnail or is already ready.
-  function thumbCommand(entries) {
-    var args = ["bash", Qt.resolvedUrl("scripts/thumbs.sh").toString().replace(/^file:\/\//, ""), root.thumbDir, "256"]
+  readonly property string thumbDir: cacheDir + "/spacedock/thumbs/"
+  readonly property string previewScript: decodeURIComponent(Qt.resolvedUrl("scripts/previews.py").toString().replace(/^file:\/\//, ""))
+
+  // Pass the directory once. Even a deep path and 120 long names fit in argv.
+  function thumbCommand(folder, entries) {
+    var args = []
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i]
       var kind = Model.thumbKind(e)
-      if (!kind) continue
-      var key = root.thumbKey(e)
-      if (root.thumbs[key]) continue
-      args.push(kind, key, e.path)
+      if (kind && e.key && !root.thumbs[e.key]) args.push(e.name, e.key, kind)
     }
-    return args.length > 4 ? args : null
+    return Model.previewCommand(root.previewScript, folder, args, false)
   }
 
   // Files with no thumbnail and folders are drawn as Omarchy's Files draws
@@ -972,10 +981,6 @@ Item {
     return root._cachedSvg("s|" + c, function() { return Model.agentSpinnerSvg(c) })
   }
 
-  function fileUrl(path) {
-    return "file://" + String(path).split("/").map(encodeURIComponent).join("/")
-  }
-
   // { key: true } of the thumbnails that are ready, gathered in batches so
   // a folder full of cached ones updates the views once.
   property var thumbs: ({})
@@ -991,97 +996,67 @@ Item {
       var next = Object.assign({}, root.thumbs)
       root.thumbsPending.forEach(function(k) { next[k] = true })
       root.thumbsPending = []
+      // Persistent hits come from the next scan. Bound the in-session index.
+      var keys = Object.keys(next)
+      for (var i = 0; i < keys.length - 2048; ++i) delete next[keys[i]]
       root.thumbs = next
     }
   }
 
-  // Where FileThumb looks, in order: the file's thumbnail, then its kind's icon.
-  function thumbSources(entry, raised) {
-    var out = []
-    var key = root.thumbKey(entry)
-    if (root.thumbs[key]) out.push("file://" + root.thumbDir + key + ".png")
-    out.push(root.kindIconSource(entry, raised))
-    return out
+  // The scanner only supplies a desktop thumbnail after checking its metadata.
+  function thumbSource(entry) {
+    if (entry.thumb && entry.thumb !== "local") return Model.fileUrl(root.cacheDir + "/thumbnails/" + entry.thumb) + "?v=" + entry.key
+    return entry.key && (entry.thumb === "local" || root.thumbs[entry.key]) ? Model.fileUrl(root.thumbDir + entry.key + ".png") : ""
   }
 
   // For a drag's picture.
   function fileIconSource(entry) {
-    return root.thumbSources(entry)[0]
+    return root.thumbSource(entry) || root.kindIconSource(entry)
   }
 
   // ---- dropping files ----------------------------------------------------
 
-  // { desktop id: [mime, ...] }, loaded lazily on first file drag and
-  // refreshed when apps come and go thereafter.
-  property var appMimes: ({})
-  property bool _mimesLoaded: false
-  readonly property int appsRevision: DesktopEntries.applications.values.length
-  onAppsRevisionChanged: {
-    if (root._mimesLoaded && !mimesProc.running) mimesProc.running = true
+  function probeDrop(key, paths, ws) {
+    var entry = root.entry(key)
+    if (!entry || !paths.length) return null
+    return dropProbe.createObject(root, { appId: entry.id, paths: paths, workspace: ws })
   }
-  function ensureMimes() {
-    if (root._mimesLoaded || mimesProc.running) return
-    root._mimesLoaded = true
-    mimesProc.running = true
-  }
-  Process {
-    id: mimesProc
-    running: false
-    command: ["bash", Qt.resolvedUrl("scripts/app-mimes.sh").toString().replace(/^file:\/\//, "")]
-    stdout: StdioCollector { id: mimesOut; onStreamFinished: root.appMimes = Model.parseAppMimes(mimesOut.text) }
-  }
-
-  // The types of the files a drag carries, looked up when it comes over
-  // the dock: { paths: [...], mimes: [...] } of the last lookup.
-  property var dropTypes: ({ key: "", mimes: [] })
-  function probeDrop(paths) {
-    root.ensureMimes()
-    var key = paths.join("\n")
-    if (root.dropTypes.key === key || !paths.length) return
-    root.dropTypes = { key: key, mimes: [] }
-    typesProc.running = false
-    typesProc.command = ["file", "--mime-type", "-b", "-L", "--"].concat(paths)
-    typesProc.running = true
-  }
-  Process {
-    id: typesProc
-    stdout: StdioCollector {
-      id: typesOut
-      onStreamFinished: root.dropTypes = { key: root.dropTypes.key,
-        mimes: String(typesOut.text || "").split("\n").filter(function(m) { return m.indexOf("/") > 0 }) }
+  Component {
+    id: dropProbe
+    AppDrop {
+      appsRevision: root.appsRevision
+      activeWs: root.activeWs
+      goTo: function(ws) { return root.goTo(ws) }
+      onFinished: function(ok) {
+        if (!ok) Quickshell.execDetached(["omarchy-notification-send", root.t("drop.openFailed")])
+      }
     }
   }
 
-  // Whether the app opens every file the drag over it carries.
-  function canOpen(key, paths) {
-    return root.dropTypes.key === paths.join("\n") && Model.acceptsAll(root.appMimes[key], root.dropTypes.mimes)
+  function copyInto(folder, paths) {
+    var script = decodeURIComponent(Qt.resolvedUrl("scripts/copy-into.sh").toString().replace(/^file:\/\//, ""))
+    var dest = root.expandPath(folder.path)
+    copyProcess.createObject(root, { destination: dest }).submit(["bash", script, dest].concat(paths))
   }
-
-  // Opens files with an app; in a section, on that section's workspace.
-  function openWith(key, paths, ws) {
-    var e = root.entry(key)
-    if (!e || !paths.length) return
-    if (ws >= 1) root.goTo(ws)
-    Model.execWithFiles(e.execString, paths).forEach(function(argv) {
-      if (argv.length) Quickshell.execDetached({ command: argv, workingDirectory: e.workingDirectory || Quickshell.env("HOME") })
-    })
-  }
-
-  function copyInto(folder, paths, done) {
-    copyProc.command = ["bash", Qt.resolvedUrl("scripts/copy-into.sh").toString().replace(/^file:\/\//, ""),
-      root.expandPath(folder.path)].concat(paths)
-    copyProc.done = done || null
-    copyProc.running = true
-  }
-  Process {
-    id: copyProc
-    property var done: null
-    onExited: if (done) done()
+  Component {
+    id: copyProcess
+    LatestProcess {
+      id: copy
+      required property string destination
+      onDone: function(ok) {
+        if (!ok) Quickshell.execDetached(["omarchy-notification-send", root.t("drop.copyFailed")])
+        // The icon may already be gone. Notify only surviving subscribers.
+        root.folderDirty(copy.destination.replace(/\/+$/, "") || "/")
+        copy.destroy()
+      }
+    }
   }
 
   function openPath(path) {
     Quickshell.execDetached(["xdg-open", path])
   }
+
+  readonly property Trash trash: Trash { dock: root }
 
   // ---- drives --------------------------------------------------------------
 
@@ -1095,7 +1070,7 @@ Item {
   }) : []
   Process {
     id: driveProc
-    command: ["lsblk", "-J", "-l", "-p", "-o", "PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG"]
+    command: ["lsblk", "-J", "-l", "-p", "-o", "PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG,DISK-SEQ"]
     // Unchanged, the drives keep their icons (a popup may be open on one).
     stdout: StdioCollector {
       id: driveOut
@@ -1121,10 +1096,10 @@ Item {
   }
 
   // Unmounts the drive's disk, locks it if encrypted, powers it off; a
-  // notification says when it can be pulled out, or why not.
+  // notification says whether it can be pulled out.
   function eject(drive) {
-    Quickshell.execDetached(["bash", Qt.resolvedUrl("scripts/eject.sh").toString().replace(/^file:\/\//, ""),
-      drive.disk, root.t("drive.ejected", drive.name), root.t("drive.ejectFailed", drive.name)])
+    Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", decodeURIComponent(Qt.resolvedUrl("scripts/eject.py").toString().replace(/^file:\/\//, "")),
+      drive.disk, drive.dev, drive.path, drive.sequence, root.t("drive.ejected", drive.name), root.t("drive.ejectFailed", drive.name)])
   }
 
   // name: "sort", "view" or "display", for every drive.
@@ -1187,13 +1162,22 @@ Item {
   }
 
   function openDevice(device) {
-    Quickshell.execDetached(["folio", "sftp://" + device.dns + "/"])
+    var peer = Model.currentPeer(root.tailnet.devices, device)
+    if (peer) Quickshell.execDetached(["folio", "sftp://" + peer.dns + "/"])
   }
 
   // No paths: Omarchy's sender asks which files.
   function sendTo(device, paths) {
-    if (!paths || !paths.length) Quickshell.execDetached(["omarchy-tailscale-send", device.dns])
-    else Quickshell.execDetached(["bash", Qt.resolvedUrl("scripts/tailnet-send.sh").toString().replace(/^file:\/\//, ""), device.dns].concat(paths))
+    var peer = Model.currentPeer(root.tailnet.devices, device)
+    if (!root.config.tailnet || !peer || !peer.canSend) {
+      Quickshell.execDetached(["omarchy-notification-send", root.t("tailnet.unavailable")])
+      return
+    }
+    if (!paths) Quickshell.execDetached(["omarchy-tailscale-send", peer.dns])
+    else if (paths.length) {
+      var script = decodeURIComponent(Qt.resolvedUrl("scripts/tailnet-send.sh").toString().replace(/^file:\/\//, ""))
+      Quickshell.execDetached(["bash", script, "--notify", root.t("tailnet.prepareFailed"), peer.dns].concat(paths))
+    }
   }
 
   function copyText(text) {
@@ -1202,41 +1186,27 @@ Item {
 
   // name: "sort", "view" or "display".
   function setFolderOption(index, name, value) {
-    root.writeConfig(function(raw) {
-      raw.folders = root.config.folders.map(function(f, i) {
-        var copy = Object.assign({}, f)
-        if (i === index) copy[name] = value
-        return copy
-      })
-    })
+    var patch = {}
+    patch[name] = value
+    var folders = Model.editFolder(settings.value, index, patch)
+    if (folders) settings.change({ folders: folders })
   }
 
   // ---- config -------------------------------------------------------------
 
-  // Every change goes through here: read the file, change it, write it, and
-  // show the result at once rather than when the watcher catches up.
-  // The file as last read or written: FileView.text() lags behind setText(),
-  // so back-to-back changes would undo each other. null while the file on
-  // disk is not valid JSON: a file the user broke by hand is not overwritten.
-  property var raw: ({})
-
+  // Only changed keys go back to disk, preserving fields from other versions.
   function writeConfig(change) {
-    if (!root.raw) return
-    var raw = JSON.parse(JSON.stringify(root.raw))
-    change(raw)
-    root.raw = raw
-    configFile.setText(JSON.stringify(raw, null, 2) + "\n")
-    root.config = Model.normalizeConfig(raw)
-    root.pins = root.config.pins
+    var patch = {}
+    change(patch)
+    return settings.change(patch)
   }
 
-  function setPins(pins) {
-    root.pins = pins
-    root.writeConfig(function(raw) { raw.pins = pins })
+  function setPins(pins, callback) {
+    return settings.change({ pins: pins }, callback)
   }
 
   function setOption(name, value) {
-    root.writeConfig(function(raw) { raw[name] = value })
+    return root.writeConfig(function(raw) { raw[name] = value })
   }
 
   // ---- Omarchy's own dock ---------------------------------------------------
@@ -1249,11 +1219,16 @@ Item {
   }
 
   function setOmarchyDock(on) {
-    var mode = Model.omarchyDockMode(on, root.raw ? root.raw.omarchyDockRestore : "")
+    var mode = Model.omarchyDockMode(on, settings.value.omarchyDockRestore)
     if (!on && Model.omarchyDockModes.indexOf(root.omarchyDockVisibility) >= 0) {
       var previous = root.omarchyDockVisibility
-      root.writeConfig(function(raw) { raw.omarchyDockRestore = previous })
+      settings.change({ omarchyDockRestore: previous }, function() { root.applyDockMode(mode) })
+      return
     }
+    root.applyDockMode(mode)
+  }
+
+  function applyDockMode(mode) {
     root.omarchyDockVisibility = mode
     omarchyDockSet.command = ["omarchy", "dock", "visibility", mode]
     omarchyDockSet.running = true
@@ -1274,16 +1249,17 @@ Item {
 
   function addFolder(path) {
     path = String(path || "").trim()
-    if (!path) return
-    root.writeConfig(function(raw) {
-      raw.folders = root.config.folders.concat([{ path: path }])
-    })
+    if (!path) return false
+    if (!Model.validFolderPath(path)) {
+      Quickshell.execDetached(["omarchy-notification-send", root.t("settings.invalidFolder")])
+      return false
+    }
+    return settings.change({ folders: Model.folderList(settings.value).concat([{ path: path }]) })
   }
 
   function removeFolder(index) {
-    root.writeConfig(function(raw) {
-      raw.folders = root.config.folders.filter(function(f, i) { return i !== index })
-    })
+    var folders = Model.editFolder(settings.value, index, null)
+    if (folders) settings.change({ folders: folders })
   }
 
   // ---- strings and settings -----------------------------------------------
@@ -1297,8 +1273,10 @@ Item {
 
   IpcHandler {
     target: "spacedock"
+    function apps(): void { appGrid.toggle() }
     function settings(): void { root.settingsOpen = !root.settingsOpen }
     function settingsPage(page: string): void {
+      if (page === "tailnet") page = "extras"
       root.settingsPage = page
       if (settingsLoader.item) settingsLoader.item.page = page
       root.settingsOpen = true
@@ -1320,23 +1298,8 @@ Item {
     }
   }
 
-  FileView {
-    id: configFile
-    path: root.configPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      var raw
-      try { raw = JSON.parse(text() || "{}") || {} } catch (e) { console.warn("[spacedock] spacedock.json is not valid JSON:", e); root.raw = null; return }
-      root.raw = raw
-      root.config = Model.normalizeConfig(raw)
-      root.pins = root.config.pins
-    }
-  }
-
   Variants {
-    model: Quickshell.screens
+    model: settings.loaded ? Quickshell.screens : []
     delegate: Component {
       DockWindow {
         required property var modelData

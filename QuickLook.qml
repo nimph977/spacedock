@@ -17,25 +17,34 @@ Rectangle {
   property real maxW: 600
   property real maxH: 400
 
-  readonly property string path: entry ? entry.path : ""
-  readonly property bool isImage: !!entry && !entry.dir && ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "tif", "tiff", "ico"].indexOf(entry.ext) >= 0
-  readonly property bool isText: !!entry && !entry.dir && !isImage && ["txt", "md", "json", "js", "mjs", "ts", "qml", "py", "sh", "bash", "zsh", "fish",
-    "conf", "cfg", "ini", "toml", "yaml", "yml", "xml", "html", "css", "csv", "log", "lua", "c", "h", "cpp", "hpp",
-    "rs", "go", "java", "kt", "rb", "php", "sql", "diff", "patch", "desktop", "service", "env", "srt", "tex"].indexOf(entry.ext) >= 0
-  readonly property bool imageOk: isImage && image.status !== Image.Error
+  readonly property string kind: Model.lookKind(entry)
+  readonly property string folder: entry ? entry.path.slice(0, entry.path.lastIndexOf("/")) || "/" : ""
+  property string preview: ""
+  property var excerpt: null
+  readonly property bool isText: excerpt !== null
+  readonly property bool imageOk: preview !== "" && image.status === Image.Ready
   readonly property int pad: Style.spacing.lg
   readonly property real captionH: caption.implicitHeight + Style.spacing.md
   readonly property real innerW: maxW - pad * 2
   readonly property real innerH: maxH - pad * 2 - captionH
 
-  // Deferred: isText and the command binding update after this handler runs.
-  onPathChanged: {
-    reader.running = false
-    reader.text = ""
-    Qt.callLater(function() { if (look.isText && look.path !== "") reader.running = true })
+  // Coalesce pointer movement and invalidate an old read immediately.
+  onEntryChanged: {
+    reader.submit(null)
+    preview = ""
+    excerpt = null
+    delay.restart()
+  }
+  Timer {
+    id: delay
+    interval: 70
+    onTriggered: {
+      if (!look.kind || !look.dock) return
+      var e = look.entry
+      reader.submit(Model.previewCommand(look.dock.previewScript, look.folder, [e.name, e.key, look.kind], true))
+    }
   }
 
-  function fileUrl(p) { return "file://" + String(p).split("/").map(encodeURIComponent).join("/") }
   function human(bytes) {
     var units = ["B", "KB", "MB", "GB", "TB"]
     var i = 0
@@ -73,7 +82,7 @@ Rectangle {
       id: image
       anchors.fill: parent
       visible: look.imageOk
-      source: look.isImage ? look.fileUrl(look.path) : ""
+      source: look.preview
       sourceSize: Qt.size(Math.round(look.maxW * 2), Math.round(look.maxH * 2))
       fillMode: Image.PreserveAspectFit
       asynchronous: true
@@ -85,7 +94,7 @@ Rectangle {
     Text {
       anchors.fill: parent
       visible: look.isText
-      text: reader.text
+      text: look.excerpt || ""
       textFormat: Text.PlainText
       wrapMode: Text.NoWrap
       color: Commons.Color.popups.text
@@ -109,18 +118,29 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     y: art.y + art.height + Style.spacing.sm
     width: Math.min(implicitWidth, look.innerW)
-    text: look.entry ? look.entry.name + (look.entry.dir ? "" : "  ·  " + look.human(look.entry.size)) : ""
+    text: look.entry ? Model.fileLabel(look.entry.name) + (look.entry.dir ? "" : "  ·  " + look.human(look.entry.size)) : ""
     textFormat: Text.PlainText
     elide: Text.ElideMiddle
     color: Util.alpha(Commons.Color.popups.text, 0.7)
     font.pixelSize: Math.round(13 * Style.fontScale)
   }
 
-  // The first 32 KiB only; timeout so a FIFO cannot hold the reader.
-  Process {
+  // Only a downscaled PNG or a bounded plain-text excerpt enters QML.
+  LatestProcess {
     id: reader
-    property string text: ""
-    command: ["timeout", "2", "head", "-c", "32768", "--", look.path]
-    stdout: StdioCollector { id: out; onStreamFinished: reader.text = out.text }
+    stdout: StdioCollector { id: out }
+    onDone: function(ok) {
+      if (!ok || !look.entry || !look.dock) return
+      if (out.text.trim() === "stale") {
+        look.dock.folderDirty(look.folder)
+      } else if (look.kind === "image" && out.text.trim() === look.entry.key) {
+        look.preview = Model.fileUrl(look.dock.thumbDir + "look-" + look.entry.key + ".png")
+      } else if (look.kind === "text" && out.text.length <= 196640) {
+        try {
+          var text = JSON.parse(out.text).text
+          if (typeof text === "string" && text.length <= 32768) look.excerpt = text
+        } catch (e) {}
+      }
+    }
   }
 }

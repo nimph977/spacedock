@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Model.js" as Model
 
 // The dock's own app icon set (Settings > Icons). Names the chosen set draws
 // (or, for "original", the packaged icons the desktop set covers) come from
@@ -13,7 +14,7 @@ QtObject {
   property string iconSet: ""
   // Set names for the settings page, "original" included.
   property var sets: []
-  property var overrides: ({})
+  property var overrides: Object.create(null)
   // Redraws reuse the same paths; separate query strings keep desktop icon
   // reloads from racing an in-flight redraw of the dock's own cache.
   property int desktopRevision: 0
@@ -25,7 +26,7 @@ QtObject {
 
   function iconSource(icon) {
     var file = lib.overrides[String(icon || "")]
-    if (file) return "file://" + file + "?set=" + lib.overrideRevision
+    if (file) return Model.fileUrl(file) + "?set=" + lib.overrideRevision
     var src = lib.appLibrary ? String(lib.appLibrary.iconSource(icon) || "") : String(Quickshell.iconPath(icon, true) || "")
     return src.indexOf(lib.userIcons) === 0 && src.indexOf("?") < 0 ? src + "?set=" + lib.desktopRevision : src
   }
@@ -48,13 +49,13 @@ QtObject {
   }
 
   // { name: true } of what the desktop's set draws.
-  property var desktopDrawn: ({})
+  property var desktopDrawn: Object.create(null)
   property Process drawnProc: Process {
     command: ["bash", lib.script, "drawn"]
     stdout: StdioCollector {
       id: drawnOut
       onStreamFinished: {
-        var next = {}
+        var next = Object.create(null)
         String(drawnOut.text || "").split("\n").forEach(function(n) { if (n) next[n] = true })
         lib.desktopDrawn = next
       }
@@ -64,7 +65,7 @@ QtObject {
   // The set the running draw is for, and whether another is due after it.
   property string drawing: ""
   property bool drawAgain: false
-  property var drawn: ({})
+  property var drawn: Object.create(null)
 
   function redraw() {
     if (drawProc.running) { lib.drawAgain = true; return }
@@ -88,11 +89,11 @@ QtObject {
   property Process drawProc: Process {
     // With no set of its own the dock still draws its glyphs in the desktop's.
     command: ["timeout", "20", "bash", lib.script, lib.drawing || "own"]
-    onStarted: lib.drawn = ({})
+    onStarted: lib.drawn = Object.create(null)
     stdout: StdioCollector {
       id: drawOut
       onStreamFinished: {
-        var next = {}
+        var next = Object.create(null)
         String(drawOut.text || "").split("\n").forEach(function(line) {
           var tab = line.indexOf("\t")
           if (tab > 0) next[line.slice(0, tab)] = line.slice(tab + 1)

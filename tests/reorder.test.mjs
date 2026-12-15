@@ -1,19 +1,14 @@
 import { test } from "node:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 test("the optional wake workaround skips only merges onto FALLBACK", () => {
   execFileSync("lua", ["tests/workspace-fallback.lua"], { cwd: new URL("..", import.meta.url) })
 })
 
-test("Hyprland renumbering, saved layouts and rollback", t => {
-  const state = mkdtempSync(join(tmpdir(), "spacedock-"))
-  t.after(() => rmSync(state, { recursive: true, force: true }))
-  mkdirSync(join(state, "omarchy/workspace-layouts"), { recursive: true })
-  execFileSync("lua", ["tests/reorder.lua"], {
-    cwd: new URL("..", import.meta.url),
-    env: { ...process.env, SPACEDOCK_TEST_STATE: state }
-  })
+test("Hyprland renumbering and mode rollback", () => {
+  execFileSync("lua", ["tests/reorder.lua"], { cwd: new URL("..", import.meta.url) })
+})
+
+test("bounded configuration, stale revisions and workspace layout transactions", () => {
+  execFileSync("python3", ["-I", "-S", "-B", "tests/state.py"], { cwd: new URL("..", import.meta.url), timeout: 10000 })
 })

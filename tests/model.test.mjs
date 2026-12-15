@@ -143,13 +143,110 @@ test("agents land on the nearest window up their process tree", () => {
   assert.equal(M.agentStateOf([], byWindow), "")
 })
 
-test("agentOfProcs knows Omarchy's agents by command, and scripts by name", () => {
-  assert.equal(M.agentOfProcs([["bash", "/bin/bash", ""], ["claude", "/home/u/.local/state/omarchy/agent-accounts/bin/claude", "--resume"]]), "claude")
-  assert.equal(M.agentOfProcs([["node", "node", "/usr/bin/copilot"]]), "copilot")
-  assert.equal(M.agentOfProcs([["python3", "/usr/bin/python3", "/usr/bin/hermes"]]), "hermes")
-  // A file named like an agent is not one.
-  assert.equal(M.agentOfProcs([["nvim", "nvim", "pi"]]), "")
-  assert.equal(M.agentOfProcs([]), "")
+test("shared window PIDs never guess a process, herdr pane or hook owner", () => {
+  const outer = { address: "outer", pid: 10 }
+  const a = { address: "a", pid: 20, focused: true }
+  const b = { address: "b", pid: 20 }
+  const inner = { address: "inner", pid: 30 }
+  const windows = [outer, a, b, inner]
+  const shared = { state: "done", pids: [70, 20, 10] }
+  const nested = { state: "done", pids: [80, 30, 20, 10] }
+  const agents = { shared, nested, outer: { state: "done", pids: [10] } }
+  const scan = M.parseAgentScan(JSON.stringify({
+    procs: { 20: "claude" }, herdr: { 20: "default" },
+    sessions: { default: [{ agent: "codex", agent_status: "blocked", pane_id: "w1:p1" }] }
+  }))
+  for (const list of [windows, windows.toReversed()]) {
+    assert.deepEqual(M.agentScanArgs(list, true, true), ["10", "30", "--skip", "20"])
+    assert.deepEqual(M.agentWindows(agents, list), { inner: "done", outer: "done" })
+    assert.deepEqual(M.agentInfo(scan, list, {}), {})
+    assert.equal(M.acknowledgeAgents(agents, list, "a"), agents)
+    assert.deepEqual(M.acknowledgeAgents(agents, list, "outer"), { shared, nested })
+  }
+  assert.deepEqual(M.agentWindows({ shared }, [outer, b]), { b: "done" })
+  assert.equal(M.agentInfo(scan, [outer, b], {}).b.rows[0].address, "b")
+})
+
+test("a scratchpad window still blocks ambiguous scans, hooks and stale menu rows", () => {
+  const qml = readFileSync(new URL("../Spacedock.qml", import.meta.url), "utf8")
+  const mapped = new Function("root", "Hyprland", qml.match(/property var mappedWindows: \{([\s\S]*?)\n  \}/)[1])
+  const visible = new Function("root", "return " + qml.match(/property var windows: (.*)/)[1])
+  const window = (address, pid, id) => ({
+    address, lastIpcObject: { pid }, workspace: { id }, wayland: { appId: "kitty" }
+  })
+  const a = window("a", 20, 1), b = window("b", 20, 2), outer = window("c", 30, 2)
+  const agents = { shared: { state: "done", pids: [70, 20, 30] } }
+  const scan = M.parseAgentScan(JSON.stringify({
+    procs: { 20: "claude" }, herdr: { 20: "work" },
+    sessions: { work: [{ agent: "pi", agent_status: "blocked", pane_id: "w1:p1" }] }
+  }))
+  for (const ws of [2, -99, -98]) {
+    b.workspace.id = ws
+    if (ws === -98) b.wayland = null
+    for (const values of [[a, b, outer], [outer, b, a]]) {
+      a.wayland.activated = !a.wayland.activated
+      const windows = mapped({ windowKey: id => id }, { toplevels: { values } })
+      assert.equal(visible({ mappedWindows: windows }).length, ws > 0 ? 3 : 2)
+      assert.deepEqual(M.agentScanArgs(windows, true, true), ["30", "--skip", "20"])
+      assert.deepEqual(M.agentWindows(agents, windows), {})
+      assert.deepEqual(M.agentInfo(scan, windows, {}), {})
+      assert.equal(M.acknowledgeAgents(agents, windows, "0xa"), agents)
+    }
+  }
+})
+
+test("agent scans respect settings and leave T3 Code to its own threads", () => {
+  const t = { address: "t", pid: 31, key: "com.t3tools.T3Code" }
+  const u = { address: "u", pid: 31, key: "t3code" }
+  const a = { address: "a", pid: 20 }
+  assert.deepEqual(M.agentScanArgs([t, u], true, true), [])
+  assert.deepEqual(M.agentScanArgs([a, t], false, false), [])
+  assert.deepEqual(M.agentScanArgs([a, t], true, false), ["--status-only", "20", "--skip", "31"])
+  assert.deepEqual(M.agentScanArgs([t, a], false, true), ["--icons-only", "20", "--skip", "31"])
+  const scan = { procs: { 31: "codex" }, herdr: { 31: "other" },
+    sessions: { other: [{ agent: "claude", agent_status: "blocked" }] },
+    t3: [{ title: "Work", run: "running" }] }
+  const info = M.agentInfo(scan, [t, u], {})
+  assert.equal(info.t.agent, "")
+  assert.equal(info.u.state, "working")
+  assert.equal(M.agentSummary([t, u], info).count, 1)
+})
+
+test("only known T3 Code ids receive thread data, including totals outside the menu", () => {
+  const app = { address: "t", pid: 31, key: "com.t3tools.T3Code" }
+  const web = { address: "w", pid: 32, key: "chrome-t3code.example__home" }
+  const windows = [app, web]
+  for (const id of ["T3Code", "com.t3tools.T3Code", "t3code.desktop"]) assert.ok(M.isT3Code(id))
+  for (const id of [web.key, "not-t3code", "t3code.dev", "com.t3tools.T3Code.other"])
+    assert.equal(M.isT3Code(id), false)
+  assert.deepEqual(M.agentScanArgs(windows, true, true), ["32", "--skip", "31"])
+  assert.deepEqual(M.agentWindows({ hook: { state: "working", pids: [31, 32] } }, windows), {})
+  const t3 = Array.from({ length: 12 }, (_, i) => ({ title: "Work " + i, run: "running" }))
+  t3[0].strongest = 3
+  t3[0].workingCount = 15
+  const info = M.agentInfo(M.parseAgentScan(JSON.stringify({ t3 })), windows, {})
+  assert.equal(info.w, undefined)
+  assert.equal(info.t.state, "waiting")
+  assert.equal(info.t.count, 15)
+  assert.equal(info.t.rows.length, 8)
+  assert.ok(info.t.rows.every(row => row.address === "t" && row.state === "working"))
+})
+
+test("grouped terminals open the herdr menu belonging to the strongest badge", () => {
+  const a = { address: "a", pid: 10 }, b = { address: "b", pid: 20 }
+  const info = M.agentInfo({
+    procs: {}, herdr: { 10: "one", 20: "two" },
+    sessions: {
+      one: [{ agent: "claude", agent_status: "working", pane_id: "w1:p1" }],
+      two: [{ agent: "pi", agent_status: "blocked", pane_id: "w2:p1" }]
+    }
+  }, [a, b], {})
+  for (const list of [[a, b], [b, a]]) {
+    const result = M.agentSummary(list, info)
+    assert.equal(result.agent, "pi")
+    assert.equal(result.state, "waiting")
+    assert.deepEqual(result.rows, [{ text: "pi", state: "waiting", session: "two", pane: "w2:p1", address: "b" }])
+  }
 })
 
 test("herdr's states read as badges", () => {
@@ -178,11 +275,11 @@ test("agentInfo joins hooks, processes, herdr and T3 Code per window", () => {
     { address: "t", pid: 30, key: "com.t3tools.T3Code" },
     { address: "x", pid: 40, key: "firefox" }]
   const scan = M.parseAgentScan(JSON.stringify({
-    procs: { 10: [["codex", "codex", ""]], 30: [["claude", "claude", ""]], 40: [["claude", "claude", ""]] },
+    procs: { 10: "codex", 30: "claude", 40: "claude" },
     herdr: { 20: "default" },
     sessions: { default: [
-      { agent: "claude", agent_status: "idle", terminal_title_stripped: "Fix the bar", pane_id: "w1:p1" },
-      { agent: "antigravity-cli", agent_status: "blocked", cwd: "/home/u/site", pane_id: "w2:p1" }] },
+      { agent: "claude", agent_status: "idle", title: "Fix the bar", pane_id: "w1:p1" },
+      { agent: "antigravity-cli", agent_status: "blocked", title: "site", pane_id: "w2:p1" }] },
     t3: [
       { id: "1", title: "Ship it", run: "running", pending: 0 },
       { id: "2", title: "Ask", run: "running", pending: 1 },
@@ -252,23 +349,16 @@ test("coversBottom sees only windows that reach the strip", () => {
   assert.equal(M.coversBottom([{ at: null, size: null }], area, 80), false)
 })
 
-test("folder listings parse, sort and pick a view", () => {
-  const text = [
-    "f\t300.5\t400\t0\t10\tb.PDF",
-    "d\t100\t500\t90\t0\tdocs",
-    "f\t200\t100\t50\t20\ta 10.txt",
-    "f\t250\t150\t60\t20\ta 9.txt",
-    "garbage"
-  ].join("\n")
-  const list = M.parseListing(text, "/home/x/Downloads/")
-  assert.equal(list.length, 4)
-  assert.deepEqual(list[0], { name: "b.PDF", path: "/home/x/Downloads/b.PDF", dir: false,
-    modified: 300.5, added: 400, created: 300.5, size: 10, ext: "pdf" })
-  const names = sort => M.sortEntries(list, sort).map(e => e.name)
-  assert.deepEqual(names("added"), ["docs", "b.PDF", "a 9.txt", "a 10.txt"])
-  assert.deepEqual(names("modified"), ["b.PDF", "a 9.txt", "a 10.txt", "docs"])
-  assert.deepEqual(names("name"), ["a 9.txt", "a 10.txt", "b.PDF", "docs"])
-  assert.deepEqual(names("kind"), ["docs", "b.PDF", "a 9.txt", "a 10.txt"])
+test("folder listings preserve paths, labels, views and file kinds", () => {
+  const name = "b\n\thello #%?.PDF"
+  const text = JSON.stringify({ count: 2, failed: false, partial: false, items: [
+    { name, dir: false, size: 10, path: "/elsewhere" },
+    { name: "docs", dir: true, size: 0 }
+  ] })
+  const { items: list } = M.parseListing(text, "/home/x/Downloads/", M.SHOWN_MAX)
+  assert.deepEqual(list[0], { name, path: "/home/x/Downloads/" + name, dir: false, size: 10, ext: "pdf" })
+  assert.equal(M.fileLabel(name), "b↵⇥hello #%?.PDF")
+  assert.equal(M.fileUrl(list[0].path), "file:///home/x/Downloads/b%0A%09hello%20%23%25%3F.PDF")
   assert.equal(M.folderView("auto", 10), "fan")
   assert.equal(M.folderView("auto", 11), "grid")
   assert.equal(M.folderView("list", 3), "list")
@@ -284,23 +374,76 @@ test("folder listings parse, sort and pick a view", () => {
   assert.equal(M.thumbKind({ dir: false, ext: "zip" }), "")
 })
 
-test("dropped files go to apps that take their types", () => {
-  const mimes = M.parseAppMimes("imv\timage/png;image/jpeg;\nmpv\tvideo/*;audio/mpeg\nbad line\nnone\t")
-  assert.deepEqual(mimes, { imv: ["image/png", "image/jpeg"], mpv: ["video/*", "audio/mpeg"] })
-  assert.equal(M.acceptsAll(mimes.imv, ["image/png", "image/jpeg"]), true)
-  assert.equal(M.acceptsAll(mimes.imv, ["image/png", "text/plain"]), false)
-  assert.equal(M.acceptsAll(mimes.mpv, ["video/mp4"]), true)
-  assert.equal(M.acceptsAll(undefined, ["video/mp4"]), false)
-  assert.equal(M.acceptsAll(mimes.mpv, []), false)
+test("invalid folder output never becomes an empty directory or an unsafe path", () => {
+  const valid = { name: "file", dir: false, size: 0 }
+  const format = (files, count = files.length) => JSON.stringify({ count, failed: false, partial: false, items: files })
+  const parse = text => M.parseListing(text, "/", 3)
+  for (const value of ["", "{}", "bad", format([], 1), format([valid, valid, valid, valid]), " ".repeat(131072) + format([])])
+    assert.equal(parse(value).failed, true)
+  for (const item of [{ name: "" }, { name: ".." }, { name: "a/\nb" }, { name: "a\0b" }, { name: "a".repeat(256) },
+    { dir: 1 }, { size: -1 }, { key: "../evil" }, { key: "a".repeat(32), thumb: "../../outside.png" }])
+    assert.equal(parse(format([{ ...valid, ...item }])).failed, true)
+  assert.equal(parse(format([])).failed, false)
+  assert.equal(parse(format([valid])).items[0].path, "/file")
+  assert.equal(M.listCommand("/tool", "/folder", "name", 0), null)
+  assert.deepEqual(M.listCommand("/tool", "/folder\nname", "created", 3).slice(-3), ["/folder\nname", "created", "3"])
 })
 
-test("Exec lines open files as the desktop spec says", () => {
-  assert.deepEqual(M.splitExec('env "A B" sh -c "echo \\"hi\\"" %F'), ["env", "A B", "sh", "-c", 'echo "hi"', "%F"])
-  assert.deepEqual(M.execWithFiles("imv %F", ["/a b.png", "/c.png"]), [["imv", "/a b.png", "/c.png"]])
-  assert.deepEqual(M.execWithFiles("loupe %u --x", ["/a", "/b"]), [["loupe", "/a", "--x"], ["loupe", "/b", "--x"]])
-  assert.deepEqual(M.execWithFiles("app --icon %i %c", ["/a"]), [["app", "--icon", "/a"]])
-  assert.deepEqual(M.execWithFiles("t3code %%x", ["/a"]), [["t3code", "%x", "/a"]])
-  assert.deepEqual(M.droppedPaths(["file:///home/x/a%20b.png", "https://x", "file://host/tmp/c"]), ["/home/x/a b.png", "/tmp/c"])
+test("only bounded, regular, uncached inputs need preview work", () => {
+  const image = { key: "a".repeat(32), ext: "png", size: 1 }
+  assert.equal(M.lookKind(image), "image")
+  assert.equal(M.lookKind({ ...image, key: undefined }), "")
+  assert.equal(M.lookKind({ ...image, dir: true }), "")
+  assert.equal(M.lookKind({ ...image, ext: "txt", size: 9 * 1024 ** 2 }), "")
+  assert.equal(M.thumbKind({ ...image, thumb: "large/example.png" }), "")
+  for (const entry of [{ ...image, ext: "constructor" }, { ...image, size: 33 * 1024 ** 2 }]) {
+    assert.equal(M.lookKind(entry), "")
+    assert.equal(M.thumbKind(entry), "")
+  }
+  assert.equal(M.fileKind({ ext: "__proto__" }), "file")
+})
+
+test("Trash defaults to a visible basket with an optional count", () => {
+  const c = M.normalizeConfig({})
+  assert.equal(c.trash, true)
+  assert.equal(c.trashCount, false)
+  const hidden = M.normalizeConfig({ trash: false, trashCount: true, tailnetFold: "folded", driveFolder: { view: "grid" } })
+  assert.equal(hidden.trash, false)
+  assert.equal(hidden.trashCount, true)
+  assert.equal(hidden.tailnetFold, "folded")
+  assert.equal(hidden.driveFolder.view, "grid")
+  assert.equal(M.normalizeConfig({ trashCount: "true" }).trashCount, false)
+})
+
+test("All drop targets take local files and folders, decoding each URL once", () => {
+  assert.deepEqual(M.droppedPaths([
+    "file:///tmp/za%C5%BC%C3%B3%C5%82%C4%87%20%23%3F",
+    "file://localhost/home/me/dir/",
+    "file:///tmp/%2520%20%24(test)%3B%20--empty", "FILE://LOCALHOST/tmp/a%0Ab"
+  ]), ["/tmp/zażółć #?", "/home/me/dir/", "/tmp/%20 $(test); --empty", "/tmp/a\nb"])
+})
+
+test("All drop targets reject the whole drop on ambiguous or non-local paths", () => {
+  for (const bad of ["file://other/tmp/doc", "https://example.org", "trash:///file", "file:///",
+    "file:////host/file", "file://localhost//host/file", "file:///bad\nurl", "file://user@localhost/file",
+    "file:////", "file:///tmp/%2e%2e", "file:///a/./b", "file:///dir%2Fname", "file:///a%00b",
+    "file:///invalid%ff", "file:///unfinished%", "file:///tmp/a#anchor", "file:///tmp/a?query", "--empty"]) {
+    assert.deepEqual(M.droppedPaths(["file:///tmp/first", bad]), [], bad)
+  }
+  assert.deepEqual(M.droppedPaths(null), [])
+})
+
+test("Trash distinguishes an empty basket from a failed count and draws both states", () => {
+  assert.equal(M.trashCount("uri: trash:///\natrybuty:\n  trash::item-count: 0\n"), 0)
+  assert.equal(M.trashCount("  trash::item-count: 806\n"), 806)
+  for (const bad of ["", "trash::item-count: -1", "trash::item-count: 2 files", "<img src='x'>"])
+    assert.equal(M.trashCount(bad), -1)
+  const pal = { accent: "#2266ff", background: "#ffffff" }
+  assert.notEqual(M.trashArt(true, pal), M.trashArt(false, pal))
+  for (const full of [true, false]) {
+    assert.match(M.trashArt(full, pal), /#2266ff/)
+    assert.match(M.trashArt(full, pal), /#ffffff/)
+  }
 })
 
 test("omarchyDockMode restores a saved mode and refuses anything else", () => {
@@ -317,6 +460,8 @@ test("files and folders are drawn as Files draws them, in the theme's colours", 
   const colors = M.parseThemeColors('# c\nred = "#d12625"\nyellow = "#f1cb29"\nbad = "red"\n')
   assert.deepEqual(colors, { red: "#d12625", yellow: "#f1cb29" })
   const pal = { background: "#000", lighter: "#111", dark: "#222", foreground: "#fff", muted: "#888", accent: "#f00", colors, radius: 0, font: "monospace" }
+  assert.match(M.kindArt("file", "<&>", "x.<&>", pal), /&lt;&amp;&gt;/)
+  assert.doesNotThrow(() => encodeURIComponent(M.kindArt("file", "abc🌙", "x.abc🌙", pal)))
   const zip = M.kindArt("archive", "zip", "a.zip", pal)
   assert.match(zip, /^<svg [^>]*viewBox="0 0 128 92"[^>]*>.*<\/svg>$/)
   assert.ok(zip.includes(">ZIP</text>") && zip.includes('fill="#f1cb29"'))
@@ -475,7 +620,7 @@ test("dockRadius follows Omarchy on Theme, the slider on Rounded", () => {
 
 test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
   const raw = JSON.stringify({ blockdevices: [
-    { path: "/dev/sda", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true },
+    { path: "/dev/sda", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true, "disk-seq": 71 },
     { path: "/dev/sda1", pkname: "/dev/sda", type: "part", label: "A&Ł all", mountpoint: "/run/media/u/A&Ł all", hotplug: true },
     { path: "/dev/sda2", pkname: "/dev/sda", type: "part", label: null, mountpoint: null, hotplug: true },
     { path: "/dev/sdb", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: true },
@@ -487,11 +632,26 @@ test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
     { path: "/dev/nvme0n1", pkname: null, type: "disk", label: null, mountpoint: null, hotplug: false }
   ] })
   assert.deepEqual(M.parseDrives(raw), [
-    { dev: "/dev/sda1", disk: "/dev/sda", path: "/run/media/u/A&Ł all", name: "A&Ł all" },
-    { dev: "/dev/mapper/luks-1", disk: "/dev/sdb", path: "/run/media/u/secret", name: "secret" }
+    { dev: "/dev/sda1", disk: "/dev/sda", sequence: "71", path: "/run/media/u/A&Ł all", name: "AŁ all" },
+    { dev: "/dev/mapper/luks-1", disk: "/dev/sdb", sequence: "", path: "/run/media/u/secret", name: "secret" }
   ])
   assert.deepEqual(M.parseDrives(""), [])
   assert.deepEqual(M.parseDrives("{}"), [])
+})
+
+test("drive labels and fallback names are bounded and safe for display", () => {
+  const path = "/run/media/u/<fallback>&\u202edoc"
+  const drive = label => M.parseDrives(JSON.stringify({ blockdevices: [
+    { type: "disk", path: "/dev/sdx", hotplug: true, mountpoint: path, label }
+  ] }))[0]
+  assert.equal(drive("<img src='x'>\u2066\u202e &\n \t Łódź\u0000").name, "img src='x' Łódź")
+  assert.equal(drive("\u0000<> &").name, "fallbackdoc")
+  assert.equal(drive("a".repeat(63) + "📂").name, "a".repeat(63))
+  assert.equal(drive("b".repeat(100)).name.length, 64)
+  assert.equal(drive("").path, path)
+  assert.deepEqual(M.parseDrives(JSON.stringify({ blockdevices: [
+    { type: "part", path: "/dev/sdx1", pkname: "/dev/sdx", hotplug: true, mountpoint: path }
+  ] })), [])
 })
 
 test("drives are on by default and share one set of folder options", () => {
@@ -552,4 +712,18 @@ test("insertion follows the handle across narrow and wide neighbours in either d
   assert.deepEqual(gap(24), { to: 2, offset: 0 })
   assert.deepEqual(gap(26), { to: 3, offset: 50 })
   assert.deepEqual(gap(1000), { to: 4, offset: 80 })
+})
+
+test("folder locations are local and unambiguous", () => {
+  const paths = ["/", "~/Downloads", "~", "/A + B", "..", "-rf", "ftp://files", "~alex", "/foo\0", "/x\ny"]
+  const config = M.normalizeConfig({ folders: paths.map(path => ({ path })) })
+  assert.deepEqual(config.folders.map(f => f.path), paths.slice(0, 4))
+})
+
+test("desktop ids are data even when they match JavaScript property names", () => {
+  const keys = ["constructor", "toString", "__proto__"]
+  const pins = M.normalizeConfig({ pins: { shelf: keys } }).pins
+  const windows = keys.map(k => win(k, 1))
+  assert.deepEqual(M.shelfItems(pins, windows, 1).map(item => item.windows[0].key), keys)
+  assert.deepEqual(M.buildSections(pins, windows, 1)[0].items.map(item => item.key), keys)
 })

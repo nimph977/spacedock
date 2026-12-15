@@ -4,6 +4,79 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Trash** at the right end of the dock tracks the system Trash, with
+  empty and full icons and an optional count. Drop files or folders to
+  trash them or click to open Trash in your default file manager.
+  Right-click to restore items in Folio or empty Trash after confirmation.
+  Dropping a dock shortcut only unpins it.
+- A **»** menu keeps items reachable on crowded screens. Spacedock first
+  tightens gaps, folds inactive groups and reduces icon size.
+- Right-click an app with several windows to choose a window. The shelf
+  includes workspace numbers.
+- `omarchy-shell spacedock apps` toggles the app grid even if its button
+  is hidden.
+
+### Changed
+
+- **Settings → Extras** groups Trash, tailnet machines and removable drives.
+  Drive sorting, display and view can now be set with no drive attached.
+  The previous `settingsPage tailnet` shortcut opens Extras.
+- Folder scans sort outside QML, use bounded results, distinguish failures
+  from empty folders and flag partial listings. Quick Look and thumbnails
+  limit decoding work and reuse current desktop thumbnails where possible.
+- Previews preserve aspect ratios and stream at most four windows. Sleep
+  or a missing output stops capture. A scratchpad hides only its own dock.
+- Attention requests wait 150 ms for focus or closure. Pulsing settles
+  into a steady mark.
+- Agent detection checks bounded process subtrees and skips shared PIDs.
+  Focus changes no longer launch a fresh scan.
+
+### Fixed
+
+- Folded workspaces and the folded shelf now show the whole agent badge,
+  even when it pulses or the stack bounces.
+- Folded groups open during file drags. The dock checks the drop target
+  again when windows or screen dimensions change. It skips animations
+  that could push icons off screen. The **»** menu follows reordered
+  folders, closes stale actions and regains keyboard focus on reopening.
+- Changes to an existing desktop entry refresh icons and pins. Unique
+  web hosts (including intranet names), terminal app IDs and Steam game
+  IDs can resolve missing matches, including Flatpak Steam shortcuts.
+- Eject verifies disk identity, mounts and encrypted volumes before each
+  operation. Unsupported active RAID and LVM mappings stop removal.
+  All drop targets validate local file URLs. App drops recheck file types
+  and the launcher via GIO, then wait for the requested workspace.
+  Folder copies preserve existing files and symlinks, even when adding a
+  number requires shortening a long filename.
+- Trash confirmation expires when its contents change. Only verified
+  entries can be removed. Failed file manager launches report an error.
+- Taildrop checks the selected device and cancels incomplete batches.
+  Folder archives preserve unusual names, including line breaks.
+- Live previews wait for a fresh power-state check on both displays.
+  A missing or delayed response leaves app icons in place.
+- Labels display filenames, paths and window titles as plain text.
+- Settings writes check for conflicts and retain the last readable
+  configuration. Workspace moves keep a recovery record in case a write
+  or an IPC reply is interrupted. Failed icon renders leave the existing
+  cache intact.
+- Dragged apps move their windows only after a successful pin save.
+  Closing a group skips windows that have left it. Workspace labels can
+  activate workspaces above 99. Attention requests can arrive just before
+  the corresponding window appears.
+- Editing folder shortcuts preserves unknown fields and hidden entries.
+  Downloads uses the same default view and sorting as other folders.
+- Open folders keep updating during frequent writes. Stacks reserve room
+  for the full listing. File names follow the system's sorting language.
+  Quick Look and thumbnails discard stale versions after a file changes.
+  A failed helper start no longer blocks later requests.
+- Slow herdr sessions share the scan budget. The menu follows the
+  strongest agent state. T3 Code badges include pending requests beyond
+  the menu limit. Shared terminal processes stay ambiguous on a scratchpad.
+
 ## [0.9.1] - 2026-12-15
 
 ### Fixed

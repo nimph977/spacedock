@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 
 // A file's picture on the dock and in folder popups: its thumbnail from
-// Spacedock's disk cache once made, else a drawing of its kind, both as in
+// the desktop or Spacedock cache, else a drawing of its kind, both as in
 // Omarchy's Files. Falls back to the kind drawing if a thumbnail fails to load.
 Item {
   id: thumb
@@ -14,18 +14,16 @@ Item {
   // On the dock itself, drawn on lighter paper.
   property bool raised: false
 
-  readonly property string thumbKey: dock && entry ? dock.thumbKey(entry) : ""
-  readonly property bool hasThumb: !!dock && thumbKey !== "" && !!dock.thumbs[thumbKey]
+  readonly property string thumbnail: dock && entry ? dock.thumbSource(entry) : ""
   property bool thumbFailed: false
-  onThumbKeyChanged: thumbFailed = false
-  onHasThumbChanged: if (hasThumb) thumbFailed = false
-  readonly property bool useThumb: hasThumb && !thumbFailed
+  onThumbnailChanged: thumbFailed = false
+  readonly property bool useThumb: thumbnail !== "" && !thumbFailed
 
   Image {
     id: image
     anchors.fill: parent
     source: !thumb.dock || !thumb.entry ? ""
-      : thumb.useThumb ? ("file://" + thumb.dock.thumbDir + thumb.thumbKey + ".png")
+      : thumb.useThumb ? thumb.thumbnail
       : thumb.dock.kindIconSource(thumb.entry, thumb.raised)
     onStatusChanged: if (status === Image.Error && thumb.useThumb) thumb.thumbFailed = true
     sourceSize.width: 128

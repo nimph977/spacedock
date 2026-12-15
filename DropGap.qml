@@ -24,7 +24,7 @@ Item {
   height: dockWindow.slotSize
   Behavior on width {
     // The app has landed: its icon takes the room in the same frame.
-    enabled: !gap.dockWindow.gapSnap
+    enabled: gap.dockWindow.gridDragging && !gap.dockWindow.gapSnap
     NumberAnimation { duration: gap.dockWindow.dock.duration(240); easing.type: Easing.OutCubic }
   }
 

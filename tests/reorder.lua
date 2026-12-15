@@ -1,7 +1,29 @@
 -- Minimal Hyprland API for testing the same Lua chunk the dock runs.
-local state = assert(os.getenv("SPACEDOCK_TEST_STATE"))
-os.getenv = function(key) if key == "XDG_STATE_HOME" then return state end end
-local reorder = assert(loadfile("scripts/reorder.lua"))
+local run = assert(loadfile("scripts/reorder.lua"))
+local token = string.rep("a", 32)
+local status, guests, windows = nil, nil, {}
+os.getenv = function(key) return key == "HOME" and "/fixture" or "" end
+io.open = function(path)
+  assert(path == "/fixture/.local/state/omarchy/monitors/workspaces-merged")
+  if not guests then return nil, "missing", 2 end
+  return { read = function(_, limit) return guests:sub(1, limit) end, close = function() end }
+end
+local prefix = "/fixture/.config/omarchy/.spacedock-" .. token
+os.rename = function(from, to)
+  if from ~= prefix .. status then return nil, "revoked" end
+  status = to:sub(#prefix + 1)
+  return true
+end
+os.remove = function(path)
+  assert(path == prefix .. status)
+  status = ".rejected"
+end
+local function reorder(ids, modes)
+  status = ".ready"
+  local result = run(ids, modes, nil, token)
+  assert(status == ".ok")
+  return result
+end
 local workspaces, modes = {}, {}
 local function create(id)
   local ws = { id = id, monitor = { name = "DP-1" } }
@@ -11,6 +33,7 @@ end
 
 local reject
 hl = {
+  get_windows = function() return windows end,
   get_workspace = function(id) return workspaces[id] end,
   get_config = function() return "dwindle" end,
   dsp = { workspace = { change_id = function(spec) return spec end } },
@@ -24,54 +47,58 @@ hl = {
   end,
 }
 o = { workspace_mode = function(spec) modes[tonumber(spec.workspace)] = spec.mode end }
-local dir = state .. "/omarchy/workspace-layouts/"
-local function layout(id, value)
-  local path = dir .. id .. ".lua"
-  if value then
-    local f = assert(io.open(path, "w"))
-    f:write(value)
-    f:close()
-  end
-  local f = io.open(path)
-  if not f then return nil end
-  local text = f:read("a")
-  f:close()
-  return text
-end
 
 local one, two, four, other = create(1), create(2), create(4), create(100)
-local saved = layout(4, 'o.workspace_mode({ workspace = "4", mode = "scrolling" })\n')
-assert(reorder({4,3,2,1}) == "spacedock-ok")
+local old = { [4] = "scrolling" }
+local moved = { [1] = "scrolling" }
+assert(reorder({4,3,2,1}, old) == "spacedock-ok")
 assert(four.id == 1 and one.id == 2 and two.id == 3 and not workspaces[4])
 assert(other.id == 100 and not workspaces[101])
 assert(modes[1] == "scrolling" and modes[4] == "dwindle")
-assert(layout(1) == saved:gsub("4", "1") and not layout(4))
-reorder({1,2,3,4})
-assert(one.id == 1 and two.id == 2 and four.id == 4 and layout(4) == saved)
+reorder({1,2,3,4}, moved)
+assert(one.id == 1 and two.id == 2 and four.id == 4)
 
 -- A pin-only section moves without creating a workspace.
-reorder({3,2,1})
+reorder({3,2,1}, {})
 assert(not workspaces[1] and one.id == 2 and two.id == 3)
-reorder({1,2,3})
+reorder({1,2,3}, {})
 
--- Rejecting a single dispatcher rolls back all previous steps.
+-- A failed dispatcher or mode change restores the previous numbering.
 reject = 1
-assert(not pcall(reorder, {4,3,2,1}))
+assert(not pcall(reorder, {4,3,2,1}, old))
 assert(one.id == 1 and two.id == 2 and four.id == 4 and not workspaces[101])
-assert(layout(4) == saved and not layout(1))
 reject = nil
 
--- A layout write can fail after several workspace ids have changed.
-local rename = os.rename
-os.rename = function() return nil end
-assert(not pcall(reorder, {4,3,2,1}))
-os.rename = rename
-assert(one.id == 1 and two.id == 2 and four.id == 4 and layout(4) == saved)
-assert(not layout(1))
-
-assert(not pcall(reorder, {1,11}))
+local apply = o.workspace_mode
+o.workspace_mode = function(spec)
+  if spec.workspace == "4" and spec.mode == "dwindle" then error("rejected") end
+  apply(spec)
+end
+assert(not pcall(reorder, {4,3,2,1}, old))
+assert(one.id == 1 and two.id == 2 and four.id == 4)
+assert(modes[1] == "dwindle" and modes[4] == "scrolling")
+assert(not pcall(reorder, {1,11}, {}))
 two.monitor.name = "DP-2"
-assert(not pcall(reorder, {1,2}))
-local custom = layout(4, 'error("must not run")')
-assert(not pcall(reorder, {4,3}))
-assert(four.id == 4 and layout(4) == custom)
+assert(not pcall(reorder, {1,2}, {}))
+two.monitor.name = "DP-1"
+
+-- A late or duplicated IPC request no longer owns the ticket.
+status = ".ok"
+assert(not pcall(run, {1,2}, {}, nil, token))
+assert(one.id == 1 and two.id == 2)
+
+-- A guest is rejected even when its monitor now matches its neighbors.
+for _, data in ipairs({ "2\t11\tMonitor\n", "bad record", string.rep("x", 16385) }) do
+  guests = data
+  assert(not pcall(reorder, {1,2}, {}))
+  assert(status == ".rejected" and one.id == 1 and two.id == 2)
+end
+guests = "7\t19\tOther\n"
+windows = { { workspace = { name = "special:minimized" }, tags = { "other", "omarchy-minimized-from-2" } } }
+assert(not pcall(reorder, {1,2}, {}))
+assert(one.id == 1 and two.id == 2)
+windows[1].tags[2] = "omarchy-minimized-from-21"
+reorder({1,2}, {})
+assert(one.id == 2 and two.id == 1)
+run({1,2}, { [1] = "floating" }, "scrolling", false)
+assert(one.id == 2 and two.id == 1 and modes[1] == "floating" and modes[2] == "scrolling")

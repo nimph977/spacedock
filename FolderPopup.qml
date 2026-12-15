@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
@@ -16,18 +15,20 @@ Item {
   property var folderItem: null
   readonly property var dock: dockWindow.dock
   readonly property var folder: folderItem ? folderItem.folder : null
-  // The first SHOWN entries; past them a link leads to the file manager.
-  readonly property int shownMax: Model.SHOWN_MAX
-  readonly property int total: all.length
-  readonly property var entries: all.slice(0, shownMax)
-  readonly property string view: folder ? Model.folderView(folder.view, entries.length, nested) : "grid"
+  readonly property var listing: nested ? subfolder.result : folderItem ? folderItem.listing : null
+  // A closed stack knows the total but only owns a sample. Reserve the
+  // card's space without creating clickable or draggable sample rows.
+  readonly property bool loading: !listing || !!listing.sample
+  readonly property var entries: loading ? [] : listing.items
+  readonly property int total: listing ? listing.count : 0
+  readonly property bool partial: !!listing && listing.partial
+  // The card has room for errors, an empty state and partial-scan notices.
+  readonly property string view: folder ? Model.folderView(folder.view, total, nested || partial || !total) : "grid"
 
   // The subfolders stepped into, as { name, path }; the folder itself has none.
   property var trail: []
   readonly property bool nested: trail.length > 0
   readonly property string here: nested ? trail[trail.length - 1].path : folderItem ? folderItem.path : ""
-  property var subListing: []
-  readonly property var all: nested ? Model.sortEntries(subListing, folder.sort) : folderItem ? folderItem.entries : []
   function enter(entry) { pop.trail = pop.trail.concat([{ name: entry.name, path: entry.path }]) }
   // depth 0 is the folder itself.
   function goTo(depth) { pop.trail = pop.trail.slice(0, depth) }
@@ -36,28 +37,23 @@ Item {
   onHereChanged: {
     hoveredEntry = null
     lookEntry = null
-    subListing = []
-    subLister.running = false
-    if (!nested) return
-    subLister.command = Model.listCommand(here)
-    subLister.running = true
   }
-  Process {
-    id: subLister
-    stdout: StdioCollector { onStreamFinished: pop.subListing = Model.parseListing(text, pop.here) }
+  // Only the current level needs a full listing and a watch. Restore the
+  // icon's own path when going back, switching icons or closing the popup.
+  Binding {
+    target: pop.folderItem
+    property: "nestedPath"
+    value: pop.here
+    when: pop.nested && !!pop.folderItem
   }
-  // The folder on the dock makes its own thumbnails; a subfolder's are made here.
-  onEntriesChanged: if (nested) {
-    thumbMaker.running = false
-    var cmd = dock.thumbCommand(entries)
-    if (!cmd) return
-    thumbMaker.command = cmd
-    thumbMaker.running = true
+  FolderListing {
+    id: subfolder
+    dock: pop.dock
+    path: pop.nested ? pop.here : ""
+    sort: pop.folder ? pop.folder.sort : "added"
+    limit: pop.nested ? Model.SHOWN_MAX : 0
   }
-  Process {
-    id: thumbMaker
-    stdout: SplitParser { onRead: function(key) { pop.dock.thumbReady(key) } }
-  }
+
   // Room above the dock.
   property real maxHeight: 600
 
@@ -78,6 +74,13 @@ Item {
   property var lookEntry: null
   // While Quick Look is open it follows the pointer to the next file.
   onHoveredEntryChanged: if (lookEntry && hoveredEntry) lookEntry = hoveredEntry
+  onEntriesChanged: {
+    hoveredEntry = null
+    if (lookEntry) {
+      const updated = entries.find(function(e) { return e.path === pop.lookEntry.path })
+      if (!updated || updated.key !== lookEntry.key) lookEntry = updated || null
+    }
+  }
   function hover(entry, on) {
     if (on) pop.hoveredEntry = entry
     else if (pop.hoveredEntry === entry) pop.hoveredEntry = null
@@ -104,7 +107,7 @@ Item {
     }
   }
 
-  function fileUrl(path) { return "file://" + String(path).split("/").map(encodeURIComponent).join("/") }
+  function fileUrl(path) { return Model.fileUrl(path) }
 
   function open(entry) {
     if (entry.dir) return pop.enter(entry)
@@ -147,9 +150,10 @@ Item {
   Item {
     id: fan
     visible: pop.view === "fan"
+    enabled: !pop.loading
     readonly property int icon: Math.round(pop.dockWindow.iconSize * 1.15)
     readonly property int step: Math.round(icon * 1.12)
-    readonly property int shown: Math.min(Model.FAN_MAX, pop.entries.length)
+    readonly property int shown: Math.min(Model.FAN_MAX, pop.total)
     readonly property int labelMax: Math.round(pop.fontSize * 16)
     readonly property int curve: Math.round(icon * 0.9)
     readonly property real anchorX: labelMax + Style.spacing.md + icon / 2
@@ -158,13 +162,13 @@ Item {
     height: (shown + 1) * step
 
     Repeater {
-      model: fan.visible ? fan.shown + 1 : 0
+      model: fan.visible ? pop.loading ? 1 : fan.shown + 1 : 0
       delegate: Item {
         id: blade
         required property int index
         // The last blade is the way into the file manager.
         readonly property bool more: index === fan.shown
-        readonly property var entry: more ? null : pop.entries[index]
+        readonly property var entry: more || pop.loading ? null : pop.entries[index]
         readonly property real t: (index + 1) / (fan.shown + 1)
         width: fan.width
         height: fan.step
@@ -190,10 +194,12 @@ Item {
             border.color: Commons.Color.popups.border
             Text {
               id: bladeName
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               width: Math.min(implicitWidth, fan.labelMax - Style.spacing.lg * 2)
               elide: Text.ElideMiddle
-              text: blade.more ? pop.dock.t("folder.openIn", pop.folder ? pop.folder.name : "") : blade.entry ? blade.entry.name : ""
+              text: pop.loading ? pop.dock.t("folder.loading")
+                : blade.more ? pop.dock.t("folder.openIn", pop.folder ? pop.folder.name : "") : blade.entry ? Model.fileLabel(blade.entry.name) : ""
               color: blade.more ? Commons.Color.accent : bladeMouse.containsMouse ? Commons.Color.menu.selectedText : pop.text
               font.pixelSize: pop.fontSize
             }
@@ -211,6 +217,7 @@ Item {
               Behavior on scale { NumberAnimation { duration: pop.dock.duration(100) } }
             }
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               visible: blade.more
               text: "↗"
@@ -249,6 +256,7 @@ Item {
   Rectangle {
     id: card
     visible: pop.view !== "fan"
+    enabled: !pop.loading
     readonly property bool grid: pop.view === "grid"
     readonly property int pad: Style.spacing.lg
     readonly property int cell: Math.round(pop.dockWindow.iconSize * 2.5)
@@ -258,7 +266,7 @@ Item {
     readonly property real maxW: Math.min(pop.dockWindow.width * 0.62, 1600)
     // Room for the views: what is left of half the screen after the frame.
     readonly property real roomH: Math.min(pop.maxHeight, screenH * 0.5) - header.height - footer.height - pad * 3
-    readonly property int n: pop.entries.length
+    readonly property int n: pop.loading ? Math.min(pop.total, Model.SHOWN_MAX) : pop.entries.length
     readonly property int cols: Math.max(4, Math.min(12, Math.floor((maxW - pad * 2) / cell), Math.ceil(Math.sqrt(n * 2.6))))
     readonly property int rows: Math.max(1, Math.ceil(n / cols))
     readonly property int shownRows: Math.max(1, Math.min(rows, Math.floor(roomH / cellH)))
@@ -294,6 +302,7 @@ Item {
         spacing: Style.spacing.sm
         readonly property int crumbMax: Math.round(header.width / 4)
         Text {
+          textFormat: Text.PlainText
           visible: pop.nested
           anchors.verticalCenter: parent.verticalCenter
           text: "‹"
@@ -318,6 +327,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.spacing.sm
             Text {
+              textFormat: Text.PlainText
               visible: crumb.index > 0
               anchors.verticalCenter: parent.verticalCenter
               text: "›"
@@ -325,10 +335,11 @@ Item {
               font.pixelSize: pop.fontSize
             }
             Text {
+              textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               width: Math.min(implicitWidth, path.crumbMax)
               elide: Text.ElideMiddle
-              text: crumb.modelData
+              text: Model.fileLabel(crumb.modelData)
               color: crumb.last ? pop.text : crumbMouse.containsMouse ? Commons.Color.accent : pop.muted
               font.pixelSize: Math.round(pop.fontSize * 1.15)
               font.bold: crumb.last
@@ -344,14 +355,16 @@ Item {
           }
         }
         Text {
+          textFormat: Text.PlainText
           anchors.verticalCenter: parent.verticalCenter
-          text: pop.total > 0 ? String(pop.total) : ""
+          text: pop.total > 0 && !pop.partial ? String(pop.total) : ""
           color: pop.muted
           font.pixelSize: pop.fontSize
         }
       }
       Text {
         id: openLink
+        textFormat: Text.PlainText
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         text: pop.dock.t("folder.openInFiles") + " ↗"
@@ -369,14 +382,17 @@ Item {
     }
 
     Text {
+      textFormat: Text.PlainText
       x: card.pad
       y: header.y + header.height + card.pad
       width: card.width - card.pad * 2
       height: card.viewH
       horizontalAlignment: Text.AlignHCenter
       verticalAlignment: Text.AlignVCenter
-      visible: card.n === 0 && !subLister.running
-      text: pop.dock.t("folder.empty")
+      visible: pop.loading || card.n === 0
+      text: pop.loading ? pop.dock.t("folder.loading")
+        : pop.listing.failed ? pop.dock.t("folder.failed")
+        : pop.partial ? pop.dock.t("folder.partial") : pop.dock.t("folder.empty")
       color: pop.muted
       font.pixelSize: pop.fontSize
     }
@@ -412,6 +428,7 @@ Item {
           height: width
         }
         Text {
+          textFormat: Text.PlainText
           anchors.top: cellIcon.bottom
           anchors.topMargin: Style.spacing.xs
           anchors.horizontalCenter: parent.horizontalCenter
@@ -420,7 +437,7 @@ Item {
           wrapMode: Text.WrapAnywhere
           maximumLineCount: 2
           elide: Text.ElideRight
-          text: cellBox.modelData.name
+          text: Model.fileLabel(cellBox.modelData.name)
           color: pop.text
           font.pixelSize: Math.round(pop.fontSize * 0.9)
         }
@@ -474,13 +491,14 @@ Item {
           sourceSize.height: 64
         }
         Text {
+          textFormat: Text.PlainText
           anchors.left: rowIcon.right
           anchors.leftMargin: Style.spacing.md
           anchors.right: parent.right
           anchors.rightMargin: Style.spacing.sm
           anchors.verticalCenter: parent.verticalCenter
           elide: Text.ElideMiddle
-          text: rowBox.modelData.name
+          text: Model.fileLabel(rowBox.modelData.name)
           color: rowMouse.containsMouse ? Commons.Color.menu.selectedText : pop.text
           font.pixelSize: pop.fontSize
         }
@@ -521,12 +539,13 @@ Item {
       x: card.pad
       y: header.y + header.height + card.pad + card.viewH + (height > 0 ? card.pad : 0)
       width: card.width - card.pad * 2
-      height: pop.total > pop.entries.length ? moreText.implicitHeight : 0
+      height: card.n && (pop.partial || pop.total > card.n) ? moreText.implicitHeight : 0
       visible: height > 0
       Text {
         id: moreText
+        textFormat: Text.PlainText
         anchors.horizontalCenter: parent.horizontalCenter
-        text: pop.dock.t("folder.showAll", pop.total)
+        text: pop.partial ? pop.dock.t("folder.partial") : pop.dock.t("folder.showAll", pop.total)
         color: Commons.Color.accent
         font.pixelSize: pop.fontSize
         font.underline: moreMouse.containsMouse

@@ -3,6 +3,7 @@ import Quickshell.Hyprland
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "DockFit.js" as Fit
 
 // One workspace: its label, then its apps. A collapsed section (not in front,
 // with collapsing on, more than one app unless those fold too) shows its apps
@@ -19,19 +20,21 @@ Item {
   property var heldSection: null
   readonly property var section: heldSection || dockWindow.sectionsById[key] || null
   readonly property int ws: Number(key)
-  // Left while the pointer is on the dock, it stays open until it leaves.
-  onActiveChanged: if (!active && dockWindow.engaged) dockWindow.openItem(sec)
+  // Keep the previous workspace open while the pointer stays, space permitting.
+  onActiveChanged: if (!active && section && dockWindow.engaged && !dockWindow.fitFrozen) dockWindow.keepOpen(key)
   readonly property bool active: !!section && section.active
-  readonly property bool collapsed: dock.config.collapse && !active && !dockWindow.isOpen(sec)
-    && (items.length > 1 || dock.config.collapseSingle)
+  readonly property var plan: dockWindow.fit.rows[key] || ({ count: 0, label: 0, folded: false })
+  readonly property int count: Math.min(plan.count, items.length)
+  readonly property bool collapsed: count > 0 && plan.folded && dockWindow.springKey !== key
   readonly property bool dropTarget: dockWindow.dropTarget === key
   readonly property string dropKey: key
   // Where room is open for an app dragged in from the launcher, -1 for none.
-  readonly property int gapIndex: dropTarget && dockWindow.gridDragging && !collapsed ? dockWindow.dropIndex : -1
+  readonly property int gapIndex: dropTarget && dockWindow.gridDragging && !collapsed && dockWindow.roomForGap(sec)
+    ? dockWindow.dropIndex : -1
   // Where an app dropped at this point (window coordinates) goes among the
   // pins; -1 while folded (the end).
   function insertIndex(at) {
-    return sec.collapsed ? -1 : sec.dockWindow.slotIndex(cells, sec.pinnedCount, at)
+    return sec.collapsed ? -1 : sec.dockWindow.slotIndex(cells, Math.min(sec.pinnedCount, sec.count), at)
   }
   readonly property var items: section ? section.items : []
   // Pins come first; a line parts them from apps that only run here.
@@ -40,13 +43,12 @@ Item {
   readonly property string agentState: dock.itemsAgentState(sec.items)
   readonly property bool urgent: dock.config.attention !== "off" && dock.itemsUrgent(sec.items)
 
-  readonly property int pad: Style.spacing.sm
+  readonly property int pad: dockWindow.fit.gap
   // Exact row width even while collapsed (row hidden), preventing any 1-frame
   // jump on unfold or preview placement.
-  readonly property real rowWidth: row.visible && row.implicitWidth > 0 ? row.implicitWidth
-    : sec.items.length > 0 ? sec.items.length * sec.dockWindow.slotSize
-      + Math.max(0, sec.items.length - 1) * sec.dockWindow.iconGap
-      + (sec.pinnedCount > 0 && sec.pinnedCount < sec.items.length ? 1 + Style.spacing.xs : 0) : 0
+  readonly property int fullWidth: Fit.rowWidth(dockWindow.fit, count, pinnedCount)
+  readonly property int extraWidth: Math.max(0, fullWidth - stack.width)
+  readonly property real rowWidth: dockWindow.gridDragging && row.visible && row.implicitWidth > 0 ? row.implicitWidth : fullWidth
   width: labelBox.width + content.width + pad * 2
   // Its width once open, for the preview to take its place at once.
   readonly property real openWidth: labelBox.width + rowWidth + pad * 2
@@ -55,7 +57,6 @@ Item {
   readonly property var sorter: dockWindow.workspaceDrag
   readonly property bool carried: sorter.source === sec
   readonly property bool lifted: carried && sorter.held
-  onLiftedChanged: if (lifted) openTimer.stop()
   z: carried ? 2 : 0
   transform: Translate {
     x: sec.sorter.shift(sec.index)
@@ -111,25 +112,25 @@ Item {
   }
 
   HoverHandler {
+    id: sectionHover
     onHoveredChanged: {
       if (hovered && !sec.sorter.source) {
-        openTimer.restart()
         // Fresh window places by the time the preview shows, so its tiles
         // do not move once it is up.
-        if (sec.dockWindow.canPreview && !sec.active && !sec.dockWindow.dragging)
-          Hyprland.refreshToplevels()
+        if (sec.dock.config.previews && !sec.active && !sec.dockWindow.dragging) {
+          // A monitor may have gone to sleep or woken since the last hover.
+          Hyprland.refreshMonitors()
+          if (sec.dockWindow.canPreview) Hyprland.refreshToplevels()
+        }
       }
-      else {
-        openTimer.stop()
-        if (sec.dockWindow.previewSection === sec) sec.dockWindow.leavePreview()
-      }
+      else if (sec.dockWindow.previewSection === sec) sec.dockWindow.leavePreview()
     }
   }
   Timer {
-    id: openTimer
+    running: sectionHover.hovered && sec.dockWindow.canDwell
     interval: 450
     onTriggered: {
-      if (!sec.dockWindow.dragging) sec.dockWindow.openItem(sec)
+      sec.dockWindow.dwell(sec)
       sec.dockWindow.showPreview(sec)
     }
   }
@@ -137,7 +138,7 @@ Item {
   Item {
     id: labelBox
     x: sec.pad
-    width: Math.max(digit.tightBoundingRect.width, Math.round(sec.dockWindow.iconSize * 0.45)) + Style.spacing.sm
+    width: sec.plan.label || 0
     height: parent.height
 
     // The number in the middle, centred by the digits' own outline, not their
@@ -155,7 +156,7 @@ Item {
         y: parent.height / 2 - (baselineOffset + tight.y + tight.height / 2)
         textFormat: Text.PlainText
         text: sec.ws
-        font.pixelSize: Math.round(sec.dockWindow.iconSize * 0.36)
+        font.pixelSize: sec.dockWindow.fit.font
         font.bold: sec.active
         color: sec.agentState === "waiting" || sec.urgent ? sec.dock.ink.warning : sec.active ? sec.dock.ink.accent : sec.dock.ink.text
       }
@@ -213,22 +214,27 @@ Item {
     id: content
     x: labelBox.x + labelBox.width
     height: parent.height
-    // Not while open: an icon's hop rises above the row.
-    clip: unfold < 1
     // Only the folding animates here: room opening in the row is followed
     // frame by frame, or the clip would lag behind the icons it pushes.
-    property real unfold: sec.collapsed ? 0 : 1
-    Behavior on unfold { NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic } }
+    property real progress: sec.collapsed ? 0 : 1
+    readonly property real unfold: sec.dockWindow.animateFold ? progress : sec.collapsed ? 0 : 1
+    Behavior on progress {
+      enabled: sec.dockWindow.animateFold
+      NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic }
+    }
     width: Math.round(stack.width + (sec.rowWidth - stack.width) * unfold)
 
     Row {
       id: row
+      // Only the row needs clipping. The stack and its badge can hop above it.
+      anchors.fill: parent
+      clip: content.unfold < 1
       spacing: sec.dockWindow.iconGap
       // Only once fully open: a click while it unfolds goes to the stack.
       enabled: content.unfold === 1
       opacity: sec.collapsed ? 0 : 1
       visible: opacity > 0
-      Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
+      Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
       Repeater {
         id: cells
         model: keys
@@ -236,6 +242,7 @@ Item {
           id: cell
           required property string key
           required property int index
+          visible: index < sec.count
           readonly property bool split: index > 0 && index === sec.pinnedCount
           readonly property real centre: appIcon.x + appIcon.width / 2
           DropGap { dockWindow: sec.dockWindow; open: cell.index === sec.gapIndex }
@@ -260,13 +267,13 @@ Item {
           DropGap {
             dockWindow: sec.dockWindow
             trailing: true
-            open: cell.index === sec.items.length - 1 && sec.gapIndex === sec.items.length
+            open: cell.index === sec.count - 1 && sec.gapIndex === sec.count
           }
         }
       }
       // An empty workspace: the room is all there is.
       DropGap {
-        visible: sec.items.length === 0
+        visible: sec.count === 0
         dockWindow: sec.dockWindow
         alone: true
         open: sec.gapIndex === 0
@@ -277,14 +284,14 @@ Item {
       id: stack
       dockWindow: sec.dockWindow
       height: parent.height
-      items: sec.items
+      items: sec.count ? sec.items : []
       running: !!sec.section && sec.section.running
       agentState: sec.collapsed ? sec.agentState : ""
       urgent: sec.urgent && sec.dock.config.attention === "bounce"
       enabled: sec.collapsed || content.unfold < 1
       opacity: sec.collapsed ? 1 : 0
       visible: opacity > 0
-      Behavior on opacity { NumberAnimation { duration: sec.dock.duration(180) } }
+      Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
       onClicked: if (sec.section) sec.dock.activateSpace(sec.section)
     }
   }

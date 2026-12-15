@@ -56,7 +56,7 @@ PanelWindow {
 
   // The page shown on the right; the sidebar picks it.
   property string page: "appearance"
-  readonly property var pages: ["appearance", "icons", "behavior", "workspaces", "shelf", "folders", "tailnet", "about"]
+  readonly property var pages: ["appearance", "icons", "behavior", "workspaces", "shelf", "folders", "extras", "about"]
 
   Rectangle {
     id: card
@@ -82,6 +82,7 @@ PanelWindow {
         width: sidebar.width - Style.spacing.lg * 2
         spacing: Style.spacing.xs
         Text {
+          textFormat: Text.PlainText
           text: panel.t("settings.title")
           color: panel.text
           font.pixelSize: Math.round(panel.fontSize * 1.4)
@@ -99,6 +100,7 @@ PanelWindow {
             radius: Model.corner(Style.cornerRadius, 6)
             color: current ? Style.selectedAccentFill : navMouse.containsMouse ? Style.hoverFill : "transparent"
             Text {
+              textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               x: Style.spacing.md
               text: panel.t("settings.page." + modelData)
@@ -119,6 +121,7 @@ PanelWindow {
     }
 
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.top: parent.top
       anchors.margins: panel.pad
@@ -152,6 +155,7 @@ PanelWindow {
         spacing: Style.spacing.xxl
 
         Text {
+          textFormat: Text.PlainText
           text: panel.t("settings.page." + panel.page)
           color: panel.text
           font.pixelSize: Math.round(panel.fontSize * 1.4)
@@ -335,34 +339,65 @@ PanelWindow {
           }
         }
 
-        // ---- tailnet
+        // ---- extras
         Page {
-          name: "tailnet"
+          name: "extras"
           SwitchRow {
+            primary: true
+            label: panel.t("settings.trash")
+            hint: panel.config.trash && panel.dock.trash.count < 0 ? panel.t("settings.trashUnavailable") : panel.t("settings.trashHint")
+            checked: panel.config.trash
+            onToggled: panel.dock.setOption("trash", !panel.config.trash)
+          }
+          SwitchRow {
+            visible: panel.config.trash
+            label: panel.t("settings.trashCount")
+            checked: panel.config.trashCount
+            onToggled: panel.dock.setOption("trashCount", !panel.config.trashCount)
+          }
+          Separator {}
+          SwitchRow {
+            primary: true
             label: panel.t("settings.tailnet")
             hint: panel.t("settings.tailnetHint")
             checked: panel.config.tailnet
             onToggled: panel.dock.setOption("tailnet", !panel.config.tailnet)
           }
-          ChoiceRow {
+          ExtraChoice {
             visible: panel.config.tailnet
             label: panel.t("settings.tailnetFold")
-            hint: panel.t("settings.tailnetFoldHint")
             value: panel.config.tailnetFold
             options: ["auto", "open", "folded"]
             onPicked: function(v) { panel.dock.setOption("tailnetFold", v) }
+          }
+          Separator {}
+          SwitchRow {
+            primary: true
+            label: panel.t("settings.drives")
+            hint: panel.t("settings.drivesHint")
+            checked: panel.config.drives
+            onToggled: panel.dock.setOption("drives", !panel.config.drives)
+          }
+          Repeater {
+            model: panel.config.drives ? [
+              { key: "sort", options: Model.FOLDER_SORTS },
+              { key: "display", options: Model.FOLDER_DISPLAYS },
+              { key: "view", options: Model.FOLDER_VIEWS }
+            ] : []
+            delegate: ExtraChoice {
+              required property var modelData
+              label: panel.t("settings.drive." + modelData.key)
+              value: panel.config.driveFolder[modelData.key]
+              options: modelData.options
+              prefix: "folder." + modelData.key + "."
+              onPicked: function(v) { panel.dock.setDriveOption(modelData.key, v) }
+            }
           }
         }
 
         // ---- folders
         Page {
           name: "folders"
-          SwitchRow {
-            label: panel.t("settings.drives")
-            hint: panel.t("settings.drivesHint")
-            checked: panel.config.drives
-            onToggled: panel.dock.setOption("drives", !panel.config.drives)
-          }
           Repeater {
             model: panel.config.folders
             delegate: Item {
@@ -380,16 +415,30 @@ PanelWindow {
                 fillMode: Image.PreserveAspectFit
                 source: panel.dock.folderIconSource(modelData.icon)
               }
-              Text {
+              Row {
                 anchors.left: folderIcon.right
                 anchors.leftMargin: Style.spacing.lg
                 anchors.right: removeButton.left
+                anchors.rightMargin: Style.spacing.md
                 anchors.verticalCenter: parent.verticalCenter
-                elide: Text.ElideMiddle
-                textFormat: Text.StyledText
-                text: modelData.name + "  <font color=\"" + panel.muted + "\">" + modelData.path + "</font>"
-                color: panel.text
-                font.pixelSize: panel.fontSize
+                spacing: Style.spacing.md
+                Text {
+                  id: folderName
+                  textFormat: Text.PlainText
+                  text: modelData.name
+                  width: Math.min(implicitWidth, parent.width * 0.45)
+                  elide: Text.ElideRight
+                  color: panel.text
+                  font.pixelSize: panel.fontSize
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.path
+                  width: Math.max(0, parent.width - folderName.width - parent.spacing)
+                  elide: Text.ElideMiddle
+                  color: panel.muted
+                  font.pixelSize: panel.fontSize
+                }
               }
               Button {
                 id: removeButton
@@ -406,12 +455,12 @@ PanelWindow {
               id: newFolder
               width: column.width - addButton.width - Style.spacing.md
               placeholder: panel.t("settings.folderPath")
-              onCommitted: function(text) { if (text.trim()) { panel.dock.addFolder(text); newFolder.clear() } }
+              onCommitted: function(text) { if (panel.dock.addFolder(text)) newFolder.clear() }
             }
             Button {
               id: addButton
               label: panel.t("settings.folderAdd")
-              onClicked: { panel.dock.addFolder(newFolder.current); newFolder.clear() }
+              onClicked: { if (panel.dock.addFolder(newFolder.current)) newFolder.clear() }
             }
           }
         }
@@ -419,16 +468,26 @@ PanelWindow {
         // ---- about
         Page {
           name: "about"
-          Text {
-            text: "Spacedock  <font color=\"" + panel.muted + "\">" + panel.t("settings.version", panel.dock.version) + "</font>"
-            textFormat: Text.StyledText
-            color: panel.text
-            font.pixelSize: panel.fontSize
-            font.bold: true
+          Row {
+            spacing: Style.spacing.md
+            Text {
+              textFormat: Text.PlainText
+              text: "Spacedock"
+              color: panel.text
+              font.pixelSize: panel.fontSize
+              font.bold: true
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: panel.t("settings.version", panel.dock.version)
+              color: panel.muted
+              font.pixelSize: panel.fontSize
+            }
           }
           Hint { text: panel.t("settings.aboutText") }
           Hint { text: panel.t("settings.license") }
           Text {
+            textFormat: Text.PlainText
             text: panel.t("settings.repo") + " ↗"
             color: Commons.Color.accent
             font.pixelSize: panel.fontSize
@@ -456,6 +515,47 @@ PanelWindow {
     spacing: Style.spacing.xxl
   }
 
+  component Separator: Rectangle {
+    width: column.width
+    height: 1
+    color: Util.alpha(panel.text, 0.12)
+  }
+
+  component ExtraChoice: Row {
+    id: choice
+    required property string label
+    required property string value
+    required property var options
+    property string prefix: "settings.option."
+    signal picked(string value)
+    width: column.width
+    spacing: Style.spacing.sm
+    Text {
+      id: optionLabel
+      textFormat: Text.PlainText
+      text: choice.label
+      width: Math.max(implicitWidth, Math.round(panel.fontSize * 7.5))
+      height: Math.round(panel.fontSize * 2)
+      verticalAlignment: Text.AlignVCenter
+      color: panel.text
+      font.pixelSize: panel.fontSize
+    }
+    Flow {
+      width: choice.width - optionLabel.width - choice.spacing
+      spacing: choice.spacing
+      Repeater {
+        model: choice.options
+        delegate: Button {
+          required property string modelData
+          compact: true
+          label: panel.t(choice.prefix + modelData)
+          selected: choice.value === modelData
+          onClicked: choice.picked(modelData)
+        }
+      }
+    }
+  }
+
   // A title, a hint at full width, then the options as buttons from the left.
   component ChoiceRow: Column {
     id: choice
@@ -467,7 +567,7 @@ PanelWindow {
     signal picked(var value)
     width: column.width
     spacing: Style.spacing.sm
-    Text { text: choice.label; color: panel.text; font.pixelSize: panel.fontSize }
+    Text { textFormat: Text.PlainText; text: choice.label; color: panel.text; font.pixelSize: panel.fontSize }
     Hint { visible: choice.hint !== ""; text: choice.hint }
     Flow {
       width: parent.width
@@ -502,8 +602,9 @@ PanelWindow {
     Item {
       width: parent.width
       height: sliderTitle.implicitHeight
-      Text { id: sliderTitle; text: slider.label; color: panel.text; font.pixelSize: panel.fontSize }
+      Text { textFormat: Text.PlainText; id: sliderTitle; text: slider.label; color: panel.text; font.pixelSize: panel.fontSize }
       Text {
+        textFormat: Text.PlainText
         anchors.right: parent.right
         text: Math.round(slider.live) + slider.unit
         color: panel.muted
@@ -553,6 +654,7 @@ PanelWindow {
   }
 
   component Hint: Text {
+    textFormat: Text.PlainText
     width: column.width
     visible: text !== ""
     wrapMode: Text.WordWrap
@@ -565,6 +667,7 @@ PanelWindow {
     property string label
     property string hint
     property bool checked
+    property bool primary: false
     signal toggled()
     width: column.width
     height: Math.max(knobTrack.height, texts.implicitHeight)
@@ -572,7 +675,7 @@ PanelWindow {
       id: texts
       width: parent.width - knobTrack.width - Style.spacing.xl
       spacing: Style.spacing.xxs
-      Text { text: row.label; color: panel.text; font.pixelSize: panel.fontSize }
+      Text { textFormat: Text.PlainText; text: row.label; color: panel.text; font.pixelSize: panel.fontSize; font.bold: row.primary }
       Hint { width: texts.width; text: row.hint }
     }
     Rectangle {
@@ -632,6 +735,7 @@ PanelWindow {
       onActiveFocusChanged: if (!activeFocus && text !== field.value) field.committed(text)
       Keys.onEscapePressed: panel.close()
       Text {
+        textFormat: Text.PlainText
         anchors.fill: parent
         verticalAlignment: Text.AlignVCenter
         visible: !input.text && !input.activeFocus
@@ -646,8 +750,9 @@ PanelWindow {
     id: button
     property string label
     property bool selected: false
+    property bool compact: false
     signal clicked()
-    width: buttonText.implicitWidth + Style.spacing.xl * 2
+    width: buttonText.implicitWidth + (compact ? Style.spacing.sm : Style.spacing.xl) * 2
     height: Math.round(panel.fontSize * 2)
     radius: Model.corner(Style.cornerRadius, 6)
     color: button.selected ? Style.selectedAccentFill : buttonMouse.containsMouse ? Style.hoverFill : Util.alpha(panel.text, 0.06)
@@ -655,10 +760,11 @@ PanelWindow {
     border.color: button.selected ? Commons.Color.accent : Util.alpha(panel.text, 0.15)
     Text {
       id: buttonText
+      textFormat: Text.PlainText
       anchors.centerIn: parent
       text: button.label
       color: button.selected ? Commons.Color.accent : panel.text
-      font.pixelSize: panel.fontSize
+      font.pixelSize: button.compact ? Math.round(panel.fontSize * 0.9) : panel.fontSize
     }
     MouseArea {
       id: buttonMouse

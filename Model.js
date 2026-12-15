@@ -32,7 +32,12 @@ function isSpaceId(id) {
   return /^[1-9][0-9]?$/.test(String(id))
 }
 
-// Config from disk: anything unexpected falls back to the default.
+// Navigation can reach existing workspaces outside the pin/reorder range.
+function canVisit(id) {
+  return (typeof id === "number" || typeof id === "string")
+    && /^[1-9][0-9]{0,9}$/.test(String(id)) && Number(id) <= 2147483647
+}
+
 // How long an animation meant to take `ms` runs: "theme" follows Omarchy's
 // animations toggle (`omarchy toggle animations`), "reduced" runs it in half
 // the time whatever Omarchy says, "off" skips it.
@@ -41,10 +46,36 @@ function motionDuration(mode, ms, themeOff) {
   return mode === "reduced" ? Math.round(ms / 2) : ms
 }
 
+function validFolderPath(path) {
+  return typeof path === "string" && path.length <= 4096 &&
+    /^(\/|~(\/|$))/.test(path) && !/[\x00-\x1f\x7f]/.test(path)
+}
+
+function folderList(raw) {
+  return Array.isArray(raw.folders) ? raw.folders : [{ path: "~/Downloads", name: "Downloads", icon: "folder-download" }]
+}
+
+function visibleFolder(f) {
+  return f && validFolderPath(f.path)
+}
+
+// Edit the original entry. Hidden entries and keys from other versions survive.
+function editFolder(raw, index, patch) {
+  var list = folderList(raw).slice()
+  for (var i = 0; i < list.length; i++) {
+    if (!visibleFolder(list[i]) || index-- !== 0) continue
+    if (patch) list[i] = Object.assign({}, list[i], patch)
+    else list.splice(i, 1)
+    return list
+  }
+  return null
+}
+
+// Config from disk: anything unexpected falls back to the default.
 function normalizeConfig(raw) {
   var c = raw && typeof raw === "object" ? raw : {}
   var pins = {}
-  var seen = {}
+  var seen = Object.create(null)
   var src = c.pins && typeof c.pins === "object" ? c.pins : {}
   // The shelf first: an app pinned twice stays where it is used everywhere.
   var targets = Object.keys(src).filter(isSpaceId)
@@ -58,15 +89,13 @@ function normalizeConfig(raw) {
     })
     if (list.length) pins[t] = list
   })
-  var folders = Array.isArray(c.folders) ? c.folders.filter(function(f) {
-    return f && typeof f.path === "string" && f.path.length > 0
-  }).map(function(f) {
+  var folders = folderList(c).filter(visibleFolder).map(function(f) {
     return Object.assign({
       path: f.path,
       name: typeof f.name === "string" && f.name ? f.name : f.path.replace(/\/+$/, "").split("/").pop(),
       icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
     }, folderOptions(f))
-  }) : [{ path: "~/Downloads", name: "Downloads", icon: "folder-download" }]
+  })
   function choice(v, list) { return list.indexOf(v) >= 0 ? v : list[0] }
   function number(v, lo, hi, def) {
     return typeof v === "number" && isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def
@@ -111,6 +140,8 @@ function normalizeConfig(raw) {
     // options for them all.
     drives: c.drives !== false,
     driveFolder: folderOptions(c.driveFolder),
+    trash: c.trash !== false,
+    trashCount: c.trashCount === true,
     pins: pins,
     folders: folders
   }
@@ -228,7 +259,7 @@ function buildSections(pins, windows, activeWs, base) {
     var w = windows[i]
     if (w.ws < 1) continue
     var bucket = byWs[w.ws]
-    if (!bucket) bucket = byWs[w.ws] = { list: [], byKey: {} }
+    if (!bucket) bucket = byWs[w.ws] = { list: [], byKey: Object.create(null) }
     bucket.list.push(w)
     var kw = bucket.byKey[w.key]
     if (kw) kw.push(w)
@@ -240,10 +271,10 @@ function buildSections(pins, windows, activeWs, base) {
     var id = ids[s]
     var bucket = byWs[id]
     var here = bucket ? bucket.list : []
-    var byKey = bucket ? bucket.byKey : {}
+    var byKey = bucket ? bucket.byKey : Object.create(null)
     var pinned = pins[String(id)] || []
-    var pinnedSet = {}
-    var seen = {}
+    var pinnedSet = Object.create(null)
+    var seen = Object.create(null)
     var keys = []
     for (var p = 0; p < pinned.length; p++) {
       var pk = pinned[p]
@@ -268,7 +299,7 @@ function buildSections(pins, windows, activeWs, base) {
 function shelfItems(pins, windows, activeWs) {
   var list = pins[SHELF] || []
   if (!list.length) return []
-  var byKey = {}
+  var byKey = Object.create(null)
   for (var i = 0; i < windows.length; i++) {
     var w = windows[i]
     var arr = byKey[w.key]
@@ -286,12 +317,36 @@ function shelfItems(pins, windows, activeWs) {
   return out
 }
 
+// A menu or asynchronous save can outlive a window, or even its address.
+function liveWindows(original, windows, key, ws) {
+  var handles = new Set(original.map(function(w) { return w.toplevel }))
+  return windows.filter(function(w) {
+    return w.toplevel && handles.has(w.toplevel) && w.key === key && (ws === -1 || w.ws === ws)
+  })
+}
+
 // The window a click on an app brings forward: the one after the focused one,
 // so repeated clicks cycle; null when there is none.
 function nextWindow(list) {
   if (!list.length) return null
   for (var i = 0; i < list.length; i++) if (list[i].focused) return list[(i + 1) % list.length]
   return list[0]
+}
+
+// Read titles only when opening a menu. Title changes in a busy terminal
+// should not rebuild every section. Retain the handle to identify the window
+// even if another window takes its address while the menu is open.
+function windowChoices(windows, ws) {
+  var local = ws === -1 ? windows : windows.filter(function(w) { return w.ws === ws })
+  if (local.length < 2) return []
+  return local.map(function(w) {
+    return {
+      toplevel: w.toplevel,
+      title: String(w.toplevel && w.toplevel.title || "").replace(/\s+/g, " ").trim(),
+      focused: w.focused,
+      ws: ws === -1 ? w.ws : 0
+    }
+  })
 }
 
 // Names an app's icon may go by in an Omarchy icon set, best first: its own
@@ -327,56 +382,54 @@ function folderOptions(f) {
   }
 }
 
-// Lists a folder's entries for parseListing, symlinks followed, hidden ones left out.
-function listCommand(dir) {
-  return ["find", "-L", dir, "-mindepth", "1", "-maxdepth", "1", "-not", "-name", ".*",
-    "-printf", "%y\t%T@\t%C@\t%B@\t%s\t%f\n"]
+// No shell expansion. The worker's shorter soft deadline normally returns a
+// partial scan. timeout also covers a blocked filesystem or decoder.
+function listCommand(script, dir, sort, limit) {
+  if (!dir || !limit) return null
+  return ["timeout", "-k", "0.3", "2", "python3", "-BES", script, dir,
+    FOLDER_SORTS.indexOf(sort) >= 0 ? sort : "added", String(limit === 3 ? 3 : SHOWN_MAX)]
 }
 
-// A folder's entries from listCommand's output.
-// The change time stands for "added": moving a file in sets it.
-// shortcut: a name with a newline in it is cut in two; list with \0 if that matters.
-function parseListing(text, dir) {
+// Only reconstructed child paths reach open, drag or preview. A malformed,
+// killed or missing worker must never masquerade as an empty folder.
+function parseListing(text, dir, limit) {
+  var failed = { count: 0, failed: true, partial: false, items: [] }
+  if (!text || text.length > 131072) return failed
+  var data
+  try { data = JSON.parse(text) } catch (e) { return failed }
+  if (!data || data.failed !== false || typeof data.partial !== "boolean" ||
+      !Number.isInteger(data.count) || data.count < 0 || data.count > 20000 ||
+      !Array.isArray(data.items) || data.items.length > Math.min(data.count, limit) ||
+      (!data.partial && data.items.length !== Math.min(data.count, limit))) return failed
   var base = String(dir).replace(/\/+$/, "")
-  return String(text || "").split("\n").map(function(line) {
-    var f = line.split("\t")
-    if (f.length < 6) return null
-    var name = f.slice(5).join("\t")
-    if (!name) return null
-    var modified = Number(f[1]) || 0
-    var created = Number(f[3]) > 0 ? Number(f[3]) : modified
-    var dot = name.lastIndexOf(".")
-    return {
-      name: name,
-      path: base + "/" + name,
-      dir: f[0] === "d",
-      modified: modified,
-      added: Number(f[2]) || modified,
-      created: created,
-      size: Number(f[4]) || 0,
-      ext: f[0] !== "d" && dot > 0 ? name.slice(dot + 1).toLowerCase() : ""
-    }
-  }).filter(function(e) { return e !== null })
+  for (var i = 0; i < data.items.length; ++i) {
+    var item = data.items[i]
+    if (!item || typeof item.name !== "string" || !item.name || item.name.length > 255 ||
+        item.name[0] === "." || /[\/\0]/.test(item.name) || typeof item.dir !== "boolean" ||
+        !Number.isInteger(item.size) || item.size < 0 ||
+        (item.key !== undefined && (item.dir || typeof item.key !== "string" || !/^[a-f0-9]{32}$/.test(item.key))) ||
+        (item.thumb !== undefined && (!item.key || typeof item.thumb !== "string" ||
+          item.thumb !== "local" && !/^(?:normal|large|x-large|xx-large)\/[a-f0-9]{32}\.png$/.test(item.thumb)))) return failed
+    item.path = base + "/" + item.name
+    var dot = item.name.lastIndexOf(".")
+    item.ext = !item.dir && dot > 0 ? item.name.slice(dot + 1).toLowerCase() : ""
+  }
+  return data
 }
 
-var NAME_COLLATOR = typeof Intl !== "undefined" && Intl.Collator
-  ? new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }) : null
-
-function byName(a, b) {
-  return NAME_COLLATOR ? NAME_COLLATOR.compare(a.name, b.name)
-    : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+function previewCommand(script, folder, args, look) {
+  if (!args.length) return null
+  return ["timeout", "-k", "0.3", look ? "3" : "13", "python3", "-BES", script,
+    look ? "look" : "thumbs", folder].concat(args)
 }
 
-// Dates newest first; kind puts folders first, then by extension.
-function sortEntries(list, sort) {
-  var out = list.slice()
-  if (sort === "name") return out.sort(byName)
-  if (sort === "kind") return out.sort(function(a, b) {
-    if (a.dir !== b.dir) return a.dir ? -1 : 1
-    return a.ext < b.ext ? -1 : a.ext > b.ext ? 1 : byName(a, b)
-  })
-  var key = FOLDER_SORTS.indexOf(sort) >= 0 ? sort : "added"
-  return out.sort(function(a, b) { return b[key] - a[key] || byName(a, b) })
+// Keep the real name untouched for file operations and URI encoding.
+function fileLabel(name) {
+  return String(name).replace(/\r\n|[\n\r\u2028\u2029]/g, "↵").replace(/\t/g, "⇥")
+}
+
+function fileUrl(path) {
+  return "file://" + String(path).split("/").map(encodeURIComponent).join("/")
 }
 
 // Inside a subfolder a fan has no room for the way back: it shows as a grid.
@@ -387,7 +440,7 @@ function folderView(view, count, nested) {
 }
 
 function makeMap(groups) {
-  var map = {}
+  var map = Object.create(null)
   for (var k in groups) {
     var list = groups[k]
     for (var i = 0; i < list.length; i++) map[list[i]] = k
@@ -424,11 +477,25 @@ var KIND_COLORS = {
   archive: "yellow", package: "yellow", spreadsheet: "green", executable: "green"
 }
 
-// How scripts/thumbs.sh makes a file's thumbnail: "image" (vips, which also
-// reads PDFs), "video", or "" for none.
+// Keep originals out of Qt's decoders. The worker rechecks type, identity
+// and size before opening an input, including after a rename or a symlink swap.
 function thumbKind(entry) {
-  if (entry.dir) return ""
-  return THUMB_KINDS[entry.ext] || ""
+  if (entry.dir || entry.thumb) return ""
+  var kind = THUMB_KINDS[entry.ext] || ""
+  return entry.size > (kind === "video" ? 512 : 32) * 1024 * 1024 ? "" : kind
+}
+
+var LOOK_KINDS = makeMap({
+  image: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "tif", "tiff", "ico"],
+  text: ["txt", "md", "json", "js", "mjs", "ts", "qml", "py", "sh", "bash", "zsh", "fish", "conf", "cfg", "ini",
+    "toml", "yaml", "yml", "xml", "html", "css", "csv", "log", "lua", "c", "h", "cpp", "hpp", "rs", "go", "java",
+    "kt", "rb", "php", "sql", "diff", "patch", "desktop", "service", "env", "srt", "tex"]
+})
+
+function lookKind(entry) {
+  if (!entry || !entry.key || entry.dir) return ""
+  var kind = LOOK_KINDS[entry.ext] || ""
+  return entry.size > (kind === "text" ? 8 : 32) * 1024 * 1024 ? "" : kind
 }
 
 // An entry's kind, in the words of Omarchy's Files.
@@ -499,10 +566,12 @@ function svgGlyph(name, cx, cy, size, color, stroke) {
 }
 // The extension on a strip of the kind's colour, its left edge or centre at x.
 function svgBadge(ext, x, bottom, pal, color, centred) {
-  var text = String(ext || "").toUpperCase().slice(0, 4)
+  // An extension can contain XML delimiters, line breaks or a surrogate pair.
+  var text = String(ext || "").toUpperCase().slice(0, 4).replace(/[\ud800-\udbff]$/, "").replace(/[\x00-\x1f]/g, " ")
   if (!text) return ""
   var w = text.length * 5.6 + 8, h = 12
   var left = centred ? x - w / 2 : x
+  text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   var bg = parseCss(color)
   var fg = parseCss(pal.background)
   var ink = bg && fg ? toCss(readable(fg, bg, 4.5)) : pal.background
@@ -583,83 +652,35 @@ function placeGlyph(icon) {
 
 // ---- dropping files ----------------------------------------------------------
 
-// { id: [mime, ...] } from scripts/app-mimes.sh.
-function parseAppMimes(text) {
-  var out = {}
-  String(text || "").split("\n").forEach(function(line) {
-    var tab = line.indexOf("\t")
-    if (tab <= 0) return
-    var list = line.slice(tab + 1).split(";").map(function(m) { return m.trim().toLowerCase() }).filter(function(m) { return m.length > 0 })
-    if (list.length) out[line.slice(0, tab)] = list
-  })
-  return out
-}
-
-// Whether an app that opens appMimes takes every one of fileMimes.
-// shortcut: no MIME subclassing (text/x-python is not taken as text/plain); read shared-mime-info if that matters.
-function acceptsAll(appMimes, fileMimes) {
-  if (!appMimes || !appMimes.length || !fileMimes.length) return false
-  return fileMimes.every(function(m) {
-    m = String(m).toLowerCase()
-    var group = m.split("/")[0] + "/*"
-    return appMimes.indexOf(m) >= 0 || appMimes.indexOf(group) >= 0
-  })
-}
-
-// A desktop entry's Exec split into arguments, per the spec's quoting.
-function splitExec(exec) {
-  var args = []
-  var cur = ""
-  var quoted = false
-  var any = false
-  exec = String(exec || "")
-  for (var i = 0; i < exec.length; i++) {
-    var c = exec[i]
-    if (quoted && c === "\\" && i + 1 < exec.length) { cur += exec[++i]; continue }
-    if (c === "\"") { quoted = !quoted; any = true; continue }
-    if (!quoted && (c === " " || c === "\t")) {
-      if (cur.length || any) args.push(cur)
-      cur = ""
-      any = false
-      continue
-    }
-    cur += c
-  }
-  if (cur.length || any) args.push(cur)
-  return args
-}
-
-// The commands that open files with an app: one with all of them for
-// %F / %U, one per file for %f / %u, files appended when Exec names none.
-function execWithFiles(exec, files) {
-  var args = splitExec(exec)
-  var many = args.some(function(a) { return a === "%F" || a === "%U" })
-  var one = !many && args.some(function(a) { return /%[fu]/.test(a) })
-  function build(list) {
-    var out = []
-    args.forEach(function(a) {
-      if (a === "%F" || a === "%U") { out = out.concat(list); return }
-      if (a === "%i" || a === "%c" || a === "%k") return
-      if (/%[fu]/.test(a)) a = a.replace(/%[fu]/g, list[0] || "")
-      a = a.replace(/%[dDnNvm]/g, "").replace(/%%/g, "%")
-      out.push(a)
-    })
-    if (!many && !one) out = out.concat(list)
-    return out
-  }
-  if (one) return files.map(function(f) { return build([f]) })
-  return [build(files)]
-}
-
-// Local paths from dropped URLs; anything not a file: URL is left out.
+// A mixed selection is all or nothing for every drop target. Keep the
+// authority separate, reject ambiguous separators and decode exactly once.
 function droppedPaths(urls) {
-  var out = []
-  ;(urls || []).forEach(function(u) {
-    u = String(u)
-    if (u.indexOf("file://") !== 0) return
-    out.push(decodeURIComponent(u.slice(7).replace(/^[^/]*/, "")))
-  })
-  return out
+  // Keep the entire batch within argv limits for the copy, trash and send helpers.
+  if (!urls || urls.length > 1024) return []
+  var bytes = 0
+  var paths = []
+  for (var i = 0; i < urls.length; i++) {
+    var match = /^file:\/\/(?:localhost)?(\/[^?#]*)$/i.exec(String(urls[i]))
+    if (!match || /%2f|\/\/|[\x00-\x1f\x7f]/i.test(match[1])) return []
+    var path
+    try {
+      path = decodeURIComponent(match[1])
+      // Each escape here represents one UTF-8 byte.
+      var length = encodeURIComponent(path).replace(/%../g, "_").length
+      bytes += length + 1
+      if (length >= 4096 || bytes > 128 * 1024) return []
+    } catch (e) { return [] }
+    if (/^\/+$/.test(path) || /\0|\/\.\.?(?:\/|$)/.test(path)) return []
+    paths.push(path)
+  }
+  return paths
+}
+
+// The attribute name from gio info is independent of the desktop language.
+// An unreadable Trash is distinct from an empty one.
+function trashCount(text) {
+  var match = /^\s*trash::item-count:\s*(\d+)\s*$/m.exec(String(text || ""))
+  return match ? Number(match[1]) : -1
 }
 
 // Whether a window covers the strip of height h along the bottom of area.
@@ -674,6 +695,51 @@ function coversBottom(windows, area, h) {
 }
 
 // ---- previews ---------------------------------------------------------------
+
+// A disappearing connector can outlive its Wayland screen or vice versa.
+// Presence is enough for the popup and its icons, never for a capture.
+function outputPresent(monitor, screens, monitors) {
+  if (!monitor || !monitor.name || monitor.name === "FALLBACK") return false
+  if (!screens || !monitors || monitors.indexOf(monitor) < 0) return false
+  if (!(monitor.width > 0 && monitor.height > 0)) return false
+  return screens.some(function(s) { return s && s.name === monitor.name && s.width > 0 && s.height > 0 })
+}
+
+function awake(report) {
+  return !!report && report.dpmsStatus === true && (report.disabled === undefined || report.disabled === false)
+}
+
+function outputAwake(monitor, screens, monitors) {
+  return outputPresent(monitor, screens, monitors) && awake(monitor.lastIpcObject)
+}
+
+// The cached monitor objects can predate the hover. Require both outputs
+// in the same reply to this preview's own request, including their ids.
+function previewOutputsAwake(text, dock, source) {
+  if (!text || text.length > 1048576) return false
+  var outputs
+  try { outputs = JSON.parse(text) } catch (e) { return false }
+  if (!Array.isArray(outputs)) return false
+  return [dock, source].every(function(m) {
+    if (!m || !m.name || !Number.isInteger(m.id) || m.id < 0) return false
+    var match = outputs.filter(function(o) { return o && (o.name === m.name || o.id === m.id) })
+    return match.length === 1 && match[0].name === m.name && match[0].id === m.id && awake(match[0])
+  })
+}
+
+function scratchpadOpen(monitor) {
+  var ipc = monitor && monitor.lastIpcObject
+  var special = ipc && ipc.specialWorkspace
+  return !!special && (special.name === "special:scratchpad" || special.name === "scratchpad")
+}
+
+// Fit both the workspace and the actual captured frame without stretching.
+// Until the first frame arrives the source size can be empty.
+function fitSize(width, height, maxWidth, maxHeight) {
+  if (!(width > 0 && height > 0 && maxWidth > 0 && maxHeight > 0)) return { width: 0, height: 0 }
+  var scale = Math.min(maxWidth / width, maxHeight / height)
+  return { width: width * scale, height: height * scale }
+}
 
 // The monitor's area in layout coordinates (logical pixels), turned with it.
 function monitorArea(monitor) {
@@ -690,6 +756,7 @@ function monitorArea(monitor) {
 // Each tile gives up `inset` on every side: scaled down, the gaps between
 // windows are under a pixel and the tiles would run together.
 function previewLayout(windows, area, boxW, boxH, inset) {
+  if (!(area.width > 0 && area.height > 0 && boxW > 0 && boxH > 0)) return []
   var sx = boxW / area.width
   var sy = boxH / area.height
   var g = inset || 0
@@ -707,6 +774,22 @@ function previewLayout(windows, area, boxW, boxH, inset) {
   })
 }
 
+// Keep the full layout and click targets. Only the most recently used
+// visible tiles get streams, and only while their monitor still agrees
+// with the workspace. A scrolling workspace can have many offscreen tiles.
+var LIVE_PREVIEWS = 4
+function previewCaptures(layout, byAddress, monitor, boxW, boxH) {
+  var live = {}
+  if (!monitor) return live
+  layout.filter(function(t) {
+    var w = byAddress[t.address]
+    return w && w.toplevel && w.monitor === monitor
+      && t.x < boxW && t.y < boxH && t.x + t.width > 0 && t.y + t.height > 0
+  }).sort(function(a, b) { return b.z - a.z })
+    .slice(0, LIVE_PREVIEWS).forEach(function(t) { live[t.address] = byAddress[t.address].toplevel })
+  return live
+}
+
 // ---- agents -----------------------------------------------------------------
 
 // Coding agents report "working", "waiting" or "done" with their process and
@@ -718,21 +801,53 @@ function strongerAgentState(a, b) {
   return (AGENT_RANK[b] || 0) > (AGENT_RANK[a] || 0) ? b : a
 }
 
+function isT3Code(key) {
+  return /^(?:com\.t3tools\.)?t3code(?:\.desktop)?$/i.test(key)
+}
+
+// A PID identifies a process, not necessarily a single window. An empty
+// address is a boundary: neither attribute its children nor try an ancestor.
+function agentOwners(windows) {
+  var byPid = {}
+  windows.forEach(function(w) {
+    if (!(w.pid > 1)) return
+    var shared = w.pid in byPid && byPid[w.pid] !== w.address
+    byPid[w.pid] = shared || isT3Code(w.key) ? "" : w.address || ""
+  })
+  return byPid
+}
+
+function reportedWindow(agent, byPid) {
+  for (var i = 0; i < agent.pids.length; i++) {
+    var pid = agent.pids[i]
+    if (pid in byPid) return byPid[pid]
+  }
+  return ""
+}
+
 // { address: state } for windows with an agent in them.
 function agentWindows(agents, windows) {
-  var byPid = {}
-  windows.forEach(function(w) { if (w.pid > 0) byPid[w.pid] = w.address })
+  var byPid = agentOwners(windows)
   var out = {}
   for (var session in agents) {
     var agent = agents[session]
-    for (var i = 0; i < agent.pids.length; i++) {
-      var address = byPid[agent.pids[i]]
-      if (!address) continue
-      out[address] = strongerAgentState(out[address] || "", agent.state)
-      break
-    }
+    var address = reportedWindow(agent, byPid)
+    if (address) out[address] = strongerAgentState(out[address] || "", agent.state)
   }
   return out
+}
+
+// A focused outer window must not dismiss a nested terminal's completion.
+function acknowledgeAgents(agents, windows, address) {
+  var byPid = agentOwners(windows)
+  var next = agents
+  for (var session in agents) {
+    var agent = agents[session]
+    if (agent.state !== "done" || reportedWindow(agent, byPid) !== address) continue
+    if (next === agents) next = Object.assign({}, agents)
+    delete next[session]
+  }
+  return next
 }
 
 // The strongest state among some windows ("" for none).
@@ -753,39 +868,24 @@ function parseAgentReport(session, state, pids) {
   return { session: session, state: state, pids: list.slice(0, 32) }
 }
 
-// The coding agents Omarchy installs from its menu, by the command each runs
-// as (omarchy-agent). Their launchers' icons are "omarchy-agent-<id>".
-var AGENT_IDS = ["claude", "codex", "grok", "opencode", "agy", "copilot", "crush", "cursor-agent", "hermes",
-  "muse", "omp", "ori", "pi", "kimi", "qwen", "dsh", "mcode", "freebuff", "kilo", "devin", "amp", "openclaw"]
-var AGENT_SET = makeMap({ a: AGENT_IDS })
-// A script's interpreter hides the command: node runs copilot as
-// ["node", "/usr/bin/copilot"], so the script is the name then.
-var INTERPRETERS = ["node", "bun", "deno", "python", "python3"]
-var INTERPRETER_SET = makeMap({ i: INTERPRETERS })
+// A stable signature avoids scanning again on focus and workspace changes.
+// Other window roots, including T3 Code, stop the scanner at nested windows.
+function agentScanArgs(windows, status, icons) {
+  if (!status && !icons) return []
+  var owners = agentOwners(windows)
+  var roots = [], skip = []
+  Object.keys(owners).forEach(function(pid) {
+    if (owners[pid]) roots.push(pid)
+    else skip.push(pid)
+  })
+  if (!roots.length) return []
+  if (!icons) roots.unshift("--status-only")
+  if (!status) roots.unshift("--icons-only")
+  return skip.length ? roots.concat(["--skip"], skip) : roots
+}
+
 // herdr's names for agents whose command is named otherwise.
 var HERDR_AGENTS = { "antigravity-cli": "agy", cursor: "cursor-agent" }
-
-function baseName(path) {
-  var s = String(path || "")
-  var slash = s.lastIndexOf("/")
-  return slash >= 0 ? s.slice(slash + 1) : s
-}
-
-// The agent among a terminal's processes ([comm, argv0, argv1] each), or "".
-function agentOfProcs(procs) {
-  if (!procs) return ""
-  for (var i = 0; i < procs.length; i++) {
-    var p = procs[i]
-    if (AGENT_SET[p[0]]) return p[0]
-    var b1 = baseName(p[1])
-    if (AGENT_SET[b1]) return b1
-    if (INTERPRETER_SET[b1] || INTERPRETER_SET[p[0]]) {
-      var b2 = baseName(p[2])
-      if (AGENT_SET[b2]) return b2
-    }
-  }
-  return ""
-}
 
 // herdr's agent_status as a badge: "blocked" waits on an answer, "done" has
 // not been looked at yet, "idle" says nothing.
@@ -826,7 +926,7 @@ function t3ThreadState(t) {
 // { address: { agent, state, count, rows } } for windows with an agent in
 // them. `reports` is agentWindows' { address: state } from the hooks; rows
 // are what the window's menu lists (herdr's agents, T3 Code's threads). T3
-// Code's windows (com.t3tools.T3Code, t3code) all show every thread.
+// Code's windows share one badge and the same recent threads.
 var MENU_ROWS = 8
 function agentInfo(scan, windows, reports) {
   var out = {}
@@ -838,16 +938,32 @@ function agentInfo(scan, windows, reports) {
   }
   for (var address in reports || {}) put(address, "", reports[address])
   if (!scan) return out
+  var owners = agentOwners(windows)
   var threads = (scan.t3 || []).map(function(t) {
-    return { id: String(t.id || ""), text: clip(t.title, 48), state: t3ThreadState(t) }
+    return { text: clip(t.title, 48), state: t3ThreadState(t) }
   })
   windows.forEach(function(w) {
     var key = String(w.pid)
-    var t3 = /t3code/i.test(w.key)
-    // T3 Code runs its agents as its own children: they are its threads.
-    var procs = t3 ? null : scan.procs[key]
-    var agent = Array.isArray(procs) ? agentOfProcs(procs) : ""
-    if (agent) put(w.address, agent, "")
+    if (isT3Code(w.key)) {
+      if (!scan.t3) return
+      var cur = put(w.address, "", "")
+      threads.forEach(function(t) {
+        cur.state = strongerAgentState(cur.state, t.state)
+        if (t.state === "working") cur.count++
+      })
+      // The scanner aggregates all threads before returning the recent rows.
+      var totals = scan.t3[0]
+      if (totals) {
+        cur.state = strongerAgentState(cur.state, ["", "done", "working", "waiting"][totals.strongest])
+        cur.count = Math.max(cur.count, totals.workingCount || 0)
+      }
+      cur.rows = threads.slice(0, MENU_ROWS).map(function(t) { return Object.assign({ address: w.address }, t) })
+      return
+    }
+    // A previous scan may still contain a PID that has since become shared.
+    if (!owners[key]) return
+    var agent = scan.procs[key]
+    if (typeof agent === "string" && /^[a-z0-9-]{1,64}$/.test(agent)) put(w.address, agent, "")
     var session = scan.herdr[key]
     var list = typeof session === "string" && Array.isArray(scan.sessions[session]) ? scan.sessions[session] : []
     list.forEach(function(a) {
@@ -855,28 +971,21 @@ function agentInfo(scan, windows, reports) {
       var id = String(a.agent || "")
       var cur = put(w.address, HERDR_AGENTS[id] || id, herdrState(a.agent_status))
       if (cur.rows.length < MENU_ROWS)
-        cur.rows.push({ text: clip(a.terminal_title_stripped || baseName(a.cwd) || id, 48), state: herdrState(a.agent_status),
+        cur.rows.push({ text: clip(a.title || id, 48), state: herdrState(a.agent_status),
           session: session, pane: String(a.pane_id || ""), address: w.address })
     })
-    if (t3 && scan.t3) {
-      var cur = put(w.address, "", "")
-      threads.forEach(function(t) {
-        cur.state = strongerAgentState(cur.state, t.state)
-        if (t.state === "working") cur.count++
-      })
-      cur.rows = threads.slice(0, MENU_ROWS).map(function(t) { return Object.assign({ address: w.address }, t) })
-    }
   })
   return out
 }
 
 // What an icon standing for some windows shows: the strongest state, the
 // agent of the window that has it, the count of T3 Code's working threads
-// and the first window's menu rows.
+// and the menu of the strongest window with rows.
 var EMPTY_AGENT = { agent: "", state: "", count: 0, rows: [] }
 function agentSummary(windows, info) {
   if (!windows || !windows.length || !info) return EMPTY_AGENT
   var out = null
+  var menuState = ""
   for (var j = 0; j < windows.length; j++) {
     var i = info[windows[j].address]
     if (!i) continue
@@ -884,7 +993,10 @@ function agentSummary(windows, info) {
     if (i.agent && (!out.agent || strongerAgentState(out.state, i.state) !== out.state)) out.agent = i.agent
     out.state = strongerAgentState(out.state, i.state)
     if (i.count > out.count) out.count = i.count
-    if (!out.rows.length) out.rows = i.rows
+    if (i.rows.length && (!out.rows.length || strongerAgentState(menuState, i.state) !== menuState)) {
+      out.rows = i.rows
+      menuState = i.state
+    }
   }
   return out || EMPTY_AGENT
 }
@@ -905,6 +1017,47 @@ function itemsAgentState(items, info) {
     }
   }
   return state
+}
+
+// Hyprland can report urgency just before the same window gains focus.
+// Keep the original deadline per address so one app cannot delay another
+// or keep its own pulse alive by repeating the event.
+function updateAttention(current, windows, now, event, data) {
+  var requests = current.requests
+  if (event) {
+    var hex = String(data || "").trim().replace(/^0x/i, "").toLowerCase()
+    if (!/^[0-9a-f]+$/.test(hex)) return current
+    var addr = "0x" + hex
+    var requested = requests[addr] !== undefined
+    if (event === "urgent" ? requested : !requested) return current
+    requests = Object.assign({}, requests)
+    if (event === "urgent") requests[addr] = now
+    else delete requests[addr]
+  }
+
+  var next = { requests: {}, urgent: {}, nextAt: 0 }
+  for (var address in requests) {
+    var w = windows.find(function(win) { return win.address === address })
+    var showAt = requests[address] + 150
+    // Raw IPC can precede the app id and Wayland handle.
+    if (w ? w.focused : now >= showAt) continue
+    var stopAt = showAt + 4800 // Four 1200 ms pulse cycles.
+    next.requests[address] = requests[address]
+    if (now >= showAt) next.urgent[address] = now < stopAt ? "pulse" : "steady"
+    var deadline = now < showAt ? showAt : stopAt
+    if (deadline > now && (!next.nextAt || deadline < next.nextAt)) next.nextAt = deadline
+  }
+  return next
+}
+
+function windowUrgency(windows, urgent) {
+  var result = ""
+  for (var i = 0; i < windows.length; i++) {
+    var state = urgent[windows[i].address]
+    if (state === "pulse") return state
+    if (state) result = state
+  }
+  return result
 }
 
 // Whether any window in a list of section/shelf items is marked urgent.
@@ -1075,6 +1228,16 @@ function parseTailnet(raw) {
   return { devices: devices, fileSharing: fileSharing }
 }
 
+// The sender resolves a DNS name. A menu or drag can outlive that name's
+// original owner, so also require the same peer id in the current snapshot.
+function currentPeer(devices, selected) {
+  if (!selected || !selected.id || !selected.dns || selected.dns.length > 253
+      || !selected.dns.split(".").every(function(part) { return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part) })) return null
+  var dns = selected.dns.toLowerCase()
+  var matches = devices.filter(function(d) { return d.dns.toLowerCase() === dns })
+  return matches.length === 1 && matches[0].id === selected.id ? matches[0] : null
+}
+
 // A machine's OS as a Nerd Font glyph, as Omarchy's Tailscale panel shows it.
 function osGlyph(os) {
   if (os === "linux") return "󰌽"
@@ -1082,6 +1245,20 @@ function osGlyph(os) {
   if (os === "windows") return "󰍲"
   if (os === "android") return "󰀲"
   return "󰟀"
+}
+
+// A tapered wastebasket. The open rim and paper above it distinguish the
+// two states even at the smallest dock size.
+function trashArt(full, pal) {
+  var ink = pal.background, fill = pal.accent
+  var paper = full ? svgEl("path", { d: "M32 35L20 12 46 2 58 22 68 3 95 13 90 23 107 19 96 40Z", fill: fill })
+    + svgEl("path", { d: "M51 11l10 19M93 16l-7 14", stroke: ink, "stroke-width": 5 }) : ""
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+    + paper
+    + svgEl("path", { d: "M19 38H109L98 111Q97 120 88 120H40Q31 120 30 111Z", fill: full ? fill : ink, stroke: fill, "stroke-width": 7 })
+    + svgEl("rect", { x: 11, y: 30, width: 106, height: 15, rx: 5, fill: fill, stroke: ink, "stroke-width": 4 })
+    + svgEl("path", { d: "M42 59L47 102M64 59V102M86 59L81 102", fill: "none", stroke: full ? ink : fill,
+      "stroke-width": 7, "stroke-linecap": "round" }) + "</svg>"
 }
 
 // A drive on 128×92, as a folder on the dock is drawn: a USB stick in the
@@ -1093,23 +1270,33 @@ function driveArt(pal) {
     + svgGlyph("usb", 52, 46, 44, pal.background, 3))
 }
 
+// Labels and mountpoint names can be chosen by the author of the drive.
+// Strip markup, control and directional characters before any UI uses them.
+function driveLabel(value) {
+  return String(value || "").replace(/[\r\n\t]/g, " ")
+    .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f<>&]/g, "")
+    .replace(/\s+/g, " ").slice(0, 64).replace(/[\ud800-\udbff]$/, "").trim()
+}
+
 // The mounted filesystems of hot-plugged disks (USB sticks and drives, SD
-// cards), from `lsblk -J -l -p -o PATH,PKNAME,TYPE,LABEL,MOUNTPOINT,HOTPLUG`:
-// { dev, disk, path, name }, disk the whole disk an eject powers off.
+// cards). Keep the disk sequence from discovery: a replacement can reuse
+// the same device name and mount point before the user chooses Eject.
 function parseDrives(raw) {
   var list
   try { list = JSON.parse(raw).blockdevices } catch (e) { return [] }
   if (!Array.isArray(list)) return []
-  var byPath = {}
+  var byPath = Object.create(null)
   list.forEach(function(b) { if (b && b.path) byPath[b.path] = b })
   function top(b) {
     for (var n = 0; b.pkname && byPath[b.pkname] && n < 8; n++) b = byPath[b.pkname]
-    return b
+    return !b.pkname && b.type === "disk" && b.hotplug === true ? b.path : ""
   }
   return list.filter(function(b) {
-    return b && typeof b.mountpoint === "string" && b.mountpoint.charAt(0) === "/" && top(b).hotplug === true
+    return b && b.path && typeof b.mountpoint === "string" && b.mountpoint.charAt(0) === "/" && top(b)
   }).map(function(b) {
-    return { dev: b.path, disk: top(b).path, path: b.mountpoint, name: b.label || b.mountpoint.split("/").pop() || b.path }
+    var name = driveLabel(b.label) || driveLabel(b.mountpoint.split("/").pop()) || driveLabel(b.path)
+    var disk = top(b)
+    return { dev: b.path, disk: disk, sequence: String(byPath[disk]["disk-seq"] || ""), path: b.mountpoint, name: name }
   })
 }
 
@@ -1126,17 +1313,24 @@ function deviceArt(glyph, pal) {
 }
 
 if (typeof module !== "undefined") module.exports = {
+  trashCount: trashCount, trashArt: trashArt,
   driveArt: driveArt, parseDrives: parseDrives, DRIVE_ICON: DRIVE_ICON,
-  deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, osGlyph: osGlyph,
+  deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, currentPeer: currentPeer, osGlyph: osGlyph,
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, blurIgnoreAlpha: blurIgnoreAlpha,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
+  isSpaceId: isSpaceId, canVisit: canVisit, liveWindows: liveWindows, folderList: folderList, editFolder: editFolder,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   workspacePath: workspacePath, rotateSlots: rotateSlots, workspaceGap: workspaceGap,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
-  monitorArea: monitorArea, coversBottom: coversBottom,
-  parseListing: parseListing, parseAppMimes: parseAppMimes, acceptsAll: acceptsAll,
-  splitExec: splitExec, execWithFiles: execWithFiles, droppedPaths: droppedPaths, sortEntries: sortEntries, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
-  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentOfProcs: agentOfProcs, herdrState: herdrState,
+  windowChoices: windowChoices, updateAttention: updateAttention, windowUrgency: windowUrgency,
+  monitorArea: monitorArea, coversBottom: coversBottom, outputAwake: outputAwake, scratchpadOpen: scratchpadOpen,
+  outputPresent: outputPresent, previewOutputsAwake: previewOutputsAwake,
+  fitSize: fitSize, previewCaptures: previewCaptures,
+  parseListing: parseListing,
+  droppedPaths: droppedPaths, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
+  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentScanArgs: agentScanArgs,
+  acknowledgeAgents: acknowledgeAgents, herdrState: herdrState, isT3Code: isT3Code,
+  fileLabel: fileLabel, fileUrl: fileUrl, previewCommand: previewCommand, lookKind: lookKind,
   parseAgentScan: parseAgentScan, t3ThreadState: t3ThreadState, agentInfo: agentInfo, agentSummary: agentSummary,
   itemsAgentState: itemsAgentState, itemsUrgent: itemsUrgent, agentSpinnerSvg: agentSpinnerSvg,
   corner: corner, dockRadius: dockRadius, innerRadius: innerRadius
