@@ -43,7 +43,7 @@ function taildrop(t, pack) {
   const dir = fixture(t), bin = join(dir, "bin"), tmp = join(dir, "tmp")
   mkdirSync(bin)
   mkdirSync(tmp)
-  for (const name of ["mktemp", "mkdir", "rm", "cp", "dirname"])
+  for (const name of ["mktemp", "mkdir", "rm", "cp", "stat", "mv"])
     symlinkSync("/usr/bin/" + name, join(bin, name))
   function stub(name, script) {
     writeFileSync(join(bin, name), "#!/bin/bash\nset -eu\n" + script, { mode: 0o700 })
@@ -78,7 +78,8 @@ test("Taildrop packs the selected parent including its trailing newline and send
   writeFileSync(join(other, "note"), "wrong")
   assert.equal(run([folder + "/", file]), 0)
   const args = readFileSync(sent, "utf8").split("\0")
-  assert.deepEqual([args[0], basename(args[1]), ...args.slice(2)], ["peer.example", "Docs.zip", file, ""])
+  assert.deepEqual([args[0], basename(args[1]), basename(args[2]), ...args.slice(3)], ["peer.example", "Docs.zip", "notes.txt", ""])
+  assert.notEqual(args[2], file)
   assert.equal(execFileSync("/usr/bin/bsdtar", ["-xOf", join(dir, "archive.zip")], { encoding: "utf8" }), "selected")
 })
 
@@ -92,6 +93,29 @@ test("Taildrop never calls the sender with missing files or a failed or incomple
     assert.notEqual(drop.run([drop.file, drop.folder]), 0, pack)
     assert.ok(!existsSync(drop.sent), pack)
   }
+})
+
+test("Taildrop cancels the batch when a previous selection is replaced during packing", t => {
+  const drop = taildrop(t, 'echo zip > "$3"; echo other > other; mv other "$HOME/notes.txt"')
+  assert.notEqual(drop.run([drop.file, drop.folder]), 0)
+  assert.ok(!existsSync(drop.sent))
+  const special = taildrop(t)
+  execFileSync("mkfifo", [join(special.folder, "pipe")])
+  assert.notEqual(special.run([special.folder]), 0)
+  assert.ok(!existsSync(special.sent))
+})
+
+test("copy fails if the destination is replaced before publication", t => {
+  const dir = fixture(t), dest = join(dir, "dest"), file = join(dir, "note")
+  mkdirSync(dest)
+  writeFileSync(file, "data")
+  writeFileSync(join(dir, "cp"), '#!/bin/bash\nset -e\n/usr/bin/cp "$@"\nmv dest old\nmkdir dest\n', {mode: 0o700})
+  const result = spawnSync("/bin/bash", [copy, dest, file], {
+    cwd: dir, env: { HOME: dir, PATH: dir + ":/usr/bin" }, timeout: 5000
+  })
+  assert.equal(result.status, 1)
+  assert.deepEqual(readdirSync(dest), [])
+  assert.deepEqual(readdirSync(join(dir, "old")), [])
 })
 
 test("Taildrop propagates sender failure and removes temporary archives", t => {

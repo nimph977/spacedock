@@ -17,25 +17,35 @@ trap cleanup EXIT
 (( $# >= 2 )) || exit 1
 machine=$1; shift
 tmp=$(mktemp -d) || exit 1
+# Keep a stable copy for the sender. If another source changes while
+# preparing the batch, cancel before handing any of it to Taildrop.
+versions() {
+  stat -L --printf='%d:%i:%f:%s:%y:%z\n' -- "$@"
+}
+before=$(versions "$@")
 files=()
 for src in "$@"; do
   [[ $src == /* && -r $src ]] || exit 1
+  dest="$tmp/${#files[@]}"
+  mkdir -- "$dest"
   if [[ -d $src ]]; then
     src=${src%/}; name=${src##*/}
-    [[ -x $src && $name && $name != . && $name != .. ]] || exit 1
-    mkdir -- "$tmp/${#files[@]}"
-    zip="$tmp/${#files[@]}/$name.zip"
+    [[ -x $src && ! -L $src && $name && $name != . && $name != .. ]] || exit 1
+    zip="$dest/$name.zip"
     # Command substitution would strip trailing newlines from the parent.
-    bsdtar -a -cf "$zip" -C "${src%/*}/" -- "./$name"
-    [[ -s $zip ]] || exit 1
+    bsdtar -a -cf "$zip" -C "${src%/*}/" -- "./$name" 2>"$tmp/warnings"
+    # bsdtar can skip an unsupported file (e.g. a FIFO) with exit code 0.
+    [[ -s $zip && ! -s $tmp/warnings ]] || exit 1
     files+=("$zip")
   elif [[ -f $src ]]; then
-    files+=("$src")
+    cp --reflink=auto -- "$src" "$dest/"
+    files+=("$dest/${src##*/}")
   else
     exit 1
   fi
 done
-# An earlier file may have disappeared while we packed a later folder.
+after=$(versions "$@")
+[[ $before == "$after" ]] || exit 1
 for file in "${files[@]}"; do
   [[ -f $file && -r $file ]] || exit 1
 done

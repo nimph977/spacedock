@@ -110,11 +110,12 @@ Item {
     readonly property string hoverStyle: group.dock.config.hover
 
     readonly property bool dropOver: drop.containsDrag && group.dockWindow.dropOwner === drop
-    readonly property bool dropOk: dropOver && modelData.canSend
+    readonly property bool dropOk: dropOver && drop.armed && modelData.canSend
     DropArea {
       id: drop
       property string peerId: ""
       property string dns: ""
+      property bool armed: false
       anchors.fill: parent
       onEntered: function(drag) {
         if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
@@ -123,15 +124,18 @@ Item {
         }
         peerId = device.modelData.id || ""
         dns = device.modelData.dns || ""
-        group.dockWindow.dropOwner = drop
+        armed = group.dockWindow.enterSlot(drop, drag, JSON.stringify([peerId, dns]))
         drag.accept(Qt.CopyAction)
       }
-      onExited: group.dockWindow.leaveDrop(drop)
+      onExited: {
+        var peer = group.devices[device.index]
+        group.dockWindow.exitSlot(drop, peer && peer.id === peerId && peer.dns === dns)
+      }
       onDropped: function(event) {
         // Capture the recipient while the row is still held open. The
         // backing list can change before Qt retires its old delegates.
         var peer = group.devices[device.index]
-        var current = row.opacity === 1
+        var current = armed && row.opacity === 1
           && peerId && dns && peer && peer.id === peerId && peer.dns === dns && peer.canSend
           && !group.devices.some(function(p) { return p.id !== peerId && p.dns === dns })
         var paths = Model.droppedPaths(event.urls)

@@ -52,7 +52,9 @@ Item {
     function probeDrop(key, paths, ws) {
       return { accepted: true, destroy: function() {}, submit: function() { lastAction = ws + "/" + key; return true } }
     }
+    function drop(key, ws, target) { lastAction = key + " from " + ws + " to " + target }
     function pin(key, target, index) { lastAction = target + "/" + key + "/" + index }
+    function copyInto(folder, paths) { lastAction = folder.dev + " " + folder.path + " " + folder.sequence }
     function removeFolder(index) { lastAction = "removed" + config.folders[index].path }
     function itemsAgentState() { return "" }
     function itemsUrgent() { return false }
@@ -93,6 +95,7 @@ Item {
       checkGeometry()
     }
     function cleanup() {
+      w.cancelDrag()
       file.Drag.cancel()
       Hyprland.monitors = {values: []}
       w.closeMenu()
@@ -241,6 +244,54 @@ Item {
       checkGeometry()
     }
 
+    function test_peerReplaced() {
+      var group = child(w, item => item instanceof TailnetGroup)
+      var peer = device(group, 1)
+      dragTo(peer)
+      verify(peer.dropOver)
+      fake.tailnet = {devices: fake.peers.slice(1).concat([{ id:"peer-E", name:"E", dns:"E.test", canSend:true }])}
+      wait(60)
+      file.x += 1
+      wait(40)
+      file.Drag.drop()
+      compare(fake.lastAction, "")
+    }
+
+    function test_driveReplaced_data() {
+      return [{tag: "same mount", path: "/a", move: false},
+              {tag: "different mount", path: "/different", move: true}]
+    }
+
+    function test_driveReplaced(data) {
+      fake.driveFolders = [Object.assign({}, fake.drives[0], {sequence: "71"}), fake.drives[1]]
+      wait(60)
+      var drive = child(w, i => i instanceof FolderIcon && i.drive && i.folder.dev === "a")
+      dragTo(drive)
+      verify(drive.dropOver)
+      fake.driveFolders = [Object.assign({}, fake.drives[0], {sequence: "72", path: data.path}), fake.drives[1]]
+      wait(40)
+      if (data.move) { file.x += 1; wait(40) }
+      file.Drag.drop()
+      compare(fake.lastAction, "")
+    }
+
+    function test_dockRelease() {
+      fake.windows = [{ key:"v", ws:1 }, {key:"w", ws:1}]
+      fake.pins = {"2": ["j","k","l"]}
+      w.width = w.fit.width
+      checkGeometry()
+      var j = child(w, i => i instanceof AppIcon && i.key === "j")
+      var pos = centre(child(w, i => i instanceof AppIcon && i.key === "w"))
+      w.startDrag("j", 2, centre(j))
+      w.moveDrag(pos)
+      compare(w.dropTarget, "1")
+      fake.windows = []
+      wait(75)
+      compare(w.targetItem(pos).dropKey, "2")
+      w.endDrag(pos)
+      compare(fake.lastAction, "")
+    }
+
     function test_gridRelease() {
       fake.pins = {"2": ["j","k","l"]}
       w.width = w.fit.width
@@ -366,7 +417,7 @@ Item {
     }
 
     function checkGeometry() {
-      tryCompare(body, "width", w.fit.width, 500)
+      tryVerify(function() { return body.width === w.fit.width }, 500)
       verify(body.x >= 0 && body.x + body.width <= w.width, "body outside " + w.width)
       compare(w.workspaceDrag.sections.count, w.fit.ids.length)
       for (var i = 0; i < w.fit.ids.length; i++) {

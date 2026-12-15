@@ -212,7 +212,11 @@ Item {
       if (moved) icon.dockWindow.moveDrag(p)
     }
     onReleased: function(event) {
-      if (moved) { icon.dockWindow.endDrag(); moved = false; return }
+      if (moved) {
+        icon.dockWindow.endDrag(mapToItem(icon.dockWindow.contentItem, event.x, event.y))
+        moved = false
+        return
+      }
       if (!containsMouse) return
       if (event.button === Qt.RightButton) icon.menuRequested()
       else if (event.button === Qt.LeftButton) icon.activated()

@@ -39,6 +39,7 @@ PanelWindow {
     window.hovered = null
     window.revealed = false
     window.dropOwner = null
+    window.dropSlot = null
     window.draggingOut = false
     window.closeMenu()
     window.closeFolder()
@@ -115,6 +116,24 @@ PanelWindow {
   // A removed DropArea may never get exited. The Item reference clears on
   // destruction, and a late exit cannot clear the next target.
   property Item dropOwner: null
+  // A Repeater can destroy a target and synthesize a fresh enter at the
+  // same point. Keep the original occupant outside the delegate until the
+  // pointer actually leaves its slot.
+  property var dropSlot: null
+  function enterSlot(area, event, key) {
+    var p = area.mapToItem(window.contentItem, event.x, event.y)
+    var old = window.dropSlot
+    window.dropOwner = area
+    if (old && old.key !== key && p.x >= old.x && p.x < old.right && p.y >= old.y && p.y < old.bottom)
+      return false
+    var origin = area.mapToItem(window.contentItem, 0, 0)
+    window.dropSlot = {key: key, x: origin.x, y: origin.y, right: origin.x + area.width, bottom: origin.y + area.height}
+    return true
+  }
+  function exitSlot(area, stillCurrent) {
+    if (window.dropOwner === area && stillCurrent) window.dropSlot = null
+    window.leaveDrop(area)
+  }
   readonly property bool dropHover: !!dropOwner
   Connections {
     target: window.dropOwner
@@ -127,6 +146,7 @@ PanelWindow {
   // Qt may still deliver the drop to an icon that moved under a still
   // pointer. Check its current bounds before releasing the layout.
   function finishDrop(area, event) {
+    window.dropSlot = null
     var hit = window.dropOwner === area && area.visible && area.enabled && !window.obscured
       && area.contains(Qt.point(event.x, event.y))
     window.leaveDrop(area)
@@ -228,15 +248,20 @@ PanelWindow {
     dock.registerDock(window, screen ? screen.name : "", true)
   }
 
-  // Drives by their device: one that went stays on the dock, marked as
+  // Drives by mount and disk generation: one that went stays on the dock, marked as
   // leaving, until it has sunk away (DriveSlot), then forgetDrive drops it.
   ListModel { id: driveKeys }
-  property var driveByDev: ({})
+  property var driveByKey: ({})
+  function folderKey(d) { return JSON.stringify([d.dev, d.disk, d.sequence, d.path]) }
   function syncDrives() {
-    var map = Object.assign({}, window.driveByDev)
-    var keys = window.dock.driveFolders.map(function(d) { map[d.dev] = d; return d.dev })
+    var map = Object.assign({}, window.driveByKey)
+    var keys = window.dock.driveFolders.map(function(d) {
+      var key = window.folderKey(d)
+      map[key] = d
+      return key
+    })
     // Before any row is added, so a new icon starts with its drive.
-    window.driveByDev = map
+    window.driveByKey = map
     for (var i = 0; i < driveKeys.count; i++) {
       var k = driveKeys.get(i).key
       driveKeys.setProperty(i, "leaving", keys.indexOf(k) < 0)
@@ -250,9 +275,9 @@ PanelWindow {
     for (var i = 0; i < driveKeys.count; i++) {
       if (driveKeys.get(i).key !== key || !driveKeys.get(i).leaving) continue
       driveKeys.remove(i)
-      var map = Object.assign({}, window.driveByDev)
+      var map = Object.assign({}, window.driveByKey)
       delete map[key]
-      window.driveByDev = map
+      window.driveByKey = map
       return
     }
   }
@@ -515,8 +540,11 @@ PanelWindow {
   }
 
   // Let go off the dock, a pin or a folder goes up in a puff of smoke.
-  function endDrag() {
-    var target = window.dropTarget
+  function endDrag(at) {
+    if (!window.iconDragging) return
+    if (at) window.dragAt = at
+    var target = window.targetAt(window.dragAt)
+    if (target !== window.dropTarget) target = null
     var key = window.dragKey
     var from = window.dragFromWs
     var folder = window.dragFolder
@@ -1205,7 +1233,7 @@ PanelWindow {
     FolderIcon {
       id: icon
       dockWindow: window
-      modelData: window.driveByDev[slot.key] || ({ path: "", disk: slot.key })
+      modelData: window.driveByKey[slot.key] || ({ path: "", disk: slot.key })
       index: slot.index
       enabled: !slot.leaving
       x: Math.round((slot.width - width) / 2)

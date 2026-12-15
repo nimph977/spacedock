@@ -4,6 +4,11 @@
 set -eu
 dest=$1; shift
 [[ -d $dest && $# -gt 0 ]] || exit 1
+# Keep staging, cleanup and publishing on the same filesystem even if
+# the mountpoint or directory name is reused during a long copy.
+requested=$dest
+exec {folder}< "$requested"
+dest=/proc/self/fd/$folder
 limit=$(getconf NAME_MAX "$dest")
 [[ $limit =~ ^[1-9][0-9]*$ ]] || exit 1
 # Count bytes for the filesystem, but trim whole UTF-8 characters below.
@@ -23,6 +28,7 @@ for src in "$@"; do
   name=${src##*/}
   [[ $name && $name != . && $name != .. ]] || exit 1
   cp -rT -- "$src" "$stage/item"
+  [[ $dest -ef $requested && ( -e $stage/item || -L $stage/item ) ]] || exit 1
 
   stem=$name; ext=""
   if [[ ! -d $src && $name == ?*.* ]]; then stem=${name%.*}; ext=".${name##*.}"; fi
@@ -37,9 +43,11 @@ for src in "$@"; do
     done
     target="$dest/$stem$suffix$ext"
     # --update=none leaves the staged item in place if a name is taken.
+    [[ $dest -ef $requested ]] || exit 1
     if [[ ! -e $target && ! -L $target ]]; then
       mv -T --no-copy --update=none -- "$stage/item" "$target"
     fi
     suffix=" $n"; n=$((n + 1))
   done
+  [[ $dest -ef $requested && ( -e $target || -L $target ) ]] || exit 1
 done

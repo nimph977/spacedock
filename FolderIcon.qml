@@ -84,19 +84,27 @@ Item {
   readonly property bool dropOver: drop.containsDrag && dockWindow.dropOwner === drop
   DropArea {
     id: drop
+    property string selectedKey: ""
+    property bool armed: false
     anchors.fill: parent
     onEntered: function(drag) {
       if (!(drag.supportedActions & Qt.CopyAction) || !Model.droppedPaths(drag.urls).length) {
         drag.accepted = false
         return
       }
-      folderIcon.dockWindow.dropOwner = drop
+      selectedKey = folderIcon.dockWindow.folderKey(folderIcon.folder)
+      armed = folderIcon.dockWindow.enterSlot(drop, drag, selectedKey)
       drag.accept(Qt.CopyAction)
     }
-    onExited: folderIcon.dockWindow.leaveDrop(drop)
+    function current() {
+      var w = folderIcon.dockWindow
+      return selectedKey === w.folderKey(folderIcon.folder)
+        && (!folderIcon.drive || folderIcon.dock.driveFolders.some(d => w.folderKey(d) === selectedKey))
+    }
+    onExited: folderIcon.dockWindow.exitSlot(drop, current())
     onDropped: function(event) {
       var paths = Model.droppedPaths(event.urls)
-      if (!folderIcon.dockWindow.finishDrop(drop, event) || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
+      if (!folderIcon.dockWindow.finishDrop(drop, event) || !armed || !current() || !(event.supportedActions & Qt.CopyAction) || !paths.length) {
         event.accepted = false
         return
       }
@@ -137,7 +145,11 @@ Item {
       if (moved) folderIcon.dockWindow.moveDrag(p)
     }
     onReleased: function(event) {
-      if (moved) { folderIcon.dockWindow.endDrag(); moved = false; return }
+      if (moved) {
+        folderIcon.dockWindow.endDrag(mapToItem(folderIcon.dockWindow.contentItem, event.x, event.y))
+        moved = false
+        return
+      }
       if (!containsMouse) return
       if (event.button === Qt.RightButton) folderIcon.dockWindow.openFolderMenu(folderIcon)
       else folderIcon.dockWindow.toggleFolder(folderIcon)
