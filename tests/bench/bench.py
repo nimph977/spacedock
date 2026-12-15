@@ -117,7 +117,8 @@ def measure(pid, samples, interval):
         if identity != start or counters(proc)[0] != start:
             raise ValueError("PID reused, stopping this run")
         scale = 100 / TICKS / (now - before)
-        row.update(pid=pid, start_ticks=start, elapsed_s=round(now - origin, 4),
+        row.update(pid=pid, start_ticks=start, elapsed_s=now - origin,
+                   cpu_s=(total - ticks) / TICKS, child_cpu_s=(waited - children) / TICKS,
                    cpu_pct=round((total - ticks) * scale, 3),
                    child_cpu_pct=round((waited - children) * scale, 3))
         print(json.dumps(row), flush=True)
@@ -139,16 +140,45 @@ def summary(rows, key):
     return statistics.median(values), values[-1] - values[0] if len(values) > 1 else None
 
 
+def cpu_usage(rows, prefix):
+    """Include bursts between idle samples, even with uneven intervals."""
+    previous = seconds = 0
+    for row in rows:
+        end = row["elapsed_s"]
+        if not math.isfinite(end) or end <= previous:
+            raise ValueError("elapsed_s must increase from zero")
+        # Older reports only store the rounded percentage for each interval.
+        used = row.get(prefix + "_s")
+        if used is None:
+            pct = row.get(prefix + "_pct")
+            if pct is None:
+                return None, None
+            used = pct * (end - previous) / 100
+        seconds += used
+        previous = end
+    return seconds, 100 * seconds / previous
+
+
+def print_metric(key, left, right, *extra):
+    delta = right - left if left is not None and right is not None else None
+    values = (left, right, delta, *extra)
+    print(f"{key:14}", " ".join(f"{v:11.3f}" if v is not None else f"{'n/a':>11}" for v in values))
+
+
 def compare(first, second):
     a, b = read_run(first), read_run(second)
-    print(f"A: {len(a)} samples over {a[-1]['elapsed_s']} s, B: {len(b)} samples over {b[-1]['elapsed_s']} s")
-    print(f"{'metric':12} {'median A':>11} {'median B':>11} {'B - A':>11} {'drift A':>11} {'drift B':>11}")
+    print(f"A: {len(a)} samples over {a[-1]['elapsed_s']:.4f} s, B: {len(b)} samples over {b[-1]['elapsed_s']:.4f} s")
+    print(f"{'metric':14} {'median A':>11} {'median B':>11} {'B - A':>11} {'drift A':>11} {'drift B':>11}")
     for key in METRICS:
         left, drift_a = summary(a, key)
         right, drift_b = summary(b, key)
-        delta = right - left if left is not None and right is not None else None
-        values = (left, right, delta, drift_a, drift_b)
-        print(f"{key:12}", " ".join(f"{v:11.3f}" if v is not None else f"{'n/a':>11}" for v in values))
+        print_metric(key, left, right, drift_a, drift_b)
+    print(f"\n{'whole run':14} {'A':>11} {'B':>11} {'B - A':>11}")
+    for prefix in ("cpu", "child_cpu"):
+        seconds_a, mean_a = cpu_usage(a, prefix)
+        seconds_b, mean_b = cpu_usage(b, prefix)
+        print_metric(prefix + "_s", seconds_a, seconds_b)
+        print_metric(prefix + "_avg%", mean_a, mean_b)
 
 
 def main():

@@ -1,0 +1,117 @@
+{
+  "scenario": 1,
+  "batches": 2,
+  "source": {
+    "sha256": "2f1d90cb3af436d60f858b8ec31355cdb01d6acd440a4434cd28d675bd1d04af",
+    "lines": 13373
+  },
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "ticks": 100,
+    "packages": [
+      "quickshell 0.3.2.r7.g2b4501a-15",
+      "qt6-base 6.12.1-1",
+      "qt6-declarative 6.12.1-1",
+      "sway 1:1.12-4",
+      "omarchy 4.6.1-1",
+      "python 3.14.10-1"
+    ]
+  },
+  "runs": [
+    {
+      "startup_cpu_ms": 420.0,
+      "idle_core_pct": 0.0,
+      "idle_pss_mib": 54.012,
+      "idle_private_mib": 36.781,
+      "open_p50_ms": 61.5,
+      "open_p95_ms": 81,
+      "cpu_ms_per_open": 81.0,
+      "settled_pss_mib": 63.601,
+      "settled_private_mib": 45.656,
+      "warm_growth_mib": -0.492,
+      "fd_growth": 0,
+      "helpers": 1,
+      "agent_scan_ms": 17.209,
+      "batch_private_mib": [
+        46.148,
+        45.656
+      ]
+    },
+    {
+      "startup_cpu_ms": 360.0,
+      "idle_core_pct": 0.0,
+      "idle_pss_mib": 55.138,
+      "idle_private_mib": 37.773,
+      "open_p50_ms": 70.5,
+      "open_p95_ms": 82,
+      "cpu_ms_per_open": 84.0,
+      "settled_pss_mib": 65.661,
+      "settled_private_mib": 47.582,
+      "warm_growth_mib": 1.004,
+      "fd_growth": 0,
+      "helpers": 1,
+      "agent_scan_ms": 14.43,
+      "batch_private_mib": [
+        46.578,
+        47.582
+      ]
+    },
+    {
+      "startup_cpu_ms": 420.0,
+      "idle_core_pct": 0.0,
+      "idle_pss_mib": 53.895,
+      "idle_private_mib": 36.609,
+      "open_p50_ms": 57.5,
+      "open_p95_ms": 77,
+      "cpu_ms_per_open": 77.5,
+      "settled_pss_mib": 65.807,
+      "settled_private_mib": 47.785,
+      "warm_growth_mib": 1.402,
+      "fd_growth": 0,
+      "helpers": 1,
+      "agent_scan_ms": 16.933,
+      "batch_private_mib": [
+        46.383,
+        47.785
+      ]
+    },
+    {
+      "startup_cpu_ms": 410.0,
+      "idle_core_pct": 0.0,
+      "idle_pss_mib": 54.473,
+      "idle_private_mib": 37.168,
+      "open_p50_ms": 66.0,
+      "open_p95_ms": 79,
+      "cpu_ms_per_open": 83.0,
+      "settled_pss_mib": 63.989,
+      "settled_private_mib": 45.973,
+      "warm_growth_mib": 0.059,
+      "fd_growth": 0,
+      "helpers": 1,
+      "agent_scan_ms": 17.802,
+      "batch_private_mib": [
+        45.914,
+        45.973
+      ]
+    },
+    {
+      "startup_cpu_ms": 470.0,
+      "idle_core_pct": 0.16,
+      "idle_pss_mib": 54.723,
+      "idle_private_mib": 37.41,
+      "open_p50_ms": 57.0,
+      "open_p95_ms": 79,
+      "cpu_ms_per_open": 76.5,
+      "settled_pss_mib": 65.656,
+      "settled_private_mib": 47.629,
+      "warm_growth_mib": 0.934,
+      "fd_growth": 0,
+      "helpers": 1,
+      "agent_scan_ms": 19.923,
+      "batch_private_mib": [
+        46.695,
+        47.629
+      ]
+    }
+  ]
+}
