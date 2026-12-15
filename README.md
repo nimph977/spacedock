@@ -99,6 +99,9 @@ monitor's block of ten. Hidden numbers keep their assignments. Spacedock
 cancels a move if it would affect a workspace borrowed from a disconnected
 monitor or overwrite an unrecognised Omarchy layout file.
 
+If windows shift by one workspace after the monitor wakes, see
+[Workspaces after monitor sleep](#workspaces-after-monitor-sleep).
+
 `~/.config/omarchy/spacedock.json`, reloaded on save; the settings panel
 writes the same file:
 
@@ -137,10 +140,42 @@ Everything else has a row in the settings.
 omarchy plugin enable priard.spacedock
 ```
 
+### Workspaces after monitor sleep
+
+On Omarchy 4.6.1, windows on workspace 1 can return on 2 while the
+pin stays on 1, even if you never dragged a workspace. This can happen
+when the last monitor disconnects during sleep. Omarchy assigns new
+workspace numbers to Hyprland's temporary `FALLBACK` output and can
+lose the original numbering when the display returns.
+
+The **optional** [Hyprland helper](scripts/workspace-fallback.lua)
+prevents [this shift](https://github.com/omacom/omarchy/issues/22530)
+on future disconnects. Move any affected windows back manually.
+Installing the dock leaves your Hyprland config unchanged. If you
+already applied the workaround inline, skip these steps.
+
+First, copy the helper into your Hyprland config directory.
+
+```sh
+cp -i ~/.config/omarchy/plugins/priard.spacedock/scripts/workspace-fallback.lua ~/.config/hypr/spacedock-fallback.lua
+```
+
+Then add this line at the end of `~/.config/hypr/hyprland.lua`, after Omarchy's defaults.
+
+```lua
+require("default.hypr.require_optional").module("hypr.spacedock-fallback")
+```
+
+Run `hyprctl reload` and check that `hyprctl configerrors` prints no errors.
+The helper lets Omarchy handle disconnects when it already excludes
+`FALLBACK`. To remove the workaround, delete the line and the copied
+file, then reload Hyprland.
+
 ## Tests
 
-The test suite uses Node.js and Lua 5.3 or later. It runs the workspace
-helper against a simulated compositor and temporary layout files.
+The test suite uses Node.js and Lua 5.3 or later. It tests workspace
+reordering and monitor disconnects with a simulated compositor and
+temporary layout files.
 
 ```sh
 node --test tests/

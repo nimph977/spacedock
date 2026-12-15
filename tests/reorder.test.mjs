@@ -4,6 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+test("the optional wake workaround skips only merges onto FALLBACK", () => {
+  execFileSync("lua", ["tests/workspace-fallback.lua"], { cwd: new URL("..", import.meta.url) })
+})
+
 test("Hyprland renumbering, saved layouts and rollback", t => {
   const state = mkdtempSync(join(tmpdir(), "spacedock-"))
   t.after(() => rmSync(state, { recursive: true, force: true }))

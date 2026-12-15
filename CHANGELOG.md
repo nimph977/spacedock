@@ -4,6 +4,20 @@ All notable changes to Spacedock. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Workspaces after monitor sleep.** On Omarchy 4.6.1, windows on
+  workspaces 1–6 can return on 2–7 while pins stay in place. An optional
+  Hyprland helper prevents this shift when the last display disconnects.
+  It leaves Omarchy in control when it already excludes `FALLBACK`.
+
+Follow the [setup instructions](https://github.com/priard/spacedock/blob/v0.9.1/README.md#workspaces-after-monitor-sleep)
+to enable the helper. Installing the dock alone leaves your Hyprland
+configuration unchanged. If windows have already shifted, move them
+back manually.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added
