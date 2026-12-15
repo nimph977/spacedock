@@ -64,6 +64,44 @@ class StateTest(unittest.TestCase):
         if result.returncode:
             raise ValueError(result.stderr)
 
+    def test_move_merges_independent_edits_to_either_config_inode(self):
+        before = {"pins": {"1": ["foot"]}, "opacity": 90}
+        for commit in (False, True):
+            self.file.write_text(json.dumps(before))
+            self.req["revision"] = self.read()["revision"]
+            with self.file.open("r+") as writer:
+                def edit(lua):
+                    if commit:
+                        writer.write(json.dumps({**before, "opacity": 55}))
+                        writer.truncate()
+                        writer.flush()
+                        self.simulate(lua)
+                    else:
+                        current = json.loads(self.file.read_text())
+                        self.file.write_text(json.dumps({**current, "opacity": 55}))
+                        raise ValueError()
+
+                with patch.object(store, "dispatch", edit):
+                    if commit:
+                        result = store.process(self.req)
+                        self.assertEqual(result, self.read())
+                    else:
+                        with self.assertRaises(ValueError):
+                            store.process(self.req)
+            self.assertEqual(self.read()["value"], {"pins": {"2" if commit else "1": ["foot"]}, "opacity": 55})
+            self.assertEqual(self.first.exists(), not commit)
+            self.assertEqual(self.second.exists(), commit)
+            self.assertEqual(self.log.exists(), commit)
+            self.assertFalse(self.journal.exists())
+
+    def test_original_guest_number_is_reserved(self):
+        monitors = self.layouts.parent / "monitors"
+        monitors.mkdir()
+        (monitors / "workspaces-merged").write_text("12\t1\tDP-2\n")
+        with self.assertRaises(ValueError):
+            store.process(self.req)
+        self.assert_original()
+
     def test_move(self):
         with patch.object(store, "dispatch", self.simulate):
             out = store.process(self.req)

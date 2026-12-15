@@ -21,6 +21,7 @@ Item {
   property var pendingCallbacks: []
   property var savingCallbacks: []
   property int retries: 0
+  property string awaiting: ""
   signal moveFinished(bool success)
   signal failed()
 
@@ -46,8 +47,11 @@ Item {
   }
 
   function pump() {
-    if (request || worker.running) return
-    if (hasPending()) {
+    if (request || worker.running || retry.running) return
+    if (awaiting) {
+      request = { op: "read", ticket: awaiting }
+      reloadDue = false
+    } else if (hasPending()) {
       request = { op: moving.length ? "move" : "save", ids: moving, revision: revision, changes: pending }
       pending = {}
       savingCallbacks = pendingCallbacks
@@ -57,13 +61,32 @@ Item {
       reloadDue = false
     } else return
     worker.running = true
+    if (!worker.running) Qt.callLater(checkStopped)
+  }
+
+  function checkStopped() {
+    if (request && !worker.running) finish(75, "")
   }
 
   function finish(code, output) {
     var job = request
+    if (!job) return
+    request = null
+    var result = null
+    if (code === 0 || code === 75) {
+      try { result = JSON.parse(output) } catch (e) {}
+    }
+    // A claimed move can finish long after the worker times out. Poll
+    // its ticket, never submit the move again or signal failure early.
+    if (code === 75 && (awaiting || (result && result.waiting))) {
+      if (job.op === "move") awaiting = result.waiting
+      reloadDue = true
+      retries = Math.min(10, retries + 1)
+      retry.restart()
+      return
+    }
     var callbacks = savingCallbacks
     savingCallbacks = []
-    request = null
     // A busy writer or an unfinished compositor transaction can clear
     // without another file change. Retry reads only, never replay a move.
     var pendingEdit = hasPending()
@@ -75,9 +98,20 @@ Item {
     }
     retries = 0
     retry.stop()
-    var result = null
-    if (code === 0) {
-      try { result = JSON.parse(output) } catch (e) {}
+    if (awaiting) {
+      awaiting = ""
+      retries = 0
+      retry.stop()
+      var ok = !!(result && result.revision && result.moved)
+      moving = []
+      revision = result && result.revision || ""
+      if (revision) saved = result.value
+      else reloadDue = true
+      value = saved
+      moveFinished(ok)
+      if (ok) store.deliver(callbacks)
+      Qt.callLater(store.pump)
+      return
     }
     var reading = job.op === "read"
     var changed = reading && result && result.revision !== revision
@@ -100,19 +134,24 @@ Item {
       if (!reading) {
         saved = Object.assign({}, saved, job.changes)
         if (job.op === "move") {
+          if (result.value) saved = result.value
           value = saved
           moving = []
           moveFinished(true)
         }
         // Each callback observes its own committed batch, even when a
         // later edit is already visible in the optimistic value.
-        for (const done of callbacks) {
-          try { done(saved) } catch (error) { console.warn("[spacedock] Save callback failed", error) }
-        }
+        store.deliver(callbacks)
       }
     }
     loaded = true
     Qt.callLater(store.pump)
+  }
+
+  function deliver(callbacks) {
+    for (const done of callbacks) {
+      try { done(saved) } catch (error) { console.warn("[spacedock] Save callback failed", error) }
+    }
   }
 
   Component.onCompleted: pump()
@@ -131,6 +170,7 @@ Item {
     command: ["/usr/bin/timeout", "-k", "2", "8", "/usr/bin/python3", "-I", "-S", store.script]
     stdinEnabled: true
     onStarted: write(JSON.stringify(store.request) + "\n")
+    onRunningChanged: if (!running) Qt.callLater(store.checkStopped)
     stdout: StdioCollector { id: reply; waitForEnd: true }
     onExited: function(code) { store.finish(code, reply.text) }
   }

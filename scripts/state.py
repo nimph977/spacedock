@@ -22,7 +22,12 @@ JOURNAL = ".spacedock-pending"
 CONFIG = "spacedock.json"
 LIMIT = 256 * 1024
 LAYOUT_LIMIT = 16384
+JOURNAL_LIMIT = 2 * LIMIT + LAYOUT_LIMIT  # Two pin maps plus the transaction.
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+
+
+class PendingMove(BlockingIOError):
+    """Only the compositor can complete this ticket."""
 
 
 def require(condition):
@@ -154,8 +159,9 @@ def check_guests(stack, ids):
         return
     guests = read(monitors, "workspaces-merged", LAYOUT_LIMIT)
     if guests:
-        borrowed = re.findall(rb"^(\d+)\t\d+\t", guests[2], re.MULTILINE)
-        require(not set(ids).intersection(map(int, borrowed)))
+        for line in guests[2].splitlines():
+            guest = re.fullmatch(rb"(\d+)\t(\d+)\t.+", line)
+            require(guest and not set(ids).intersection(map(int, guest.groups())))
 
 
 def locations(stack, fd, ids):
@@ -222,8 +228,11 @@ def stage(fd, files, before, updates, ids, token):
         for dest in {dest for dest, _ in created}:
             os.fsync(dest)
         job = dict(ids=ids, token=token, entries=entries, session=os.getenv("HYPRLAND_INSTANCE_SIGNATURE"))
-        data = json.dumps(job, separators=(",", ":")).encode()
-        require(len(data) <= LAYOUT_LIMIT)
+        if ids and CONFIG in updates:
+            previous = json.loads(before[CONFIG][2]) if before[CONFIG] else {}
+            job["pins"] = [previous.get("pins"), json.loads(updates[CONFIG]).get("pins")]
+        data = json.dumps(job, ensure_ascii=False, separators=(",", ":")).encode()
+        require(len(data) <= JOURNAL_LIMIT)
         tmp = prefix + ".journal"
         write(fd, tmp, data)
         created.append((fd, tmp))
@@ -286,6 +295,38 @@ def recover_file(fd, name, tmp, limit, old, new, committed):
     os.fsync(fd)
 
 
+def reconcile_pins(fd, pair, committed):
+    """Keep independent edits to either inode, with pins matching Lua's result."""
+    snapshot = read(fd, CONFIG, LIMIT)
+    if not snapshot or pair[0] == pair[1]:
+        return False
+    data = checked(json.loads(snapshot[2]))
+    target = pair[int(committed)]
+    if data.get("pins") == target:
+        return True
+    # A third pin map is an explicit competing edit. Never overwrite it.
+    if data.get("pins") != pair[int(not committed)]:
+        return False
+    if target is None:
+        data.pop("pins", None)
+    else:
+        data["pins"] = target
+    merged = (json.dumps(checked(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    require(len(merged) <= LIMIT)
+    tmp = ".spacedock-" + secrets.token_hex(16) + ".merge"
+    old = revision(snapshot)
+    new = write(fd, tmp, merged)
+    swap(fd, CONFIG, tmp, old, new)
+    # If a second writer won the exchange, restore their version and retry
+    # through the journal on the next read.
+    if revision(read(fd, tmp, LIMIT)) != old:
+        recover_file(fd, CONFIG, tmp, LIMIT, old, new, False)
+        raise BlockingIOError("Configuration changed during merge")
+    os.fsync(fd)
+    remove(fd, tmp)
+    return True
+
+
 def settle(stack, fd, job):
     """Also runs on the next request if the worker died at any step."""
     token, ids, entries = job["token"], job["ids"], job["entries"]
@@ -305,7 +346,7 @@ def settle(stack, fd, job):
     restarted = session and job["session"] and session != job["session"]
     if os.access(prefix + ".running", os.F_OK, dir_fd=fd, follow_symlinks=False):
         if not restarted:
-            raise BlockingIOError("Workspace result pending")
+            raise PendingMove(token)
         remove(fd, prefix + ".running")
     committed = read(fd, prefix + ".ok", 0) is not None
     os.fsync(fd)
@@ -329,10 +370,13 @@ def settle(stack, fd, job):
             print("Spacedock could not refresh workspace modes", file=sys.stderr)
             success = False
 
+    matches = revision(read(fd, CONFIG, LIMIT)) == entries[CONFIG][int(committed)]
+    if not matches and ids and "pins" in job:
+        matches = reconcile_pins(fd, job["pins"], committed)
     remove(fd, JOURNAL)
     os.fsync(fd)
     remove(fd, prefix + ".ok")
-    return success and revision(read(fd, CONFIG, LIMIT)) == entries[CONFIG][1]
+    return success and matches
 
 
 def process(request):
@@ -346,9 +390,11 @@ def process(request):
                 if attempt == 5:
                     raise
                 time.sleep(0.05)
-        pending = read(fd, JOURNAL, LAYOUT_LIMIT)
+        pending = read(fd, JOURNAL, JOURNAL_LIMIT)
+        recovered = False
         if pending:
-            settle(stack, fd, json.loads(pending[2]))
+            prior = json.loads(pending[2])
+            recovered = settle(stack, fd, prior) and prior["token"] == request.get("ticket")
 
         op = request["op"]
         require(op in ("read", "move", "save"))
@@ -360,6 +406,8 @@ def process(request):
         before = snapshots(files)
         current = before[CONFIG]
         raw = checked(json.loads(current[2].decode("utf-8"))) if current else {}
+        if op == "read" and "ticket" in request:
+            return dict(revision=revision(current), value=raw, moved=recovered)
         if request == {"op": "read"}:
             return dict(revision=revision(current), value=raw)
 
@@ -384,6 +432,12 @@ def process(request):
             installed = snapshots(locations(stack, fd, ids))
             require(all(revision(installed[name]) == pair[1] for name, pair in job["entries"].items()))
             if ids:
+                # An editor may still hold the old inode after the exchange.
+                for name, (old, new) in job["entries"].items():
+                    if old != new:
+                        dest, limit = files[name]
+                        tmp = ".spacedock-" + token + "." + name + ".tmp"
+                        require(revision(read(dest, tmp, limit)) == old)
                 write(fd, ".spacedock-" + token + ".ready", b"")
                 # The ticket, not the client exit status, decides the outcome.
                 with contextlib.suppress(ValueError, OSError, subprocess.SubprocessError):
@@ -394,6 +448,9 @@ def process(request):
             settle(stack, fd, job)
             raise
         require(settle(stack, fd, job))
+        if ids:
+            current = read(fd, CONFIG, LIMIT)
+            return dict(revision=revision(current), value=checked(json.loads(current[2])) if current else {})
         return dict(revision=job["entries"][CONFIG][1])
 
 
@@ -403,6 +460,9 @@ if __name__ == "__main__":
         require(line.endswith(b"\n"))
         result = process(json.loads(line))
         print(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+    except PendingMove as pending:
+        print(json.dumps({"waiting": str(pending)}))
+        sys.exit(os.EX_TEMPFAIL)
     except BlockingIOError:
         sys.exit(os.EX_TEMPFAIL)
     except (ValueError, KeyError, TypeError, RecursionError, OSError, subprocess.SubprocessError):

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, readdirSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -163,4 +163,52 @@ ShellRoot {
 `)
   const log = await run(dir)
   assert.match(log, /SD_RELOADED/, log)
+})
+
+test("late workspace confirmation unlocks writes and completes the move just once", options, async t => {
+  const { dir, file } = fixture(t)
+  writeFileSync(file, '{"pins":{"1":["foot"]}}')
+  const helper = join(dir, "scripts/state.py")
+  // The fake compositor claims the ticket immediately. Only the ticket,
+  // not the watched configuration, changes once the move finishes.
+  writeFileSync(helper, readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `def dispatch(lua):
+    ready, = (Path.home() / ".config/omarchy").glob("*.ready")
+    ready.rename(ready.with_suffix(".running"))
+
+def stage(`))
+  writeFileSync(join(dir, "shell.qml"), `import QtQuick
+import Quickshell
+ShellRoot {
+  ConfigStore {
+    id: config
+    onAwaitingChanged: if (awaiting) console.log("CLAIMED")
+    onMoveFinished: function(ok) {
+      console.log("SD_OUTCOME", ok)
+      if (ok && value.pins["2"][0] === "foot")
+        change({opacity: 70}, () => Qt.quit())
+    }
+  }
+  Timer {
+    running: true
+    repeat: true
+    interval: 20
+    onTriggered: {
+      if (!config.loaded) return
+      stop()
+      config.move([1, 2], {"2": ["foot"]})
+    }
+  }
+}`)
+  const folder = join(dir, ".config/omarchy")
+  let timer
+  t.after(() => clearTimeout(timer))
+  const log = await run(dir, output => {
+    if (timer || !output.includes("CLAIMED")) return
+    timer = setTimeout(() => {
+      const ticket = readdirSync(folder).find(name => name.endsWith(".running"))
+      if (ticket) renameSync(join(folder, ticket), join(folder, ticket.replace(".running", ".ok")))
+    }, 2550)
+  })
+  assert.deepEqual(log.match(/SD_OUTCOME \w+/g), ["SD_OUTCOME true"], log)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {pins: {"2": ["foot"]}, opacity: 70})
 })

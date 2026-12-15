@@ -49,8 +49,9 @@ local function checkGuests()
   file:close()
   assert(not problem and (not data or #data <= 16384), "Cannot read workspace guests")
   for line in (data or ""):gmatch("[^\n]+") do
-    local id = assert(line:match("^(%d+)\t%d+\t.+$"), "Invalid guest record")
-    assert(not targets[tonumber(id)], "Workspace is borrowed")
+    local id, origin = line:match("^(%d+)\t(%d+)\t.+$")
+    assert(id and origin, "Invalid guest record")
+    assert(not targets[tonumber(id)] and not targets[tonumber(origin)], "Workspace is borrowed")
   end
 end
 
