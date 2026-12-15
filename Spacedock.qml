@@ -30,14 +30,17 @@ Item {
   // True while at least one real (non-FALLBACK) display is awake.
   readonly property bool displayAwake: {
     var screens = Quickshell.screens
+    var monitors = Hyprland.monitors.values
     for (var i = 0; i < screens.length; i++) {
-      if (screens[i] && screens[i].name !== "FALLBACK") return true
+      if (!screens[i] || screens[i].name === "FALLBACK") continue
+      const m = monitors.find(function(m) { return m && m.name === screens[i].name })
+      const report = m && m.lastIpcObject
+      if (!monitors.length || (report && !report.disabled && report.dpmsStatus !== false)) return true
     }
     return false
   }
   onDisplayAwakeChanged: if (displayAwake) {
     backdropRead.restart()
-    if (root.config.agentStatus && root.hasT3Window) t3Read.restart()
     if (root.config.tailnet) root.refreshTailnet()
   }
   // Looping cues (bounce, pulse, spinners) keep their tempo and only stop.
@@ -49,6 +52,7 @@ Item {
     var m = Hyprland.focusedMonitor
     return m && m.activeWorkspace ? m.activeWorkspace.id : -1
   }
+  onActiveWsChanged: root.pendingAgentAction = null
 
   AppCatalog {
     id: appCatalog
@@ -440,12 +444,15 @@ Item {
   // ---- agents -------------------------------------------------------------
 
   // { session: { state, pids } } as reported by hooks/agent-hook.
-  property var agents: ({})
-  readonly property var agentByWindow: Model.agentWindows(root.agents, root.mappedWindows)
+  property var agents: Object.create(null)
+  // Build one ownership map per window update for hooks, badges and the scanner.
+  readonly property var procOwners: root.displayAwake && (root.config.agentStatus || root.config.agentIcons)
+    ? Model.agentOwners(root.mappedWindows) : ({})
+  readonly property var agentByWindow: root.agentStatusActive ? Model.agentWindows(root.agents, root.procOwners) : ({})
   // Process/herdr scan and T3 Code threads kept separately so T3 Code is
   // purely event-driven on its SQLite WAL and non-T3 process scans back off
   // on idle.
-  property var procScan: ({ procs: {}, herdr: {}, sessions: {} })
+  property var procScan: Model.emptyAgentScan()
   property var t3Scan: null
   property string _lastProcJson: ""
   property string _lastT3Json: ""
@@ -453,9 +460,11 @@ Item {
     procs: root.procScan.procs || {},
     herdr: root.procScan.herdr || {},
     sessions: root.procScan.sessions || {},
+    stale: root.procScan.stale,
     t3: root.t3Scan
   })
-  readonly property var agentInfo: Model.agentInfo(root.agentScan, root.mappedWindows, root.agentByWindow)
+  readonly property var agentInfo: root.displayAwake && (root.config.agentStatus || root.config.agentIcons)
+    ? Model.agentInfo(root.agentScan, root.mappedWindows, root.agentByWindow, root.procOwners) : ({})
 
   // { agent, state, count, rows } of an icon's windows, with what the
   // settings turn off left out.
@@ -485,51 +494,105 @@ Item {
     return agent ? iconSet.appIconSource(["omarchy-agent-" + agent]) : ""
   }
 
-  // A row of an agent's menu: its window, and in herdr its pane.
-  function openAgentRow(row) {
-    root.focusWindow(root.windows.filter(function(w) { return w.address === row.address })[0])
-    if (row.pane) Quickshell.execDetached(["herdr"].concat(row.session === "default" ? [] : ["--session", row.session])
-      .concat(["agent", "focus", row.pane]))
+  // The menu and the periodic scan can both be old. Check the original
+  // window now, then confirm the pane or thread with a fresh, scoped read.
+  property var pendingAgentAction: null
+  function openAgentRow(row, owner, ws) {
+    root.pendingAgentAction = null
+    if (!root.agentStatusActive || !Model.liveAgentOwner(row, owner, ws, root.mappedWindows)) return
+    var t3 = Model.isT3Code(owner.key)
+    if (!t3 && root.procScan.herdr[owner.pid] !== row.session) return
+    var args = t3 ? ["--t3-only", "--thread=" + JSON.stringify(row.id)]
+      : Model.agentScanArgs(root.procOwners, true, false, owner.pid).concat(["--pane=" + row.pane])
+    var focused = root.windows.find(function(w) { return w.focused })
+    root.pendingAgentAction = { row: row, owner: owner, ws: ws, t3: t3, owners: root.procOwners,
+      focus: focused && focused.toplevel }
+    agentAction.submit(root.agentCommand.concat(args))
+  }
+  LatestProcess {
+    id: agentAction
+    stdout: StdioCollector { id: actionData }
+    onDone: function(ok) {
+      var r = root.pendingAgentAction
+      root.pendingAgentAction = null
+      if (!ok || !r || !root.agentStatusActive) return
+      var row = r.row
+      var scan
+      if (r.t3) {
+        scan = { t3: Model.parseT3Threads(actionData.text), procs: {}, herdr: {} }
+      } else {
+        const fresh = Model.parseAgentScan(actionData.text)
+        if (!fresh || root.procScan.herdr[r.owner.pid] !== row.session) return
+        scan = Model.mergeAgentScan(Model.emptyAgentScan(), fresh, r.owners, root.procOwners)
+      }
+      // The display limit applies only to menu construction.
+      var info = Model.agentInfo(scan, root.mappedWindows, {}, root.procOwners, Infinity)
+      var w = Model.liveAgentWindow(row, r.owner, r.ws, root.mappedWindows, info)
+      if (!w) return
+      root.focusWindow(w)
+      if (!r.t3) Quickshell.execDetached(["herdr"].concat(row.session === "default" ? [] : ["--session", row.session])
+        .concat(["agent", "focus", row.pane]))
+    }
   }
 
   readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("scripts/agents.py").toString().replace(/^file:\/\//, ""))
+  readonly property var agentCommand: ["/usr/bin/python3", "-I", "-S", root.agentScript]
   readonly property string t3Dir: (Quickshell.env("T3CODE_HOME") || Quickshell.env("HOME") + "/.t3") + "/userdata"
   readonly property bool hasT3Window: {
     for (var i = 0; i < root.windows.length; i++) if (Model.isT3Code(root.windows[i].key)) return true
     return false
   }
   readonly property string procScanArgs: root.displayAwake
-    ? Model.agentScanArgs(root.mappedWindows, root.config.agentStatus, root.config.agentIcons).join(" ") : ""
+    ? Model.agentScanArgs(root.procOwners, root.config.agentStatus, root.config.agentIcons).join(" ") : ""
+  onProcOwnersChanged: {
+    var valid = Model.mergeAgentScan(root.procScan, null, null, root.procOwners)
+    if (valid === root.procScan) return
+    root.procScan = valid
+    root._lastProcJson = ""
+    if (root.procScanArgs && !procScanSoon.running) procScanSoon.start()
+  }
   onProcScanArgsChanged: {
     root._procIdleStep = 0
-    if (root.procScanArgs) procScanSoon.restart()
-    else {
+    if (root.procScanArgs) {
+      // Throttle PID churn without postponing a scan already scheduled.
+      if (!procScanSoon.running) procScanSoon.start()
+    } else {
       procScanSoon.stop()
+      procScanProc.submit(null)
+      root._procAfter = 0
       root._lastProcJson = ""
-      root.procScan = { procs: {}, herdr: {}, sessions: {} }
+      root.procScan = Model.emptyAgentScan()
     }
   }
 
   // T3 Code: event-driven via inotifywait on statev2.sqlite / -wal; 0% CPU on idle.
-  readonly property bool wantT3: root.displayAwake && root.config.agentStatus && root.hasT3Window
+  readonly property bool agentStatusActive: root.displayAwake && root.config.agentStatus
+  readonly property bool wantT3: root.agentStatusActive && root.hasT3Window
   property bool t3WatchOk: false
   onWantT3Changed: {
-    if (wantT3) t3Read.restart()
-    else if (!root.config.agentStatus || !root.hasT3Window) {
-      root._lastT3Json = ""
-      root.t3Scan = null
+    if (wantT3) t3Read.start()
+    else {
+      t3Read.stop()
+      t3Retry.stop()
+      t3Retry.interval = 2000
+      t3ScanProc.submit(null)
+      if (!root.config.agentStatus || !root.hasT3Window) {
+        root._lastT3Json = ""
+        root.t3Scan = null
+      }
     }
   }
   Process {
     id: t3Watch
     running: root.wantT3
-    command: ["sh", "-c", "[ -d \"$1\" ] || exit 1; exec inotifywait -m -q -e modify,close_write,create,moved_to --format '%f' \"$1\"", "sh", root.t3Dir]
+    // Even a read-only SQLite connection can emit CLOSE_WRITE on the WAL.
+    command: ["sh", "-c", "[ -d \"$1\" ] || exit 1; exec inotifywait -m -q -e modify,create,moved_to --format '%f' \"$1\"", "sh", root.t3Dir]
     onRunningChanged: if (running) t3WatchHealth.restart(); else { t3WatchHealth.stop(); root.t3WatchOk = false }
     onExited: { t3WatchHealth.stop(); root.t3WatchOk = false }
     stdout: SplitParser {
       onRead: function(name) {
         name = String(name || "").trim()
-        if ((name === "statev2.sqlite" || name === "statev2.sqlite-wal") && !t3Read.running) t3Read.start()
+        if (root.wantT3 && (name === "statev2.sqlite" || name === "statev2.sqlite-wal") && !t3Read.running) t3Read.start()
       }
     }
   }
@@ -541,43 +604,51 @@ Item {
   Timer {
     id: t3Read
     interval: 600
-    onTriggered: {
-      if (!root.wantT3) return
-      if (t3ScanProc.running) { restart(); return }
-      t3ScanProc.running = true
-    }
+    onTriggered: root.readT3()
+  }
+  function readT3() {
+    if (root.wantT3) t3ScanProc.submit(root.agentCommand.concat(["--t3-only"]), "threads")
+  }
+  // A locked database or an interrupted query need not generate another
+  // filesystem event. Keep the last good rows and retry even with a watcher.
+  Timer {
+    id: t3Retry
+    interval: 2000
+    onTriggered: { interval = Math.min(30000, interval * 2); root.readT3() }
   }
   // Fallback poll only if inotifywait is unavailable for T3's userdata dir.
   Timer {
     interval: 10000
     repeat: true
     running: root.wantT3 && !root.t3WatchOk
-    onTriggered: if (!t3ScanProc.running) t3ScanProc.running = true
+    onTriggered: if (!t3ScanProc.running && !t3Retry.running) root.readT3()
   }
-  Process {
+  LatestProcess {
     id: t3ScanProc
-    command: ["/usr/bin/python3", "-I", "-S", root.agentScript, "--t3-only"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        if (!root.wantT3) return
-        var txt = String(this.text || "")
-        if (txt === root._lastT3Json) return
-        root._lastT3Json = txt
-        try {
-          var parsed = JSON.parse(txt)
-          root.t3Scan = Array.isArray(parsed) ? parsed : null
-        } catch (e) {}
+    stdout: StdioCollector { id: t3Data }
+    onDone: function(ok) {
+      if (!root.wantT3) return
+      var txt = ok ? t3Data.text : ""
+      var parsed = txt && txt === root._lastT3Json ? root.t3Scan : Model.parseT3Threads(txt)
+      if (!parsed) {
+        if (!t3Retry.running) t3Retry.start()
+        return
       }
+      t3Retry.stop()
+      t3Retry.interval = 2000
+      root._lastT3Json = txt
+      root.t3Scan = parsed
     }
   }
 
   // Scan on changes to window PIDs or settings. Poll for new children in
   // existing terminals, backing off on idle.
   property int _procIdleStep: 0
+  property int _procAfter: 0
   readonly property bool hasHerdrWindow: Object.keys(root.procScan.herdr || {}).length > 0
   readonly property bool herdrBusy: {
     var sessions = root.procScan.sessions || {}
-    for (var s in sessions) {
+    for (const s of Object.keys(sessions)) {
       var list = sessions[s] || []
       for (var i = 0; i < list.length; i++) {
         var st = list[i] && list[i].agent_status
@@ -590,18 +661,20 @@ Item {
     : _procIdleStep === 0 ? 5000 : _procIdleStep === 1 ? 10000 : _procIdleStep === 2 ? 20000 : 30000
 
   function runProcScan() {
-    if (procScanProc.running || !root.procScanArgs) return
-    procScanProc.scanArgs = root.procScanArgs
-    procScanProc.command = ["/usr/bin/python3", "-I", "-S", root.agentScript].concat(root.procScanArgs.split(" "))
-    procScanProc.running = true
+    if (!root.procScanArgs) return
+    if (procScanProc.activeRevision !== -1 || procScanProc.queued) {
+      procScanSoon.restart()
+      return
+    }
+    procScanProc.owners = root.procOwners
+    procScanProc.statusEnabled = root.config.agentStatus
+    procScanProc.iconsEnabled = root.config.agentIcons
+    procScanProc.submit(root.agentCommand.concat(["--after=" + root._procAfter], root.procScanArgs.split(" ")))
   }
   Timer {
     id: procScanSoon
     interval: 250
-    onTriggered: {
-      if (procScanProc.running) { restart(); return }
-      root.runProcScan()
-    }
+    onTriggered: root.runProcScan()
   }
   Timer {
     id: procScanTimer
@@ -610,76 +683,92 @@ Item {
     running: !!root.procScanArgs
     onTriggered: if (!procScanSoon.running) root.runProcScan()
   }
-  Process {
+  LatestProcess {
     id: procScanProc
-    property string scanArgs: ""
-    stdout: StdioCollector {
-      onStreamFinished: {
-        if (procScanProc.scanArgs !== root.procScanArgs) return
-        var txt = String(this.text || "")
-        if (txt === root._lastProcJson) {
-          if (!root.hasHerdrWindow && root._procIdleStep < 3) root._procIdleStep++
-          return
-        }
-        root._procIdleStep = 0
-        root._lastProcJson = txt
-        var scan = Model.parseAgentScan(txt)
-        if (scan) root.procScan = scan
+    property var owners
+    property bool statusEnabled
+    property bool iconsEnabled
+    stdout: StdioCollector { id: procData }
+    onDone: function(ok) {
+      if (!ok || !root.procScanArgs || statusEnabled !== root.config.agentStatus || iconsEnabled !== root.config.agentIcons) return
+      var txt = procData.text
+      if (txt && txt === root._lastProcJson) {
+        if (!root.hasHerdrWindow && root._procIdleStep < 3) root._procIdleStep++
+        return
       }
+      var scan = Model.parseAgentScan(txt)
+      if (!scan) return
+      root._procIdleStep = 0
+      root._procAfter = scan.after
+      root.procScan = Model.mergeAgentScan(root.procScan, scan, owners, root.procOwners)
+      // A repeated failure must still expire the previous snapshot.
+      root._lastProcJson = owners === root.procOwners && !Object.keys(root.procScan.stale).length ? txt : ""
     }
   }
 
   function reportAgent(session, state, pids) {
     var report = Model.parseAgentReport(session, state, pids)
     if (!report) return
-    var next = Object.assign({}, root.agents)
+    var next = Object.assign(Object.create(null), root.agents)
     if (report.state === "end") delete next[report.session]
     else next[report.session] = { state: report.state, pids: report.pids }
-    root.agents = next
+    // A terminal whose PID has not arrived can still be the nearest
+    // owner. Let the refresh resolve it before acknowledging its parent.
+    var focused = report.state === "done" && root.agentStatusActive
+      && !root.windows.some(function(w) { return w.pid === 0 })
+      && root.windows.find(function(w) { return w.focused })
+    root.agents = focused ? Model.acknowledgeAgents(next, root.mappedWindows, focused.address) : next
     // A new terminal's pid shows in Hyprland's data only after a refresh.
-    Hyprland.refreshToplevels()
+    if (root.agentStatusActive) Hyprland.refreshToplevels()
   }
 
   // "done" has been seen once its window is in focus: the badge goes.
   onWindowsChanged: {
     if (root.pinRoutes && root.pinRoutes.size) root.syncPinMoves()
     // Also catch focus or closure when the Wayland model updates first.
-    if (Object.keys(root.attentionState.requests).length) root.refreshAttention()
+    if (root.attentionState.focus || Object.keys(root.attentionState.requests).length) root.refreshAttention()
 
-    var focused = root.windows.filter(function(w) { return w.focused })[0]
-    if (!focused || root.agentByWindow[focused.address] !== "done") return
-    root.agents = Model.acknowledgeAgents(root.agents, root.mappedWindows, focused.address)
+    var focused = root.windows.find(function(w) { return w.focused })
+    if (root.pendingAgentAction && root.pendingAgentAction.focus !== (focused && focused.toplevel))
+      root.pendingAgentAction = null
+    // The old badge map can still reflect a shared or missing PID here.
+    if (!focused || !focused.address || !root.agentStatusActive || !Object.keys(root.agents).length) return
+    var next = Model.acknowledgeAgents(root.agents, root.mappedWindows, focused.address)
+    if (next !== root.agents) root.agents = next
   }
 
   // An agent that died without reporting "end" (a killed terminal) is
   // dropped: its own process is the first pid it reported.
-  Timer {
-    interval: 20000
-    repeat: true
-    running: Object.keys(root.agents).length > 0
-    onTriggered: {
-      if (aliveProc.running) return
-      var pids = []
-      for (var session in root.agents) pids.push(String(root.agents[session].pids[0]))
-      aliveProc.command = ["bash", "-c", 'for p in "$@"; do [ -d "/proc/$p" ] && echo "$p"; done; true', "alive"].concat(pids)
-      aliveProc.running = true
+  onAgentStatusActiveChanged: {
+    if (!root.agentStatusActive) {
+      aliveProc.submit(null)
+      agentAction.submit(null)
+      root.pendingAgentAction = null
+    } else if (Object.keys(root.agents).length) {
+      Hyprland.refreshToplevels()
+      root.checkAgents()
     }
   }
+  function checkAgents() {
+    if (!root.agentStatusActive) return
+    aliveProc.checked = root.agents
+    var pids = Object.keys(root.agents).map(function(s) { return String(root.agents[s].pids[0]) })
+    aliveProc.submit(["bash", "-c", 'for p in "$@"; do [ -d "/proc/$p" ] && echo "$p"; done; true', "alive"].concat(pids))
+  }
+  Timer {
+    id: aliveTimer
+    interval: 20000
+    repeat: true
+    running: root.agentStatusActive && Object.keys(root.agents).length > 0
+    onTriggered: if (!aliveProc.running) root.checkAgents()
+  }
 
-  Process {
+  LatestProcess {
     id: aliveProc
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var alive = {}
-        String(this.text || "").split("\n").forEach(function(p) { if (p) alive[p] = true })
-        var next = {}
-        var changed = false
-        for (var session in root.agents) {
-          if (alive[String(root.agents[session].pids[0])]) next[session] = root.agents[session]
-          else changed = true
-        }
-        if (changed) root.agents = next
-      }
+    property var checked
+    stdout: StdioCollector { id: aliveData }
+    onDone: function(ok) {
+      if (ok && root.agentStatusActive) root.agents = Model.pruneAgentReports(root.agents, checked, aliveData.text)
     }
   }
 
@@ -687,6 +776,7 @@ Item {
 
   function goTo(ws) {
     if (!Model.canVisit(ws)) return false
+    root.pendingAgentAction = null
     if (Number(ws) !== root.activeWs) Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + Number(ws) + "\" })")
     return true
   }
@@ -694,6 +784,7 @@ Item {
   function launch(key) {
     var e = root.entry(key)
     if (!e) return
+    root.pendingAgentAction = null
     // Both sources supply the no-file argv. Pass it straight to the TUI
     // launcher, even when AppLibrary still has the old command.
     if (e.runInTerminal && e.command.length) {
@@ -709,6 +800,7 @@ Item {
 
   function focusWindow(w) {
     if (!w) return
+    root.pendingAgentAction = null
     if (!/^0x[0-9a-f]+$/i.test(w.address)) { w.toplevel.activate(); return }
     Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + w.address + "\" })")
   }
@@ -830,13 +922,23 @@ Item {
     omarchyPath: root.omarchyPath
   }
 
-  // Docks by screen name, for drops from the app grid.
+  // Docks by screen name, for monitor refreshes and drops from the grid.
   property var dockWindows: ({})
   function registerDock(w, name, on) {
     var next = Object.assign({}, root.dockWindows)
     if (on) next[name] = w
     else if (next[name] === w) delete next[name]
     root.dockWindows = next
+  }
+
+  // DPMS changes need not produce a socket event. A sleeping display must
+  // still be able to wake after its preview (and preview timer) closed.
+  Timer {
+    id: monitorRefresh
+    interval: 1000
+    repeat: true
+    running: Object.values(root.dockWindows).some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
+    onTriggered: Hyprland.refreshMonitors()
   }
 
   // An app dragged out of the grid (screen-local point): the dock on that
@@ -991,11 +1093,6 @@ Item {
     var m = String(mode || "")
     var color = Model.layoutColor(m, root.themeColors, root.backdrop) || root.css(fallbackColor)
     return root._cachedSvg("l|" + m + "|" + color, function() { return Model.layoutMark(m, color) })
-  }
-
-  function agentSpinnerSource(color) {
-    var c = root.css(color)
-    return root._cachedSvg("s|" + c, function() { return Model.agentSpinnerSvg(c) })
   }
 
   // { key: true } of the thumbnails that are ready, gathered in batches so

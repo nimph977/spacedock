@@ -86,6 +86,59 @@ class Scanner(unittest.TestCase):
         self.assertEqual(self.output("10", "20", "--skip", "30")["procs"], {"20": "codex"})
         self.assertFalse(any("/30/" in c.args[0] for c in self.read.call_args_list))
 
+    def test_complete_versioned_agent_names_and_subtree_dependencies(self):
+        self.proc(10, "ghostty", [11, 12, 13, 14])
+        self.proc(11, "cursor-agent-1.", argv=["/bin/cursor-agent"])
+        self.proc(12, "cursor-1.0", argv=["/bin/cursor-agent"])
+        self.proc(13, "cursor-agentx-1", argv=["/bin/cursor-agent"])
+        result = self.output("10", "--skip", "14")
+        self.assertEqual(result["procs"], {"10": "cursor-agent"})
+        self.assertEqual(result["trees"]["10"], {"children": [11, 12, 13], "boundaries": [14]})
+        self.assertEqual([Path(c.args[0]).parent.name for c in self.read.call_args_list
+                          if c.args[0].endswith("cmdline")], ["11"])
+
+    def test_unrelated_windows_do_not_consume_the_host_limit(self):
+        browsers = list(range(10, 10 + agents.MAX_WINDOWS))
+        for pid in browsers:
+            self.proc(pid, "firefox")
+        self.proc(1000, "kitty", [1001])
+        self.proc(1001, "claude")
+        result = self.output(*map(str, browsers), "1000")
+        self.assertEqual(result["procs"], {"1000": "claude"})
+        self.assertEqual(result["deferred"], [])
+
+    def test_both_limits_rotate_even_with_duplicate_clients_and_pid_churn(self):
+        hosts = [10 * (i + 1) for i in range(25)]
+        for pid in hosts:
+            self.proc(pid, "foot", [pid + 1, pid + 2])
+            self.proc(pid + 1, "herdr", argv=["herdr", "--session", str(pid % 180)])
+            self.proc(pid + 2, "codex")
+        self.snapshot.return_value = b'{"result":{"snapshot":{"agents":[]}}}'
+        after = 0
+        windows, sessions = set(), set()
+        with patch.object(agents, "MAX_WINDOWS", 19):
+            for i in range(3):
+                result = self.output(*map(str, hosts), str(1000 + i), f"--after={after}")
+                self.assertEqual(len(result["deferred"]), 6)
+                self.assertEqual(len(result["procs"]), 19)
+                self.assertEqual(len(result["sessions"]), min(16, len(set(result["herdr"].values()))))
+                windows.update(result["procs"])
+                sessions.update(result["sessions"])
+                after = result["after"]
+        self.assertEqual(windows, set(map(str, hosts)))
+        self.assertEqual(sessions, {str(pid % 180) for pid in hosts})
+
+    def test_rotation_when_only_the_window_limit_is_reached(self):
+        for pid in (10, 20, 30):
+            self.proc(pid, "foot", [pid + 1])
+            self.proc(pid + 1, "pi")
+        with patch.object(agents, "MAX_WINDOWS", 2):
+            first = self.output("10", "20", "30")
+            second = self.output("10", "20", "30", "--after=" + str(first["after"]))
+        self.assertEqual(first["deferred"], [30])
+        self.assertEqual(second["deferred"], [20])
+        self.assertIn("30", second["procs"])
+
     def test_agent_tools_are_skipped_but_sibling_sessions_are_visible(self):
         self.proc(10, "ghostty", [11, 12])
         self.proc(11, "codex", [13])
@@ -135,9 +188,118 @@ class Scanner(unittest.TestCase):
             for status in ("working", "blocked"):
                 start = now
                 result = self.output("10", "20", "30")
-                self.assertEqual(result["sessions"]["slow"], [])
+                self.assertNotIn("slow", result["sessions"])
                 self.assertEqual(result["sessions"]["fast"][0]["agent_status"], status)
-        self.assertEqual(self.snapshot.call_count, 4)
+                self.assertLessEqual(now, start + 2)
+        self.assertEqual(self.snapshot.call_count, 6)
+        # A short timeout queues a long turn. Failure on that turn must be
+        # reported as a failure, without starving the other client.
+        self.assertEqual(result["deferredSessions"], ["slow"])
+        start = now
+        with patch.object(agents.time, "monotonic", lambda: now):
+            retry = self.output("10", "20", "30", "--after=" + str(result["after"]))
+        self.assertEqual(retry["deferredSessions"], [])
+        self.assertEqual(list(retry["sessions"]), ["fast"])
+
+    def test_slow_sessions_use_the_surplus_and_the_seventeenth_gets_a_turn(self):
+        pids = list(range(10, 180, 10))
+        for pid in pids:
+            self.proc(pid, "kitty", [pid + 1])
+            self.proc(pid + 1, "herdr", argv=["herdr", "--session", str(pid)])
+        now = 100
+
+        def capture(cmd, deadline):
+            nonlocal now
+            elapsed = 0.22 if cmd[2] in ("10", "20") else 0.01
+            if now + elapsed > deadline:
+                now = deadline
+                return None
+            now += elapsed
+            return b'{"result":{"snapshot":{"agents":[{"agent":"pi","agent_status":"blocked"}]}}}'
+
+        self.snapshot.side_effect = capture
+        with patch.object(agents.time, "monotonic", lambda: now):
+            first = self.output(*map(str, pids))
+            self.assertEqual(first["sessions"]["10"][0]["agent_status"], "blocked")
+            self.assertEqual(first["sessions"]["20"][0]["agent_status"], "blocked")
+            self.assertNotIn("170", first["sessions"])
+            self.assertEqual(first["deferredSessions"], ["170"])
+            self.assertEqual(self.snapshot.call_count, 17)
+            self.assertLessEqual(now, 102)
+            second = self.output(*map(str, pids), "--after=" + str(first["after"]))
+        self.assertIn("170", second["sessions"])
+        self.assertEqual(len(second["sessions"]), 16)
+
+    def test_a_full_queue_of_slow_servers_still_makes_progress(self):
+        pids = list(range(10, 170, 10))
+        for pid in pids:
+            self.proc(pid, "kitty", [pid + 1])
+            self.proc(pid + 1, "herdr", argv=["herdr", "--session", str(pid)])
+        now = 100
+
+        def capture(cmd, deadline):
+            nonlocal now
+            if now + 0.22 > deadline:
+                now = deadline
+                return None
+            now += 0.22
+            return b'{"result":{"snapshot":{"agents":[]}}}'
+
+        self.snapshot.side_effect = capture
+        after = 0
+        seen = set()
+        with patch.object(agents.time, "monotonic", lambda: now):
+            for _ in pids:
+                start = now
+                result = self.output(*map(str, pids), "--after=" + str(after))
+                self.assertLessEqual(now, start + 2)
+                seen.update(result["sessions"])
+                after = result["after"]
+        self.assertEqual(seen, set(map(str, pids)))
+
+    def test_long_turn_recovers_a_session_that_cannot_finish_in_two_short_slices(self):
+        costs = dict(zip("ABCDEFGH", (0.45, 0.03, 0.03, 0.03, 0.03, 0.03, 0.76, 0.12)))
+        pids = list(range(10, 90, 10))
+        for pid, name in zip(pids, costs):
+            self.proc(pid, "kitty", [pid + 1])
+            self.proc(pid + 1, "herdr", argv=["herdr", "--session", name])
+        now = 0
+
+        def capture(cmd, deadline):
+            nonlocal now
+            self.assertLessEqual(deadline, start + 2)
+            end = now + costs[cmd[2]]
+            now = min(deadline, end)
+            if end <= deadline:
+                return b'{"result":{"snapshot":{"agents":[]}}}'
+
+        self.snapshot.side_effect = capture
+        after = 0
+        with patch.object(agents.time, "monotonic", lambda: now):
+            for _ in range(4):
+                seen = set()
+                for _ in pids:
+                    start = now
+                    result = self.output(*map(str, pids), "--after=" + str(after))
+                    seen.update(result["sessions"])
+                    after = result["after"]
+                self.assertEqual(seen, set(costs))
+
+    def test_menu_target_survives_ranking_changes_but_not_removal(self):
+        self.proc(10, "foot", [11])
+        self.proc(11, "herdr", argv=["herdr"])
+        rows = [{"agent": "pi", "pane_id": f"w1:p{i}"} for i in range(9)]
+
+        def panes(*args):
+            self.snapshot.return_value = json.dumps({"result": {"snapshot": {"agents": rows}}})
+            return [r["pane_id"] for r in self.output("--status-only", "10", *args)["sessions"]["default"]]
+
+        self.assertEqual(panes()[7], "w1:p7")
+        rows[8]["agent_status"] = "blocked"
+        self.assertNotIn("w1:p7", panes())
+        self.assertEqual(panes("--pane=w1:p7"), ["w1:p7"])
+        rows.pop(7)
+        self.assertEqual(panes("--pane=w1:p7"), [])
 
     def test_herdr_client_and_bounded_menu(self):
         for pid in (10, 20):
@@ -145,18 +307,19 @@ class Scanner(unittest.TestCase):
             self.proc(pid + 1, "herdr", argv=["/bin/herdr", "--session", "work"])
         rows = [{"agent": "cursor", "agent_status": "idle", "cwd": "/private/site", "pane_id": "w1:p1"},
                 {"agent": "pi", "terminal_title_stripped": "a" * 10000, "pane_id": "--bad"}] * 5
-        rows.append({"agent": "claude", "agent_status": "blocked", "cwd": "/private/hidden"})
+        rows.append({"agent": "claude", "agent_status": "blocked", "cwd": "/private/hidden", "pane_id": "w2:p9"})
         self.snapshot.return_value = json.dumps({"result": {"snapshot": {"agents": rows}}}).encode()
         result = self.output("10", "20")
         self.assertEqual(result["herdr"], {"10": "work", "20": "work"})
         self.snapshot.assert_called_once()
         self.assertEqual(self.snapshot.call_args.args[0], ["herdr", "--session", "work", "api", "snapshot"])
         menu = result["sessions"]["work"]
-        self.assertEqual(menu[0]["title"], "site")
-        self.assertEqual(menu[0]["pane_id"], "w1:p1")
-        self.assertEqual(menu[1]["pane_id"], "")
-        self.assertEqual(len(menu[1]["title"]), 128)
-        self.assertEqual(menu[-1], {"agent": "claude", "agent_status": "blocked"})
+        self.assertEqual(len(menu), 8)
+        self.assertEqual(menu[0], {"agent": "claude", "agent_status": "blocked", "title": "hidden", "pane_id": "w2:p9"})
+        self.assertEqual(menu[1]["title"], "site")
+        self.assertEqual(menu[1]["pane_id"], "w1:p1")
+        self.assertEqual(menu[2]["pane_id"], "")
+        self.assertEqual(len(menu[2]["title"]), 128)
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("title", self.output("--icons-only", "10")["sessions"]["work"][0])
         for arg in ("--machine=remote", "--remote", "--session=../bad", "server", "api", "agent",
@@ -215,6 +378,27 @@ class Scanner(unittest.TestCase):
         self.read.assert_not_called()
         self.snapshot.assert_not_called()
 
+    def test_t3_target_uses_the_thread_id_even_beyond_the_query_limit(self):
+        db, _ = self.t3_database()
+        db.commit()
+        self.assertEqual(self.output("--t3-only")[7]["id"], 12)
+        db.execute("INSERT INTO orchestration_v2_projection_runs VALUES (1, 0, 'waiting', NULL, 1)")
+        db.commit()
+        self.assertEqual(self.output("--t3-only")[8]["id"], 12)
+        self.assertEqual(self.output("--t3-only", "--thread=12"), [{"id": 12}])
+        db.execute("UPDATE orchestration_v2_projection_threads SET updated_at='0' WHERE thread_id=12")
+        db.commit()
+        self.assertNotIn(12, [r["id"] for r in self.output("--t3-only")])
+        self.assertEqual(self.output("--t3-only", "--thread=12"), [{"id": 12}])
+        db.execute("UPDATE orchestration_v2_projection_threads SET deleted_at=1 WHERE thread_id=12")
+        db.execute("UPDATE orchestration_v2_projection_threads SET thread_id='th-2' WHERE thread_id=2")
+        db.commit()
+        self.assertEqual(self.output("--t3-only", '--thread="th-2"'), [{"id": "th-2"}])
+        for target in (12, 40, 41, "missing", "' OR 1=1 --"):
+            self.assertEqual(self.output("--t3-only", "--thread=" + json.dumps(target)), [])
+        self.read.assert_not_called()
+        self.snapshot.assert_not_called()
+
     def test_t3_badge_includes_threads_outside_the_recent_menu(self):
         db, _ = self.t3_database()
         db.executemany("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'running', NULL, 1)",
@@ -244,6 +428,30 @@ class Scanner(unittest.TestCase):
                       SET payload_json = '{"lastVisitedAt":"2021"}' WHERE thread_id = 0""")
         db.commit()
         self.assertEqual(self.output("--t3-only")[0]["strongest"], 0)
+
+    def test_t3_decisions_precede_newer_errors_even_without_indexes(self):
+        db, _ = self.t3_database()
+        db.executemany("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'extra', '{}', '1', NULL, NULL)",
+                       [(i,) for i in range(100, 3400)])
+        db.executemany("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, 'closed', 'approval')",
+                       [(i,) for i in range(27000)])
+        db.executemany("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'failed', '2027', 1)",
+                       [(i, i) for i in range(2, 20)])
+        db.execute("INSERT INTO orchestration_v2_projection_runs VALUES (1, 1, 'waiting', NULL, 1)")
+        db.execute("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (0, 'pending', 'approval')")
+        db.commit()
+        rows = self.output("--t3-only")
+        self.assertEqual([r["id"] for r in rows[:2]], [1, 0])
+        self.assertTrue(all(r["run"] == "failed" for r in rows[2:]))
+        self.assertEqual(rows[0]["strongest"], 3)
+
+    def test_t3_distinguishes_sql_errors_from_empty_results(self):
+        db, _ = self.t3_database()
+        db.execute("DELETE FROM orchestration_v2_projection_threads")
+        db.commit()
+        self.assertEqual(self.output("--t3-only"), [])
+        db.execute("DROP TABLE orchestration_v2_projection_runs")
+        self.assertIsNone(self.output("--t3-only"))
 
 
 class SnapshotLimit(unittest.TestCase):

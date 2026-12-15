@@ -31,9 +31,12 @@ PanelWindow {
     return false
   }
 
-  // Only this output's scratchpad covers its dock, including the input
-  // strip and any popup that would otherwise keep a focus grab.
-  readonly property bool obscured: fullscreen || Model.scratchpadOpen(monitor)
+  // An incomplete monitor report is common at startup. Wait for explicit
+  // DPMS off or disablement before dismissing this output's popups.
+  readonly property bool outputOff: monitor?.lastIpcObject?.dpmsStatus === false
+    || monitor?.lastIpcObject?.disabled === true
+  // Also hide the input strip and release any popup's focus grab.
+  readonly property bool obscured: outputOff || fullscreen || Model.scratchpadOpen(monitor)
   onObscuredChanged: if (obscured) {
     revealTimer.stop()
     window.hovered = null
@@ -728,7 +731,10 @@ PanelWindow {
     var rows = d.agentSummary(item.windows).rows
     if (rows.length) {
       out.push({ header: d.t(rows[0].pane !== undefined ? "menu.agents" : "menu.threads") })
-      rows.forEach(function(r) { out.push({ text: r.text, state: r.state, run: function() { d.openAgentRow(r) } }) })
+      rows.forEach(function(r) {
+        var owner = item.windows.find(function(w) { return w.address === r.address })
+        out.push({ text: r.text, state: r.state, run: function() { d.openAgentRow(r, owner, ws) } })
+      })
       out.push({ header: "" })
     }
     if (Model.isSpaceId(ws) && pinned !== String(ws))

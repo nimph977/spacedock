@@ -137,10 +137,11 @@ test("agents land on the nearest window up their process tree", () => {
     s3: { state: "done", pids: [90, 10] },
     s4: { state: "working", pids: [99] }
   }
-  const byWindow = M.agentWindows(agents, windows)
+  const byWindow = M.agentWindows(agents, M.agentOwners(windows))
   assert.deepEqual(byWindow, { term: "waiting", outer: "done" })
-  assert.equal(M.agentStateOf([{ address: "outer" }, { address: "term" }], byWindow), "waiting")
-  assert.equal(M.agentStateOf([], byWindow), "")
+  const info = M.agentInfo(null, windows, byWindow)
+  assert.equal(M.agentSummary(windows, info).state, "waiting")
+  assert.equal(M.agentSummary([], info).state, "")
 })
 
 test("shared window PIDs never guess a process, herdr pane or hook owner", () => {
@@ -157,13 +158,15 @@ test("shared window PIDs never guess a process, herdr pane or hook owner", () =>
     sessions: { default: [{ agent: "codex", agent_status: "blocked", pane_id: "w1:p1" }] }
   }))
   for (const list of [windows, windows.toReversed()]) {
-    assert.deepEqual(M.agentScanArgs(list, true, true), ["10", "30", "--skip", "20"])
-    assert.deepEqual(M.agentWindows(agents, list), { inner: "done", outer: "done" })
+    assert.deepEqual(M.agentScanArgs(M.agentOwners(list), true, true), ["10", "30", "--skip", "20"])
+    assert.deepEqual(M.agentWindows(agents, M.agentOwners(list)), { inner: "done", outer: "done" })
     assert.deepEqual(M.agentInfo(scan, list, {}), {})
     assert.equal(M.acknowledgeAgents(agents, list, "a"), agents)
-    assert.deepEqual(M.acknowledgeAgents(agents, list, "outer"), { shared, nested })
+    const remaining = M.acknowledgeAgents(agents, list, "outer")
+    assert.equal(Object.getPrototypeOf(remaining), null)
+    assert.deepEqual({ ...remaining }, { shared, nested })
   }
-  assert.deepEqual(M.agentWindows({ shared }, [outer, b]), { b: "done" })
+  assert.deepEqual(M.agentWindows({ shared }, M.agentOwners([outer, b])), { b: "done" })
   assert.equal(M.agentInfo(scan, [outer, b], {}).b.rows[0].address, "b")
 })
 
@@ -187,8 +190,8 @@ test("a scratchpad window still blocks ambiguous scans, hooks and stale menu row
       a.wayland.activated = !a.wayland.activated
       const windows = mapped({ windowKey: id => id }, { toplevels: { values } })
       assert.equal(visible({ mappedWindows: windows }).length, ws > 0 ? 3 : 2)
-      assert.deepEqual(M.agentScanArgs(windows, true, true), ["30", "--skip", "20"])
-      assert.deepEqual(M.agentWindows(agents, windows), {})
+      assert.deepEqual(M.agentScanArgs(M.agentOwners(windows), true, true), ["30", "--skip", "20"])
+      assert.deepEqual(M.agentWindows(agents, M.agentOwners(windows)), {})
       assert.deepEqual(M.agentInfo(scan, windows, {}), {})
       assert.equal(M.acknowledgeAgents(agents, windows, "0xa"), agents)
     }
@@ -199,10 +202,10 @@ test("agent scans respect settings and leave T3 Code to its own threads", () => 
   const t = { address: "t", pid: 31, key: "com.t3tools.T3Code" }
   const u = { address: "u", pid: 31, key: "t3code" }
   const a = { address: "a", pid: 20 }
-  assert.deepEqual(M.agentScanArgs([t, u], true, true), [])
-  assert.deepEqual(M.agentScanArgs([a, t], false, false), [])
-  assert.deepEqual(M.agentScanArgs([a, t], true, false), ["--status-only", "20", "--skip", "31"])
-  assert.deepEqual(M.agentScanArgs([t, a], false, true), ["--icons-only", "20", "--skip", "31"])
+  assert.deepEqual(M.agentScanArgs(M.agentOwners([t, u]), true, true), [])
+  assert.deepEqual(M.agentScanArgs(M.agentOwners([a, t]), false, false), [])
+  assert.deepEqual(M.agentScanArgs(M.agentOwners([a, t]), true, false), ["--status-only", "20", "--skip", "31"])
+  assert.deepEqual(M.agentScanArgs(M.agentOwners([t, a]), false, true), ["--icons-only", "20", "--skip", "31"])
   const scan = { procs: { 31: "codex" }, herdr: { 31: "other" },
     sessions: { other: [{ agent: "claude", agent_status: "blocked" }] },
     t3: [{ title: "Work", run: "running" }] }
@@ -219,8 +222,8 @@ test("only known T3 Code ids receive thread data, including totals outside the m
   for (const id of ["T3Code", "com.t3tools.T3Code", "t3code.desktop"]) assert.ok(M.isT3Code(id))
   for (const id of [web.key, "not-t3code", "t3code.dev", "com.t3tools.T3Code.other"])
     assert.equal(M.isT3Code(id), false)
-  assert.deepEqual(M.agentScanArgs(windows, true, true), ["32", "--skip", "31"])
-  assert.deepEqual(M.agentWindows({ hook: { state: "working", pids: [31, 32] } }, windows), {})
+  assert.deepEqual(M.agentScanArgs(M.agentOwners(windows), true, true), ["32", "--skip", "31"])
+  assert.deepEqual(M.agentWindows({ hook: { state: "working", pids: [31, 32] } }, M.agentOwners(windows)), {})
   const t3 = Array.from({ length: 12 }, (_, i) => ({ title: "Work " + i, run: "running" }))
   t3[0].strongest = 3
   t3[0].workingCount = 15
@@ -245,7 +248,7 @@ test("grouped terminals open the herdr menu belonging to the strongest badge", (
     const result = M.agentSummary(list, info)
     assert.equal(result.agent, "pi")
     assert.equal(result.state, "waiting")
-    assert.deepEqual(result.rows, [{ text: "pi", state: "waiting", session: "two", pane: "w2:p1", address: "b" }])
+    assert.deepEqual(result.rows, [{ agent: "pi", text: "pi", state: "waiting", session: "two", pane: "w2:p1", address: "b" }])
   }
 })
 
@@ -266,6 +269,15 @@ test("t3ThreadState follows T3's awareness", () => {
   assert.equal(t({ run: "failed" }), "waiting")
   assert.equal(t({ run: "interrupted" }), "")
   assert.equal(t({ run: null, completedAt: null }), "")
+})
+
+test("pending T3 decisions outrank unread failures at the eight-row menu limit", () => {
+  const app = { address: "t", pid: 31, key: "t3code" }
+  const t3 = Array.from({ length: 10 }, (_, id) => ({ id, run: "failed", completedAt: "2026" }))
+  t3.push({ id: 10, pending: 1 }, { id: 11, run: "waiting" })
+  const info = M.agentInfo({ t3 }, [app], {}).t
+  assert.equal(info.state, "waiting")
+  assert.deepEqual(info.rows.map(row => row.id), [10, 11, 0, 1, 2, 3, 4, 5])
 })
 
 test("agentInfo joins hooks, processes, herdr and T3 Code per window", () => {
@@ -309,6 +321,99 @@ test("parseAgentReport validates what the hook sends", () => {
   assert.equal(M.parseAgentReport("a b", "working", "5"), null)
   assert.equal(M.parseAgentReport("abc", "dance", "5"), null)
   assert.equal(M.parseAgentReport("abc", "done", ""), null)
+})
+
+test("late hook checks remove only their own unchanged reports, including special keys", () => {
+  const checked = Object.create(null)
+  checked.__proto__ = { state: "working", pids: [81, 10] }
+  checked.constructor = { state: "working", pids: [83, 10] }
+  checked.gone = { state: "waiting", pids: [84, 20] }
+  checked.alive = { state: "done", pids: [85, 30] }
+  const current = Object.assign(Object.create(null), checked)
+  current.new = { state: "working", pids: [82, 10] }
+  current.constructor = { ...checked.constructor }
+  current.__proto__ = { state: "waiting", pids: [86, 10] }
+  const kept = M.pruneAgentReports(current, checked, "85\n")
+  assert.equal(Object.getPrototypeOf(kept), null)
+  assert.deepEqual(Object.keys(kept).sort(), ["__proto__", "alive", "constructor", "new"])
+  const windows = [{ pid: 10, address: "outer" }, { pid: 30, address: "other" }]
+  assert.deepEqual(M.agentWindows(kept, M.agentOwners(windows)), { outer: "waiting", other: "done" })
+  assert.equal(M.acknowledgeAgents(kept, windows, "other").__proto__, current.__proto__)
+  assert.deepEqual(M.agentWindows(Object.create({ inherited: checked.alive }), M.agentOwners(windows)), {})
+})
+
+test("unrelated PID churn preserves valid results but nested boundaries and owner changes invalidate them", () => {
+  const a = { address: "a", pid: 10, key: "kitty", ws: 1, toplevel: {} }
+  const b = { address: "b", pid: 20, key: "foot", ws: 2, toplevel: {} }
+  const hidden = { pid: 30 }
+  const before = M.agentOwners([a, b, hidden, { pid: 40 }])
+  const scan = M.parseAgentScan(JSON.stringify({
+    procs: { 10: "pi", 20: "claude" },
+    trees: { 10: { children: [11, 12], boundaries: [30] }, 20: { children: [21], boundaries: [] } }
+  }))
+  const current = M.agentOwners([{ ...a, ws: 2 }, b, hidden, { pid: 50 }])
+  const saved = M.mergeAgentScan(M.emptyAgentScan(), scan, before, current)
+  assert.deepEqual(saved.procs, scan.procs)
+  assert.equal(M.mergeAgentScan(saved, null, null, current), saved)
+  for (const windows of [
+    [a, b], [a, b, hidden, { pid: 12 }], [a, b, hidden, { pid: 10 }], [b, hidden],
+    [{ ...a, toplevel: {} }, b, hidden], [{ ...a, address: "z" }, b, hidden],
+    [{ ...a, key: "other" }, b, hidden], [{ ...a, pid: 60 }, b, hidden]
+  ]) {
+    const changed = M.agentOwners(windows)
+    assert.deepEqual(M.mergeAgentScan(M.emptyAgentScan(), scan, before, changed).procs, { 20: "claude" })
+    assert.deepEqual(M.mergeAgentScan(saved, null, null, changed).procs, { 20: "claude" })
+  }
+})
+
+test("rotating windows and sessions retain only live data and distinguish an empty response", () => {
+  const w = { address: "a", pid: 10, key: "foot", ws: 1, toplevel: {} }
+  const owners = M.agentOwners([w])
+  const panes = Array.from({ length: 8 }, (_, i) => ({ agent: "pi", pane_id: "p" + i }))
+  panes.push({ agent: "cursor", agent_status: "blocked", pane_id: "p8" })
+  const scan = (sessions, name = "__proto__") => M.parseAgentScan(JSON.stringify({
+    herdr: { 10: name }, sessions, trees: { 10: { children: [11], boundaries: [] } }
+  }))
+  const full = scan({ ["__proto__"]: panes })
+  const saved = M.mergeAgentScan(M.emptyAgentScan(), full, owners, owners)
+  const skipped = M.mergeAgentScan(saved, M.parseAgentScan('{"deferred":[10]}'), owners, owners)
+  const timedOut = M.mergeAgentScan(skipped, scan({}), owners, owners)
+  for (const value of [saved, skipped, timedOut]) {
+    assert.equal(Object.getPrototypeOf(value.sessions), null)
+    const entry = M.agentInfo(value, [w], {}).a
+    assert.equal(entry.rows.length, 8)
+    assert.equal(entry.rows[0].pane, "p8")
+    assert.equal(entry.rows[0].session, "__proto__")
+    assert.equal(entry.agent, "cursor-agent")
+  }
+  for (const fresh of [scan({ ["__proto__"]: [] }), scan({}, "other"), M.parseAgentScan("{}")]) {
+    const next = M.mergeAgentScan(saved, fresh, owners, owners)
+    assert.deepEqual(M.agentInfo(next, [w], {}), {})
+  }
+})
+
+test("agent actions stay with their handle, owner PID, app, workspace and row", () => {
+  const w = { address: "a", pid: 10, key: "kitty", ws: 1, toplevel: {} }
+  const pane = { session: "default", pane: "w1:p1", agent: "pi", address: "a" }
+  const app = { ...w, key: "T3Code" }
+  const thread = { id: "thread", address: "a" }
+  const info = row => ({ a: { rows: [row] } })
+  for (const [owner, row] of [[w, pane], [app, thread]]) {
+    const moved = { ...owner, ws: 2 }
+    assert.equal(M.liveAgentWindow(row, owner, 1, [moved], info(row)), null)
+    assert.equal(M.liveAgentWindow(row, owner, -1, [moved], info(row)), moved)
+    for (const patch of [{ toplevel: {} }, { address: "new" }, { pid: 20 }, { key: "other" }]) {
+      assert.equal(M.liveAgentWindow(row, owner, 1, [{ ...owner, ...patch }], info(row)), null)
+    }
+    assert.equal(M.liveAgentWindow(row, owner, 1, [], info(row)), null)
+    assert.equal(M.liveAgentWindow(row, owner, 1, [owner], {}), null)
+    assert.equal(M.liveAgentWindow(row, owner, 1, [owner], info({ ...row, state: "done" })), owner)
+  }
+  assert.equal(M.liveAgentWindow(pane, w, 1, [w, { pid: 10 }], info(pane)), null)
+  for (const patch of [{ session: "else" }, { pane: "w2:p1" }, { agent: "codex" }]) {
+    assert.equal(M.liveAgentWindow(pane, w, 1, [w], info({ ...pane, ...patch })), null)
+  }
+  assert.equal(M.liveAgentWindow(thread, app, 1, [app], info({ ...thread, id: "other" })), null)
 })
 
 test("normalizeConfig clamps appearance and falls back on unknown choices", () => {

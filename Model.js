@@ -866,14 +866,13 @@ function isT3Code(key) {
   return /^(?:com\.t3tools\.)?t3code(?:\.desktop)?$/i.test(key)
 }
 
-// A PID identifies a process, not necessarily a single window. An empty
-// address is a boundary: neither attribute its children nor try an ancestor.
+// A PID identifies a process, not necessarily a single window. A null
+// owner is a boundary: neither attribute its children nor try an ancestor.
 function agentOwners(windows) {
-  var byPid = {}
+  var byPid = Object.create(null)
   windows.forEach(function(w) {
     if (!(w.pid > 1)) return
-    var shared = w.pid in byPid && byPid[w.pid] !== w.address
-    byPid[w.pid] = shared || isT3Code(w.key) ? "" : w.address || ""
+    byPid[w.pid] = w.pid in byPid || !w.address || isT3Code(w.key) ? null : w
   })
   return byPid
 }
@@ -881,16 +880,15 @@ function agentOwners(windows) {
 function reportedWindow(agent, byPid) {
   for (var i = 0; i < agent.pids.length; i++) {
     var pid = agent.pids[i]
-    if (pid in byPid) return byPid[pid]
+    if (pid in byPid) return byPid[pid] ? byPid[pid].address : ""
   }
   return ""
 }
 
 // { address: state } for windows with an agent in them.
-function agentWindows(agents, windows) {
-  var byPid = agentOwners(windows)
+function agentWindows(agents, byPid) {
   var out = {}
-  for (var session in agents) {
+  for (var session of Object.keys(agents)) {
     var agent = agents[session]
     var address = reportedWindow(agent, byPid)
     if (address) out[address] = strongerAgentState(out[address] || "", agent.state)
@@ -902,20 +900,27 @@ function agentWindows(agents, windows) {
 function acknowledgeAgents(agents, windows, address) {
   var byPid = agentOwners(windows)
   var next = agents
-  for (var session in agents) {
+  for (var session of Object.keys(agents)) {
     var agent = agents[session]
     if (agent.state !== "done" || reportedWindow(agent, byPid) !== address) continue
-    if (next === agents) next = Object.assign({}, agents)
+    if (next === agents) next = Object.assign(Object.create(null), agents)
     delete next[session]
   }
   return next
 }
 
-// The strongest state among some windows ("" for none).
-function agentStateOf(windows, byWindow) {
-  var state = ""
-  windows.forEach(function(w) { state = strongerAgentState(state, byWindow[w.address] || "") })
-  return state
+// Reports are immutable. Replacing one, even for the same PID and state,
+// gives it a new identity that an earlier liveness check cannot dismiss.
+function pruneAgentReports(agents, checked, text) {
+  var alive = new Set(String(text).trim().split(/\s+/).map(Number))
+  var next = agents
+  for (var session of Object.keys(checked)) {
+    var report = checked[session]
+    if (agents[session] !== report || alive.has(report.pids[0])) continue
+    if (next === agents) next = Object.assign(Object.create(null), agents)
+    delete next[session]
+  }
+  return next
 }
 
 // An agent report from the command line: null when it does not parse.
@@ -931,12 +936,11 @@ function parseAgentReport(session, state, pids) {
 
 // A stable signature avoids scanning again on focus and workspace changes.
 // Other window roots, including T3 Code, stop the scanner at nested windows.
-function agentScanArgs(windows, status, icons) {
+function agentScanArgs(owners, status, icons, onlyPid) {
   if (!status && !icons) return []
-  var owners = agentOwners(windows)
   var roots = [], skip = []
   Object.keys(owners).forEach(function(pid) {
-    if (owners[pid]) roots.push(pid)
+    if (owners[pid] && (!onlyPid || Number(pid) === onlyPid)) roots.push(pid)
     else skip.push(pid)
   })
   if (!roots.length) return []
@@ -963,14 +967,79 @@ function clip(s, n) {
 function parseAgentScan(text) {
   var raw
   try { raw = JSON.parse(text) } catch (e) { return null }
-  if (!raw || typeof raw !== "object") return null
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : {} }
   return {
     procs: obj(raw.procs),
     herdr: obj(raw.herdr),
-    sessions: obj(raw.sessions),
+    sessions: Object.assign(Object.create(null), obj(raw.sessions)),
+    trees: obj(raw.trees),
+    deferred: Array.isArray(raw.deferred) ? raw.deferred : [],
+    deferredSessions: Array.isArray(raw.deferredSessions) ? raw.deferredSessions : [],
+    after: Number.isInteger(raw.after) && raw.after > 1 ? raw.after : 0,
     t3: Array.isArray(raw.t3) ? raw.t3 : null
   }
+}
+
+function sameAgentWindow(a, b) {
+  return a && b && a.toplevel === b.toplevel && a.pid === b.pid && a.address === b.address && a.key === b.key
+}
+
+// Only changes in this subtree can affect its ownership. An unrelated
+// window may have opened or closed while herdr was preparing its reply.
+function validAgentTree(owner, tree, current) {
+  return owner && sameAgentWindow(owner, current[owner.pid]) && tree
+    && Array.isArray(tree.children) && Array.isArray(tree.boundaries)
+    && tree.children.every(function(pid) { return !(pid in current) })
+    && tree.boundaries.every(function(pid) { return pid in current })
+}
+
+function emptyAgentScan() {
+  return { procs: {}, herdr: {}, sessions: Object.create(null), stale: Object.create(null), owners: {}, trees: {} }
+}
+
+// Skipped windows and sessions retain their last result. Allow one failed
+// snapshot before expiring its rows. A successful empty result clears them now.
+// With no new scan, immediately evict stale owners on a window model change.
+function mergeAgentScan(previous, scan, requested, current) {
+  var old = previous.owners
+  function stillValid(pid) { return validAgentTree(old[pid], previous.trees[pid], current) }
+  if (!scan && Object.keys(old).every(stillValid)) return previous
+  var next = emptyAgentScan()
+  var deferred = new Set(scan ? scan.deferred : [])
+  var attempted = new Set(scan ? Object.values(scan.herdr) : [])
+  if (scan) for (var name of scan.deferredSessions || []) attempted.delete(name)
+  for (var pid of Object.keys(current)) {
+    if (!current[pid]) continue
+    var fresh = scan && requested[pid] && !deferred.has(Number(pid))
+    var data = fresh ? scan : previous
+    var owner = fresh ? requested[pid] : old[pid]
+    if (!owner || !validAgentTree(owner, data.trees[pid], current)) continue
+    next.owners[pid] = owner
+    next.trees[pid] = data.trees[pid]
+    if (data.procs[pid]) next.procs[pid] = data.procs[pid]
+    var session = data.herdr[pid]
+    if (!session) continue
+    next.herdr[pid] = session
+    var rows = scan && scan.sessions[session]
+    if (!rows && previous.herdr[pid] === session && stillValid(pid)) {
+      var failed = attempted.has(session)
+      if (failed && previous.stale[session]) continue
+      rows = previous.sessions[session]
+      if (rows && rows.length && (failed || previous.stale[session])) next.stale[session] = true
+    }
+    if (Array.isArray(rows)) next.sessions[session] = rows
+  }
+  return next
+}
+
+// Only an actual array can replace the last successful query, including [].
+function parseT3Threads(text) {
+  try {
+    var rows = JSON.parse(text)
+    if (Array.isArray(rows) && rows.every(function(r) { return r && typeof r === "object" })) return rows
+  } catch (e) {}
+  return null
 }
 
 // A T3 Code thread as T3's own awareness reads it: a pending question or
@@ -984,12 +1053,18 @@ function t3ThreadState(t) {
   return t.run === "failed" ? "waiting" : t.run === "completed" ? "done" : ""
 }
 
+// Pending decisions share the badge with failures but come first in the menu.
+function t3MenuRank(t) {
+  if (t.pending > 0 || t.run === "waiting") return 4
+  return AGENT_RANK[t3ThreadState(t)] || 0
+}
+
 // { address: { agent, state, count, rows } } for windows with an agent in
 // them. `reports` is agentWindows' { address: state } from the hooks; rows
 // are what the window's menu lists (herdr's agents, T3 Code's threads). T3
 // Code's windows share one badge and the same recent threads.
 var MENU_ROWS = 8
-function agentInfo(scan, windows, reports) {
+function agentInfo(scan, windows, reports, owners = agentOwners(windows), limit = MENU_ROWS) {
   var out = {}
   function put(address, agent, state) {
     var cur = out[address] || (out[address] = { agent: "", state: "", count: 0, rows: [] })
@@ -999,9 +1074,10 @@ function agentInfo(scan, windows, reports) {
   }
   for (var address in reports || {}) put(address, "", reports[address])
   if (!scan) return out
-  var owners = agentOwners(windows)
-  var threads = (scan.t3 || []).map(function(t) {
-    return { text: clip(t.title, 48), state: t3ThreadState(t) }
+  var recent = scan.t3 || []
+  if (recent.length > limit) recent = recent.slice().sort(function(a, b) { return t3MenuRank(b) - t3MenuRank(a) })
+  var threads = recent.map(function(t) {
+    return { id: t.id, text: clip(t.title, 48), state: t3ThreadState(t) }
   })
   windows.forEach(function(w) {
     var key = String(w.pid)
@@ -1018,7 +1094,7 @@ function agentInfo(scan, windows, reports) {
         cur.state = strongerAgentState(cur.state, ["", "done", "working", "waiting"][totals.strongest])
         cur.count = Math.max(cur.count, totals.workingCount || 0)
       }
-      cur.rows = threads.slice(0, MENU_ROWS).map(function(t) { return Object.assign({ address: w.address }, t) })
+      cur.rows = threads.slice(0, limit).map(function(t) { return Object.assign({ address: w.address }, t) })
       return
     }
     // A previous scan may still contain a PID that has since become shared.
@@ -1026,17 +1102,52 @@ function agentInfo(scan, windows, reports) {
     var agent = scan.procs[key]
     if (typeof agent === "string" && /^[a-z0-9-]{1,64}$/.test(agent)) put(w.address, agent, "")
     var session = scan.herdr[key]
-    var list = typeof session === "string" && Array.isArray(scan.sessions[session]) ? scan.sessions[session] : []
+    var list = typeof session === "string" && Object.prototype.hasOwnProperty.call(scan.sessions, session)
+      && Array.isArray(scan.sessions[session]) ? scan.sessions[session] : []
+    if (list.length > limit) {
+      function rank(a) { return AGENT_RANK[herdrState(a && a.agent_status)] || 0 }
+      list = list.slice().sort(function(a, b) { return rank(b) - rank(a) })
+    }
     list.forEach(function(a) {
       if (!a || typeof a !== "object") return
       var id = String(a.agent || "")
-      var cur = put(w.address, HERDR_AGENTS[id] || id, herdrState(a.agent_status))
-      if (cur.rows.length < MENU_ROWS)
-        cur.rows.push({ text: clip(a.title || id, 48), state: herdrState(a.agent_status),
+      var logo = Object.prototype.hasOwnProperty.call(HERDR_AGENTS, id) ? HERDR_AGENTS[id] : id
+      var cur = put(w.address, logo, herdrState(a.agent_status))
+      if (scan.stale && scan.stale[session]) cur.stale = true
+      if (cur.rows.length < limit)
+        cur.rows.push({ agent: id, text: clip(a.title || id, 48), state: herdrState(a.agent_status),
           session: session, pane: String(a.pane_id || ""), address: w.address })
     })
   })
   return out
+}
+
+// A ranking change can move a valid target out of the cached menu. Check
+// ownership before asking for the selected ID independently of that menu.
+function liveAgentOwner(row, owner, ws, mapped) {
+  if (!row || !owner || !owner.toplevel || !(owner.pid > 1) || row.address !== owner.address) return null
+  var current = liveWindows([owner], mapped, owner.key, ws)[0]
+  if (!sameAgentWindow(owner, current)) return null
+  if (isT3Code(current.key)) {
+    if (typeof row.id !== "string" && !Number.isSafeInteger(row.id)) return null
+    if (!/^[^\0]{1,256}$/.test(String(row.id))) return null
+  } else {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(row.pane || "")) return null
+    if (agentOwners(mapped)[current.pid] !== current) return null
+  }
+  return current
+}
+
+function liveAgentWindow(row, owner, ws, mapped, info) {
+  var current = liveAgentOwner(row, owner, ws, mapped)
+  if (!current) return null
+  var entry = info[current.address]
+  if (!entry) return null
+  if (isT3Code(current.key))
+    return entry.rows.some(function(r) { return r.id === row.id }) ? current : null
+  return entry.rows.some(function(r) {
+    return r.session === row.session && r.pane === row.pane && r.agent === row.agent
+  }) ? current : null
 }
 
 // What an icon standing for some windows shows: the strongest state, the
@@ -1046,7 +1157,7 @@ var EMPTY_AGENT = { agent: "", state: "", count: 0, rows: [] }
 function agentSummary(windows, info) {
   if (!windows || !windows.length || !info) return EMPTY_AGENT
   var out = null
-  var menuState = ""
+  var menu = null
   for (var j = 0; j < windows.length; j++) {
     var i = info[windows[j].address]
     if (!i) continue
@@ -1054,9 +1165,10 @@ function agentSummary(windows, info) {
     if (i.agent && (!out.agent || strongerAgentState(out.state, i.state) !== out.state)) out.agent = i.agent
     out.state = strongerAgentState(out.state, i.state)
     if (i.count > out.count) out.count = i.count
-    if (i.rows.length && (!out.rows.length || strongerAgentState(menuState, i.state) !== menuState)) {
+    if (i.rows.length && (!menu || (menu.stale && !i.stale)
+        || (!!menu.stale === !!i.stale && strongerAgentState(menu.state, i.state) !== menu.state))) {
       out.rows = i.rows
-      menuState = i.state
+      menu = i
     }
   }
   return out || EMPTY_AGENT
@@ -1085,23 +1197,37 @@ function itemsAgentState(items, info) {
 // or keep its own pulse alive by repeating the event.
 function updateAttention(current, windows, now, event, data) {
   var requests = current.requests
-  if (event) {
+  var focus = current.focus
+  // An empty workspace has an explicit focus change but no window address.
+  // Keep it distinct from a missing IPC report until Wayland catches up.
+  if (event === "activewindowv2" && data === "") focus = "none"
+  else if (event) {
     var hex = String(data || "").trim().replace(/^0x/i, "").toLowerCase()
     if (!/^[0-9a-f]+$/.test(hex)) return current
     var addr = "0x" + hex
     var requested = requests[addr] !== undefined
-    if (event === "urgent" ? requested : !requested) return current
-    requests = Object.assign({}, requests)
-    if (event === "urgent") requests[addr] = now
-    else delete requests[addr]
+    if (event === "activewindowv2") focus = addr
+    if (event === "closewindow" && addr === focus) focus = undefined
+    if (event === "urgent" ? !requested : requested) {
+      requests = Object.assign({}, requests)
+      if (event === "urgent") requests[addr] = now
+      else delete requests[addr]
+    }
   }
 
+  // An IPC focus change can precede Wayland deactivating the old client.
+  // Remember the conflict even if urgency has not arrived yet, and forget
+  // it as soon as the model catches up.
+  if (focus && !windows.some(function(w) { return w.focused && w.address !== focus })) focus = undefined
+  if (event && requests === current.requests && focus === current.focus) return current
   var next = { requests: {}, urgent: {}, nextAt: 0 }
+  if (focus) next.focus = focus
   for (var address in requests) {
     var w = windows.find(function(win) { return win.address === address })
     var showAt = requests[address] + 150
-    // Raw IPC can precede the app id and Wayland handle.
-    if (w ? w.focused : now >= showAt) continue
+    // Wait out a missing handle or disputed focus only during the grace period.
+    var disputed = focus && focus !== address && now < showAt
+    if (w ? w.focused && !disputed : now >= showAt) continue
     var stopAt = showAt + 4800 // Four 1200 ms pulse cycles.
     next.requests[address] = requests[address]
     if (now >= showAt) next.urgent[address] = now < stopAt ? "pulse" : "steady"
@@ -1392,7 +1518,9 @@ if (typeof module !== "undefined") module.exports = {
   fitSize: fitSize, previewCaptures: previewCaptures,
   parseListing: parseListing, sameFolderRows: sameFolderRows,
   droppedPaths: droppedPaths, folderView: folderView, listCommand: listCommand, SHOWN_MAX: SHOWN_MAX, iconNames: iconNames, fileKind: fileKind, kindColorName: kindColorName, parseThemeColors: parseThemeColors, kindArt: kindArt, folderArt: folderArt, placeGlyph: placeGlyph, thumbKind: thumbKind, previewLayout: previewLayout, agentWindows: agentWindows,
-  agentStateOf: agentStateOf, parseAgentReport: parseAgentReport, agentScanArgs: agentScanArgs,
+  parseAgentReport: parseAgentReport, agentScanArgs: agentScanArgs,
+  pruneAgentReports: pruneAgentReports, agentOwners: agentOwners, mergeAgentScan: mergeAgentScan,
+  liveAgentOwner: liveAgentOwner, liveAgentWindow: liveAgentWindow, parseT3Threads: parseT3Threads, emptyAgentScan: emptyAgentScan,
   acknowledgeAgents: acknowledgeAgents, herdrState: herdrState, isT3Code: isT3Code,
   fileLabel: fileLabel, fileUrl: fileUrl, previewCommand: previewCommand, lookKind: lookKind,
   parseAgentScan: parseAgentScan, t3ThreadState: t3ThreadState, agentInfo: agentInfo, agentSummary: agentSummary,
