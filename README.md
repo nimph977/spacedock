@@ -63,8 +63,9 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   Omarchy has them mounted, drawn as a USB stick in the theme's accent, and
   work as folders do: their contents, drops, sort and view (shared by all
   drives). Eject checks the disk and its mount points, unmounts the
-  volumes, locks encrypted ones and requests power-off. If the device
-  cannot power off, Spacedock checks again before reporting safe removal.
+  volumes, locks encrypted ones and requests power-off. Spacedock reports
+  safe removal only when UDisks confirms power-off. Readers without
+  power control can report a failure even after a successful unmount.
   A changed disk or mount point, a missing disk sequence number, or an
   active RAID or LVM mapping stops ejection.
 - **Quick Look.** Space over a file in a folder shows it; Space or Escape
@@ -91,14 +92,20 @@ What may come next: [docs/ideas.md](docs/ideas.md). Changes:
   or folders nested more than 32 levels deep.
 - **Tailnet.** While Tailscale runs, its online machines sit at the dock's
   end (folded into the Tailscale mark when there are more than three, or as
-  set). Drop files or folders on one to send them with Taildrop (a folder
-  goes as a .zip); click it to open it in Omarchy's Files over sftp, send
+  set). Drop files or folders on one to send them with Taildrop. Allow
+  space for temporary copies and folder ZIP archives. Click a device to
+  open it in Omarchy's Files over SFTP, send
   files or copy its name, DNS name or addresses. Each machine is a screen
   in the theme's accent with its OS on it, drawn as the folders are.
-- **Appearance**: background, opacity, blur, border, corners, icon size,
-  hover effect (grow, lift, glow), an icon set for the dock alone or the
-  Theme's (Omarchy's menu, Look > Icons), and apps asking for attention
-  bounce or pulse.
+- **Appearance.** Choose the background, opacity, blur, border and corners.
+  **Settings → Appearance → Dock shadow** adds a soft shadow under the
+  dock independently of blur. It defaults to off. Hiding the background
+  or setting opacity to zero hides the shadow and its switch, and keeps
+  your choice for when the background returns.
+- **Icons.** Adjust icon size, hover effects and attention cues. Choose a
+  set just for the dock or follow Omarchy's selection under Look → Icons.
+  Papercraft gives Spotify dark waves in the dock while preserving
+  custom icons and the desktop theme.
 - **Auto-hide**: always, or smart (only while a window reaches under the
   dock); the bottom edge brings it back. Smart auto-hide is also a switch in
   the apps button's right-click menu. A scratchpad hides the dock on
@@ -138,7 +145,8 @@ monitor, a workspace with windows minimized by Omarchy, or an unrecognised
 Omarchy layout file. Rejected moves restore the previous pins and layouts
 where possible. An interrupted move leaves a private transaction record
 until Spacedock can determine its outcome. While a move is unresolved,
-further saves pause to avoid applying changes to the wrong workspace.
+further saves pause. The dock checks for a late reply without repeating
+the move and resumes saving once it has the result.
 
 If windows shift by one workspace after the monitor wakes, see
 [Workspaces after monitor sleep](#workspaces-after-monitor-sleep).
@@ -163,7 +171,8 @@ also detects in-place edits to `.desktop` files directly inside the XDG
   "folders": [{ "path": "~/Downloads", "name": "Downloads", "icon": "folder-download",
                 "sort": "added", "view": "auto", "display": "stack" }],
   "autohide": "smart",
-  "background": "theme", "opacity": 85, "blur": true, "corners": "theme",
+  "background": "theme", "opacity": 85, "blur": true, "shadow": false,
+  "corners": "theme",
   "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid",
   "motion": "theme"
 }

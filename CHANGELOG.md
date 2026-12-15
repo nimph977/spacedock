@@ -6,6 +6,8 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-15
+
 ### Added
 
 - **Trash** at the right end of the dock tracks the system Trash, with
@@ -17,6 +19,8 @@ All notable changes to Spacedock. The format follows
   tightens gaps, folds inactive groups and reduces icon size.
 - Right-click an app with several windows to choose a window. The shelf
   includes workspace numbers.
+- **Settings → Appearance → Dock shadow** adds a soft shadow under the
+  dock. It defaults to off and only appears with a visible background.
 - `omarchy-shell spacedock apps` toggles the app grid even if its button
   is hidden.
 
@@ -37,6 +41,8 @@ All notable changes to Spacedock. The format follows
 
 ### Fixed
 
+- Spotify's Papercraft icon has dark waves in the dock. Desktop icons
+  and custom artwork keep their original colors.
 - Folded workspaces and the folded shelf now show the whole agent badge,
   even when it pulses or the stack bounces.
 - Folded groups open during file drags. The dock checks the drop target
@@ -48,21 +54,25 @@ All notable changes to Spacedock. The format follows
   IDs can resolve missing matches, including Flatpak Steam shortcuts.
 - Eject verifies disk identity, mounts and encrypted volumes before each
   operation. Unsupported active RAID and LVM mappings stop removal.
+  The safe removal notification requires successful power-off.
   All drop targets validate local file URLs. App drops recheck file types
   and the launcher via GIO, then wait for the requested workspace.
   Folder copies preserve existing files and symlinks, even when adding a
   number requires shortening a long filename.
-- Trash confirmation expires when its contents change. Only verified
-  entries can be removed. Failed file manager launches report an error.
+- Trash checks for edits again after reserving a file for removal.
+  It rejects drops from its own storage and reports file manager errors.
 - Taildrop checks the selected device and cancels incomplete batches.
-  Folder archives preserve unusual names, including line breaks.
+  It stages files before sending. Folder archives preserve unusual names,
+  including line breaks. A new peer or drive taking the same position
+  cannot inherit the previous target's drop.
 - Live previews wait for a fresh power-state check on both displays.
   A missing or delayed response leaves app icons in place.
 - Labels display filenames, paths and window titles as plain text.
 - Settings writes check for conflicts and retain the last readable
   configuration. Workspace moves keep a recovery record in case a write
-  or an IPC reply is interrupted. Failed icon renders leave the existing
-  cache intact.
+  or an IPC reply is interrupted. The dock checks for late confirmations
+  and keeps unrelated settings edits when reconciling pins. Failed icon
+  renders leave the existing cache intact.
 - Dragged apps move their windows only after a successful pin save.
   Closing a group skips windows that have left it. Workspace labels can
   activate workspaces above 99. Attention requests can arrive just before

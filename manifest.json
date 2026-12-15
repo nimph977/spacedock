@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "author": "priard",
   "license": "MIT",
-  "description": "Group pinned apps and open windows by Hyprland workspace. Drag a number to move a whole workspace with its pins and saved layout.",
+  "description": "Group apps by Hyprland workspace, move workspaces with their pins and layouts, and reach folders, drives and Trash from one dock.",
   "kinds": [
     "overlay"
   ],

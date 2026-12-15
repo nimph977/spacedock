@@ -5,9 +5,11 @@ their own Node process. The popup test skips if Sway, Quickshell or Omarchy's
 Commons module is absent.
 
 With Qt 6 `qmltestrunner`, `tests/dock-geometry.test.mjs` exercises the dock
-at different widths, including overflow and layout changes during a drag.
+at different widths, including overflow, shadow visibility, layout changes
+and replacement of a drive or Taildrop recipient during a drag.
 `tests/live/settings.test.mjs` uses an offscreen Quickshell and a temporary
-home to verify consecutive edits, malformed JSON and recovery.
+home to verify consecutive edits, malformed JSON and delayed workspace
+confirmation after a worker timeout.
 `tests/live/pin-drop.test.mjs` uses that store with fake windows to exercise
 a conflicting save followed by consecutive workspace drops. Static checks
 cover plain-text rendering and how QML passes arguments to shell helpers.
