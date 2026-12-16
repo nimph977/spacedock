@@ -199,6 +199,9 @@ Read about the [workspace model](docs/concept.md) and
   to bring apps closer together. **Extra compact** also trims the space
   around each icon and along all four edges, making the dock narrower
   and shorter at the same icon size. **Relaxed** is the default.
+  Omarchy keeps Hyprland's blur off unless one of its glassy toggles is on,
+  so with **Blur** on Spacedock turns on the same glass Omarchy's dock and
+  bar use. A session that renders on the CPU stays without blur.
   With **Background → None** or zero opacity, only the active workspace
   has a tinted highlight with local blur where the compositor supports it.
   Choosing **None** turns off the dock border and hides its switch.

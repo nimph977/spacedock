@@ -287,6 +287,11 @@ Item {
   // change replaces it instead of piling up rules. Only blurs while the dock
   // actually has a visible background card, with ignore_alpha scaled below
   // the card's own opacity to clip outer corner fringe.
+  //
+  // Omarchy 4.6 turns Hyprland's blur off and back on only through its
+  // glassy toggles, so with its own dock off and a clear bar nothing blurs.
+  // Ask for the same glass its toggles load, after every config reload too.
+  // It leaves blur off where the session renders on the CPU.
   property string _lastBlurSig: ""
   function applyBlur() {
     var on = root.blurWanted ? "true" : "false"
@@ -295,7 +300,8 @@ Item {
     if (sig === root._lastBlurSig) return
     root._lastBlurSig = sig
     Quickshell.execDetached(["hyprctl", "eval",
-      "if _G.spacedock_blur_sig ~= \"" + sig + "\" then "
+      (root.blurWanted ? "pcall(function() require(\"default.hypr.glass\")() end) " : "")
+      + "if _G.spacedock_blur_sig ~= \"" + sig + "\" then "
       + "if _G.spacedock_blur_rule then _G.spacedock_blur_rule:set_enabled(false) end "
       + "_G.spacedock_blur_rule = hl.layer_rule({ match = { namespace = \"^spacedock$\" }, blur = " + on
       + ", blur_popups = " + on + ", ignore_alpha = " + alpha + " }) "
