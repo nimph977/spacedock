@@ -30,7 +30,7 @@ ShellRoot {
     interval: 50
     property int step: 0
     onTriggered: {
-      const w = Object.values(dock.dockWindows)[0]
+      const w = dock.dockWindows[0]
       if (!w || !dock.fsWatchOk || dock.config.folders.length !== 2) return
       function folder(i) { return w.overflowFolder({ kind: "folder", index: i }) }
       if (!step) {

@@ -16,7 +16,7 @@ Item {
   property var ticket: null
   readonly property bool busy: operation.active || recovery.active
   readonly property bool recoveryIncomplete: recovery.failed
-  readonly property string icon: dock.svgSource(Model.trashArt(count > 0 || recoveryIncomplete, dock.solidPalette))
+  readonly property string icon: dock.svgSource(Model.trashArt(count > 0 || recoveryIncomplete, dock.iconPalette))
   readonly property string scripts: decodeURIComponent(Qt.resolvedUrl("scripts/").toString().replace(/^file:\/\//, ""))
 
   // A failed exec can produce neither started nor exited. Gate writes on
@@ -112,7 +112,7 @@ Item {
   }
 
   function helper(action, seconds) {
-    return ["/usr/bin/timeout", "-k", "2", String(seconds), "/usr/bin/python3", "-I", scripts + "trash.py", action]
+    return ["/usr/bin/timeout", "-k", "2", String(seconds), "/usr/bin/python3", "-BI", scripts + "trash.py", action]
   }
 
   // An interrupted rename may hide the last item from GVfs. Repair even
@@ -163,7 +163,7 @@ Item {
   // Resolve the default at click time so changing file managers works live.
   function open(restore) {
     if (opener.active) return
-    opener.start(["/usr/bin/timeout", "-k", "1", "10", "/usr/bin/python3", "-I", scripts + "open-trash.py"]
+    opener.start(["/usr/bin/timeout", "-k", "1", "10", "/usr/bin/python3", "-BI", scripts + "open-trash.py"]
       .concat(restore ? ["--restore"] : []))
   }
   Job {

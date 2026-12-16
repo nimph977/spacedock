@@ -26,7 +26,6 @@ OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 USER_SETS="$HOME/.config/omarchy/icons"
 CURRENT="$HOME/.local/state/omarchy/current"
 LINKS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
-OWN_SETS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/icons"
 
 if [[ ${1:-} == "list" ]]; then
   { for d in "$OMARCHY_PATH/icons"/*/ "$USER_SETS"/*/; do d=${d%/}; echo "${d##*/}"; done; echo original; } | sort -u
@@ -39,17 +38,38 @@ if [[ ${1:-} == "drawn" ]]; then
   exit 0
 fi
 
-SET=${1:-}
-OUT="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/icons/$SET"
-DIRS=("$OWN_SETS/$SET" "$OMARCHY_PATH/icons/$SET" "$USER_SETS/$SET")
-if [[ $SET == own ]]; then
-  SET=$(cat "$CURRENT/icons.name" 2>/dev/null)
+MODE=${1:-}
+# A leading tab distinguishes palette roles from icon names and paths.
+# Use the same resolved and raw colours as omarchy-theme-set-templates.
+if [[ -f $CURRENT/theme/colors.toml ]] && command -v omarchy-theme-icon-palette >/dev/null; then
+  {
+    omarchy-theme-color --file "$CURRENT/theme/colors.toml" --all
+    omarchy-theme-color --file "$CURRENT/theme/colors.toml" --raw | sed 's/^/raw_/'
+  } | omarchy-theme-icon-palette | while IFS=$'\t' read -r role value; do
+    printf '\t%s\t%s\n' "$role" "$value"
+  done
+fi
+
+if [[ $MODE == follow ]]; then
+  for icon in "$CURRENT/icons"/*.svg; do name=${icon##*/}; echo "${name%.svg}"; done
+fi
+
+SET=$MODE
+if [[ $MODE == own || $MODE == follow ]]; then
+  SET=""
+  [[ -r $CURRENT/icons.name ]] && IFS= read -r SET < "$CURRENT/icons.name"
   # No desktop set: nothing of the dock's own to draw.
   [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || exit 0
+  OUT="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/icons/own"
+  OWN_SETS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/icons"
   DIRS=("$OWN_SETS/$SET")
+else
+  # The name is joined into paths.
+  [[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || { echo "bad set name" >&2; exit 1; }
+  OUT="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/icons/$SET"
+  OWN_SETS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/icons"
+  DIRS=("$OWN_SETS/$SET" "$OMARCHY_PATH/icons/$SET" "$USER_SETS/$SET")
 fi
-# The name is joined into paths.
-[[ $SET =~ ^[a-z0-9_][a-z0-9._+-]*$ ]] || { echo "bad set name" >&2; exit 1; }
 
 umask 077
 mkdir -p "${OUT%/*}" || exit 1
@@ -92,7 +112,7 @@ if [[ $SET != original ]]; then
   done
   # Validate the staged set before exchanging the cache.
   # Feeding bytes to librsvg gives the document no external base URI.
-  /usr/bin/python3 -I - "$stage" "${BASH_SOURCE[0]%/*}/check-icons.qml" <<'PY' || exit 1
+  /usr/bin/python3 -BI - "$stage" "${BASH_SOURCE[0]%/*}/check-icons.qml" <<'PY' || exit 1
 from pathlib import Path
 import os
 import sys
@@ -129,7 +149,7 @@ for icon in "$OUT"/*.svg; do
   printf '%s\t%s\n' "${name%.svg}" "$icon"
 done
 
-[[ ${1:-} == own ]] && exit 0
+[[ $MODE == own || $MODE == follow ]] && exit 0
 
 # Icons the desktop set links over the packaged ones: the packaged file back.
 for link in "$LINKS"/*.svg; do

@@ -31,8 +31,17 @@ Item {
     if (limit === 3 && !scan.group && !dock?.fsWatchOk) dirty.start()
     else readDirectory()
   }
-  function readDirectory() {
-    scan.submit(Model.listCommand(script, path, sort, limit), request())
+  function readDirectory(immediate) {
+    scan.submit(Model.listCommand(script, path, sort, limit), request(), immediate)
+  }
+  // Launch the full popup scan immediately before the overlay builds so the
+  // helper runs in parallel with QML constructing DockOverlay and FolderPopup.
+  function openNow() {
+    dirty.stop()
+    previous = null
+    thumbs.submit(null)
+    var req = JSON.stringify([path, sort, Model.SHOWN_MAX])
+    scan.submit(Model.listCommand(script, path, sort, Model.SHOWN_MAX), req, true)
   }
 
   function reset() {
@@ -77,7 +86,7 @@ Item {
       reset()
     } else {
       thumbs.submit(null)
-      refresh()
+      if ((scan.activeRevision === -1 && !scan.queued) || scan.group !== request()) refresh()
     }
   }
   Component.onCompleted: refresh()

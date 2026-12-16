@@ -1,13 +1,17 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
+
+const execFileAsync = promisify(execFile)
 
 // Exercise real desktop entry expansion, without launching a file manager or
 // touching the user's MIME associations or Trash.
-test("Trash follows the directory handler on every click and preserves Folio Restore", t => {
+describe("trash", { concurrency: true }, () => {
+test("Trash follows the directory handler on every click and preserves Folio Restore", async t => {
   const python = "/usr/bin/python3"
   if (spawnSync(python, ["-c", "from gi.repository import Gio, GioUnix"]).status !== 0)
     return t.skip("requires python-gobject")
@@ -22,17 +26,32 @@ test("Trash follows the directory handler on every click and preserves Folio Res
     XDG_CONFIG_DIRS: home, XDG_DATA_DIRS: home, XDG_CACHE_HOME: home,
     DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(home, "no-bus"), GIO_USE_VFS: "local"
   }
+  const log = join(home, "launch.log")
+  const recorder = join(home, "record.sh")
+  writeFileSync(recorder, [
+    "#!/bin/sh",
+    'out=$(readlink /proc/$$/fd/1 2>/dev/null || true)',
+    'err=$(readlink /proc/$$/fd/2 2>/dev/null || true)',
+    'printf "%s\\t%s\\t%s\\t%s\\n" "$out" "$err" "$1" "$2" > "' + log + '"'
+  ].join("\n"), { mode: 0o700 })
   for (const [id, field] of [["local", "%f"], ["uri", "%U"], ["folio", "%U"]]) {
     writeFileSync(join(apps, id + ".desktop"), [
       "[Desktop Entry]", "Type=Application", "Name=" + id,
-      "Exec=/usr/bin/echo " + id + " " + field, "MimeType=inode/directory;", ""
+      "Exec=" + recorder + " " + id + " " + field, "MimeType=inode/directory;", ""
     ].join("\n"))
   }
   function launch(id, ...args) {
+    rmSync(log, { force: true })
     writeFileSync(join(home, "mimeapps.list"), "[Default Applications]\ninode/directory=" + id + ".desktop\n")
-    return execFileSync(python, ["scripts/open-trash.py", ...args], {
+    const out = execFileSync(python, ["scripts/open-trash.py", ...args], {
       cwd: new URL("..", import.meta.url), env, timeout: 5000, encoding: "utf8"
-    }).trim()
+    })
+    assert.equal(out, "")
+    for (let i = 0; i < 100 && !existsSync(log); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    const [fd1, fd2, app, target] = readFileSync(log, "utf8").trim().split("\t")
+    assert.equal(fd1, "/dev/null")
+    assert.equal(fd2, "/dev/null")
+    return app + " " + target
   }
   const files = join(data, "Trash", "files")
   assert.equal(launch("local"), "local " + files)
@@ -56,20 +75,20 @@ test("Trash follows the directory handler on every click and preserves Folio Res
   assert.equal(failed.stderr, "")
 })
 
-test("Trash snapshots bind to specific items and interrupted claims recover without overwriting", t => {
+test("Trash snapshots bind to specific items and interrupted claims recover without overwriting", async t => {
   const python = "/usr/bin/python3"
   if (spawnSync(python, ["-c", "from gi.repository import Gio"]).status !== 0)
     return t.skip("requires python-gobject")
   const dir = mkdtempSync(join(tmpdir(), "spacedock-trash-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  execFileSync(python, ["-I", "-B", "tests/trash_test.py"], {
+  await execFileAsync(python, ["-I", "-B", "tests/trash_test.py"], {
     cwd: new URL("..", import.meta.url), timeout: 10000,
     env: { HOME: dir, TMPDIR: dir, XDG_DATA_HOME: dir, GIO_USE_VFS: "local",
       DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus") }
   })
 })
 
-test("Trash delays confirmation, closes stale menus, recovers and reports partial deletion", t => {
+test("Trash delays confirmation, closes stale menus, recovers and reports partial deletion", async t => {
   if (!existsSync("/usr/bin/quickshell")) return t.skip("requires Quickshell")
   const dir = mkdtempSync(join(tmpdir(), "spacedock-trash-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -85,8 +104,14 @@ QtObject { property var spacing: ({ md: 4 }); property int cornerRadius: 4; prop
   write("SmoothIcon.qml", "import QtQuick\nItem { property string source }")
   write("Model.js", read("Model.js"))
   write("TrashIcon.qml", read("TrashIcon.qml").replaceAll("import qs.Commons", 'import "mocks"'))
-  write("Trash.qml", read("Trash.qml").replaceAll("import qs.Commons", 'import "mocks"').replace("function helper(action, seconds) {",
-    'function helper(action, seconds) { if (dock.failStart) return ["/nonexistent/worker"]'))
+  let trashSrc = read("Trash.qml").replaceAll("import qs.Commons", 'import "mocks"').replace("function helper(action, seconds) {",
+    'function helper(action, seconds) { if (dock.failStart) return ["/nonexistent/worker"]')
+  assert.ok(trashSrc.includes("property Timer startup: Timer {\n      interval: 2000"))
+  assert.ok(trashSrc.includes("id: refresh\n    interval: 180"))
+  trashSrc = trashSrc
+    .replace("property Timer startup: Timer {\n      interval: 2000", "property Timer startup: Timer {\n      interval: 250")
+    .replace("id: refresh\n    interval: 180", "id: refresh\n    interval: 40")
+  write("Trash.qml", trashSrc)
   write("shell.qml", read("tests/trash-shell.qml"))
   // These are the only executables on PATH. No system bus, input or file manager.
   write("stdbuf", '#!/bin/sh\nshift\nexec "$@"\n')
@@ -128,7 +153,7 @@ elif action == "snapshot":
         raise SystemExit(1)
     if (home / "changed").exists() and not (home / "scanning").exists():
         (home / "scanning").touch()
-        sleep(.6)
+        sleep(.15)
         print("b" * 64)
     else:
         print("a" * 64)
@@ -154,13 +179,20 @@ else:
         print(2, 3)
         raise SystemExit(3)
 `)
-  const run = spawnSync("/usr/bin/quickshell", ["--no-color", "-p", dir], {
-    cwd: dir, timeout: 12000, killSignal: "SIGKILL", encoding: "utf8",
-    env: { HOME: dir, XDG_RUNTIME_DIR: dir, LANG: "C.UTF-8", QT_QPA_PLATFORM: "offscreen",
-      QS_DISABLE_FILE_WATCHER: "1", PATH: dir, DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus") }
-  })
-  const log = run.stdout + run.stderr
-  assert.equal(run.status, 0, log)
+  let status = 0, stdout = "", stderr = ""
+  try {
+    ({ stdout, stderr } = await execFileAsync("/usr/bin/quickshell", ["--no-color", "-p", dir], {
+      cwd: dir, timeout: 12000, killSignal: "SIGKILL", encoding: "utf8",
+      env: { HOME: dir, XDG_RUNTIME_DIR: dir, LANG: "C.UTF-8", QT_QPA_PLATFORM: "offscreen",
+        QS_DISABLE_FILE_WATCHER: "1", PATH: dir, DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(dir, "no-bus") }
+    }))
+  } catch (err) {
+    status = err.code ?? 1
+    stdout = err.stdout ?? ""
+    stderr = err.stderr ?? ""
+  }
+  const log = stdout + stderr
+  assert.equal(status, 0, log)
   assert.match(log, /SD_DONE/, log)
   assert.doesNotMatch(log, /SD_FAIL|TypeError|ReferenceError|Unable to assign/, log)
   assert.deepEqual(readFileSync(join(dir, "log"), "utf8").trim().split("\n").sort(), [
@@ -168,4 +200,5 @@ else:
     "trash.changed", "trash.changed", "trash.folioMissing", "trash.interrupted", "trash.interruptedAfter 1 4",
     "trash.moveFailed", "trash.partial 2 3", "trash.recoveryFailed"
   ])
+})
 })

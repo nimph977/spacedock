@@ -70,25 +70,32 @@ PanelWindow {
 
   Loader {
     id: poofLoader
-    active: dockWindow.poofRunning
+    readonly property bool wanted: dockWindow.poofRunning
     z: 20
-    sourceComponent: Component {
-      Poof {
-        id: poof
-        dock: overlay.dock
-        size: overlay.dockWindow.iconSize
-        function playReq(req) {
-          if (!req) return
-          var y = Math.max(overlay.dockYOffset + req.at.y, overlay.dockWindow.iconSize)
-          play(Qt.point(req.at.x, y), req.source)
-          if (!visible) overlay.dockWindow.poofRunning = false
-        }
-        Component.onCompleted: playReq(overlay.dockWindow.poofRequest)
-        Connections {
-          target: overlay.dockWindow
-          function onPoofRequestChanged() { poof.playReq(overlay.dockWindow.poofRequest) }
-        }
-        onVisibleChanged: if (!visible) overlay.dockWindow.poofRunning = false
+    function playReq() {
+      var req = overlay.dockWindow.poofRequest
+      if (!item || !req) return
+      var y = Math.max(overlay.dockYOffset + req.at.y, overlay.dockWindow.iconSize)
+      item.play(Qt.point(req.at.x, y), req.source)
+      if (!item.visible) overlay.dockWindow.poofRunning = false
+    }
+    function load() {
+      setSource(Qt.resolvedUrl("Poof.qml"), {
+        dock: overlay.dock,
+        size: Qt.binding(function() { return overlay.dockWindow.iconSize })
+      })
+    }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    onLoaded: playReq()
+    Connections {
+      target: overlay.dockWindow
+      function onPoofRequestChanged() { poofLoader.playReq() }
+    }
+    Connections {
+      target: poofLoader.item
+      function onVisibleChanged() {
+        if (poofLoader.item && !poofLoader.item.visible) overlay.dockWindow.poofRunning = false
       }
     }
   }
@@ -97,18 +104,26 @@ PanelWindow {
 
   Loader {
     id: previewLoader
-    active: dockWindow.previewOpen
+    readonly property bool wanted: dockWindow.previewOpen
     z: 5
-    sourceComponent: Component {
-      Preview {
-        dockWindow: overlay.dockWindow
-        section: overlay.dockWindow.previewSection
-        // Over its section as it will be once open: the section opens from its
-        // left edge, which stays put under the pointer.
-        readonly property real atX: section ? overlay.dockWindow.bodyX + overlay.dockWindow.stripX(section) + section.openWidth / 2 : 0
-        x: Math.max(overlay.dockWindow.gap, Math.min(overlay.width - width - overlay.dockWindow.gap, Math.round(atX - width / 2)))
-        y: overlay.dockTopY - height - overlay.dockWindow.gap
-      }
+    function load() {
+      setSource(Qt.resolvedUrl("Preview.qml"), {
+        dockWindow: overlay.dockWindow,
+        section: Qt.binding(function() { return overlay.dockWindow.previewSection })
+      })
+    }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    onLoaded: {
+      // Over its section as it will be once open: the section opens from its
+      // left edge, which stays put under the pointer.
+      var p = item
+      p.x = Qt.binding(function() {
+        var sec = p.section
+        var atX = sec ? overlay.dockWindow.bodyX + overlay.dockWindow.stripX(sec) + sec.openWidth / 2 : 0
+        return Math.max(overlay.dockWindow.gap, Math.min(overlay.width - p.width - overlay.dockWindow.gap, Math.round(atX - p.width / 2)))
+      })
+      p.y = Qt.binding(function() { return overlay.dockTopY - p.height - overlay.dockWindow.gap })
     }
   }
 
@@ -116,21 +131,28 @@ PanelWindow {
 
   Loader {
     id: folderLoader
-    active: dockWindow.folderOpen
+    // Keep the popup warm while DockOverlay stays alive (2 s idle), avoiding
+    // repeated teardown/rebuilds when browsing stacks back-to-back.
+    readonly property bool wanted: dockWindow.folderOpen
     z: 6
-    sourceComponent: Component {
-      FolderPopup {
-        dockWindow: overlay.dockWindow
-        folderItem: overlay.dockWindow.openFolderItem
-        maxHeight: overlay.dockTopY - overlay.dockWindow.gap * 2
-        readonly property point at: {
-          var _x = overlay.dockWindow.bodyX
-          var anchor = overlay.dockWindow.popupAnchor(folderItem)
-          return anchor ? anchor.mapToItem(overlay.dockWindow.contentItem, anchor.width / 2, 0) : Qt.point(0, 0)
-        }
-        x: Math.max(overlay.dockWindow.gap, Math.min(overlay.width - width - overlay.dockWindow.gap, Math.round(at.x - anchorX)))
-        y: overlay.dockTopY - height - overlay.dockWindow.gap
-      }
+    function load() {
+      setSource(Qt.resolvedUrl("FolderPopup.qml"), {
+        dockWindow: overlay.dockWindow,
+        folderItem: Qt.binding(function() { return overlay.dockWindow.openFolderItem }),
+        maxHeight: Qt.binding(function() { return overlay.dockTopY - overlay.dockWindow.gap * 2 })
+      })
+    }
+    onWantedChanged: if (wanted && !source.toString()) load()
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    onLoaded: {
+      var pop = item
+      pop.x = Qt.binding(function() {
+        var _x = overlay.dockWindow.bodyX
+        var anchor = overlay.dockWindow.popupAnchor(pop.folderItem)
+        var at = anchor ? anchor.mapToItem(overlay.dockWindow.contentItem, anchor.width / 2, 0) : Qt.point(0, 0)
+        return Math.max(overlay.dockWindow.gap, Math.min(overlay.width - pop.width - overlay.dockWindow.gap, Math.round(at.x - pop.anchorX)))
+      })
+      pop.y = Qt.binding(function() { return overlay.dockTopY - pop.height - overlay.dockWindow.gap })
     }
   }
 
@@ -138,24 +160,48 @@ PanelWindow {
   // height above the caption with the width beside the folder.
   Loader {
     id: quickLookLoader
-    active: !!folderLoader.item && folderLoader.item.visible && !!folderLoader.item.lookEntry
+    readonly property bool wanted: !!folderLoader.item && folderLoader.item.visible && !!folderLoader.item.lookEntry
     z: 7
-    sourceComponent: Component {
-      QuickLook {
-        readonly property var fp: folderLoader.item
-        dock: overlay.dock
-        entry: fp && fp.visible ? fp.lookEntry : null
-        readonly property real above: fp ? Math.max(0, fp.roomHeight - fp.height - fp.gap) : 0
-        readonly property real sideRoom: fp ? Math.max(0, Math.max(fp.x, overlay.width - fp.x - fp.width) - fp.gap * 2) : 0
-        readonly property bool onTop: above >= 260 || above - captionH > sideRoom
-        maxW: onTop ? Math.min(overlay.width * 0.5, 900) : Math.min(sideRoom, 900)
-        maxH: onTop ? above : fp ? fp.roomHeight : 0
-        x: !fp ? 0
-          : onTop ? Math.max(overlay.dockWindow.gap, Math.min(overlay.width - width - overlay.dockWindow.gap, fp.x + fp.anchorX - width / 2))
-          : fp.x >= overlay.width - fp.x - fp.width ? fp.x - width - overlay.dockWindow.gap
-          : fp.x + fp.width + overlay.dockWindow.gap
-        y: !fp ? 0 : onTop ? fp.y - height - overlay.dockWindow.gap : overlay.dockTopY - height - overlay.dockWindow.gap
+    function load() {
+      setSource(Qt.resolvedUrl("QuickLook.qml"), {
+        dock: overlay.dock,
+        entry: Qt.binding(function() {
+          var fp = folderLoader.item
+          return fp && fp.visible ? fp.lookEntry : null
+        })
+      })
+    }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    onLoaded: {
+      var ql = item
+      function metrics() {
+        var fp = folderLoader.item
+        var above = fp ? Math.max(0, fp.roomHeight - fp.height - fp.gap) : 0
+        var sideRoom = fp ? Math.max(0, Math.max(fp.x, overlay.width - fp.x - fp.width) - fp.gap * 2) : 0
+        var onTop = above >= 260 || above - ql.captionH > sideRoom
+        return { fp: fp, above: above, sideRoom: sideRoom, onTop: onTop }
       }
+      ql.maxW = Qt.binding(function() {
+        var m = metrics()
+        return m.onTop ? Math.min(overlay.width * 0.5, 900) : Math.min(m.sideRoom, 900)
+      })
+      ql.maxH = Qt.binding(function() {
+        var m = metrics()
+        return m.onTop ? m.above : m.fp ? m.fp.roomHeight : 0
+      })
+      ql.x = Qt.binding(function() {
+        var m = metrics(), fp = m.fp
+        if (!fp) return 0
+        return m.onTop
+          ? Math.max(overlay.dockWindow.gap, Math.min(overlay.width - ql.width - overlay.dockWindow.gap, fp.x + fp.anchorX - ql.width / 2))
+          : fp.x >= overlay.width - fp.x - fp.width ? fp.x - ql.width - overlay.dockWindow.gap
+          : fp.x + fp.width + overlay.dockWindow.gap
+      })
+      ql.y = Qt.binding(function() {
+        var m = metrics(), fp = m.fp
+        return !fp ? 0 : m.onTop ? fp.y - ql.height - overlay.dockWindow.gap : overlay.dockTopY - ql.height - overlay.dockWindow.gap
+      })
     }
   }
 
@@ -163,19 +209,28 @@ PanelWindow {
 
   Loader {
     id: overflowLoader
-    active: dockWindow.overflowOpen
+    readonly property bool wanted: dockWindow.overflowOpen
     focus: true
     z: 8
-    sourceComponent: Component {
-      OverflowMenu {
-        dockWindow: overlay.dockWindow
-        maxWidth: overlay.width - 2 * dockWindow.gap
-        maxHeight: Math.min(overlay.dockTopY, dockWindow.screen ? dockWindow.screen.height - dockWindow.dockTopFromBottom : overlay.dockTopY)
-          - 2 * dockWindow.gap
-        x: Math.max(dockWindow.gap, Math.min(overlay.width - width - dockWindow.gap,
-            dockWindow.bodyX + dockWindow.stripX(dockWindow.overflowButton) + dockWindow.overflowButton.width - width))
-        y: overlay.dockTopY - height - dockWindow.gap
-      }
+    function load() {
+      setSource(Qt.resolvedUrl("OverflowMenu.qml"), {
+        dockWindow: overlay.dockWindow,
+        maxWidth: Qt.binding(function() { return overlay.width - 2 * dockWindow.gap }),
+        maxHeight: Qt.binding(function() {
+          return Math.min(overlay.dockTopY, dockWindow.screen ? dockWindow.screen.height - dockWindow.dockTopFromBottom : overlay.dockTopY)
+            - 2 * dockWindow.gap
+        })
+      })
+    }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    onLoaded: {
+      var om = item
+      om.x = Qt.binding(function() {
+        return Math.max(dockWindow.gap, Math.min(overlay.width - om.width - dockWindow.gap,
+          dockWindow.bodyX + dockWindow.stripX(dockWindow.overflowButton) + dockWindow.overflowButton.width - om.width))
+      })
+      om.y = Qt.binding(function() { return overlay.dockTopY - om.height - dockWindow.gap })
     }
   }
 
@@ -184,7 +239,7 @@ PanelWindow {
     active: dockWindow.menuOpen && !dockWindow.overflowOpen
     // A Loader is a focus scope. Its focused child still handles the
     // folder's keys when a temporary context menu gives the scope back.
-    onActiveChanged: if (!active && folderLoader.item) folderLoader.forceActiveFocus()
+    onActiveChanged: if (!active && folderLoader.item && folderLoader.item.visible) folderLoader.forceActiveFocus()
     z: 8
     sourceComponent: Component {
       Rectangle {

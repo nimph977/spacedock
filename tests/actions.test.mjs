@@ -62,8 +62,18 @@ test("all file drop targets reject oversized selections as a unit", () => {
 
 // Run the QML action bodies against a compositor that records commands and
 // a store with explicit batch boundaries. No desktop services are required.
-function actions() {
+const actionBodies = (() => {
   const src = source("Spacedock.qml")
+  return ["goTo", "drop", "setPins", "pinnedAt", "moveWindows", "pin", "quit",
+    "savePin", "syncPinMoves", "rejectPinMoves", "reorderWorkspaces"].map(name => {
+    const start = src.indexOf("  function " + name + "(")
+    assert.notEqual(start, -1)
+    return [name, new Function("root", "Model", "settings", "Hyprland", "pinTimeout", "Date",
+      "return " + src.slice(start, src.indexOf("\n  }", start) + 4))]
+  })
+})()
+
+function actions() {
   const saves = [], commands = []
   let now = 0
   const pinTimeout = { restart() { this.running = true }, stop() { this.running = false } }
@@ -73,14 +83,10 @@ function actions() {
     if (callback) saves.push((pins = root.pins) => callback({ pins }))
     return true
   } }
-  for (const name of ["goTo", "drop", "setPins", "pinnedAt", "moveWindows", "pin", "quit",
-    "savePin", "syncPinMoves", "rejectPinMoves", "reorderWorkspaces"]) {
-    const start = src.indexOf("  function " + name + "(")
-    assert.notEqual(start, -1)
-    const body = src.slice(start, src.indexOf("\n  }", start) + 4)
-    root[name] = new Function("root", "Model", "settings", "Hyprland", "pinTimeout", "Date", "return " + body)(
-      root, M, settings, { dispatch: cmd => commands.push(cmd) }, pinTimeout, { now: () => now })
-  }
+  const hyprland = { dispatch: cmd => commands.push(cmd) }
+  const clock = { now: () => now }
+  for (const [name, compile] of actionBodies)
+    root[name] = compile(root, M, settings, hyprland, pinTimeout, clock)
   return { root, saves, commands, pinTimeout, advance(ms) { now += ms; root.syncPinMoves() } }
 }
 
@@ -131,9 +137,9 @@ function moves(commands) {
   })
 }
 
-for (const target of ["3", "1"]) {
-  for (const phase of ["one batch", "second queued", "first dispatched", "partial update", "model caught up"]) {
-    test(`1 -> 2 -> ${target} includes both sources with ${phase}`, () => {
+test("1 -> 2 -> target includes both sources across all dispatch phases", () => {
+  for (const target of ["3", "1"]) {
+    for (const phase of ["one batch", "second queued", "first dispatched", "partial update", "model caught up"]) {
       const { root, saves, commands, pinTimeout } = actions()
       root.windows = windows()
       root.drop("app", 1, "2")
@@ -157,7 +163,7 @@ for (const target of ["3", "1"]) {
       const expected = dispatched ? ["1->2", "2->2"] : []
       if (dispatched || target === "3") expected.push("1->" + target, "2->" + target)
       expected.push("3->" + target, "4->" + target)
-      assert.deepEqual(moves(commands), expected)
+      assert.deepEqual(moves(commands), expected, `${target} / ${phase}`)
       assert.equal(pinTimeout.running, true)
       if (dispatched) {
         // An unrelated model refresh may still report workspace 1.
@@ -171,12 +177,12 @@ for (const target of ["3", "1"]) {
       assert.equal(root.pinRoutes.size, 0)
       assert.equal(pinTimeout.running, false)
       assert.deepEqual(moves(commands), expected)
-    })
+    }
   }
-}
+})
 
-for (const phase of ["delayed model", "partial update", "model caught up before save", "route expired before save"]) {
-  test(`dragging the still visible original icon only takes its handles (${phase})`, () => {
+test("dragging the still visible original icon only takes its handles across phases", () => {
+  for (const phase of ["delayed model", "partial update", "model caught up before save", "route expired before save"]) {
     const { root, saves, commands, advance, pinTimeout } = actions()
     root.windows = windows()
     root.drop("app", 1, "2")
@@ -193,11 +199,11 @@ for (const phase of ["delayed model", "partial update", "model caught up before 
     if (phase === "route expired before save") advance(pinTimeout.interval)
     saves.shift()()
     const expected = phase === "partial update" ? ["2->3"] : ["1->3", "2->3"]
-    assert.deepEqual(moves(commands), ["1->2", "2->2", ...expected])
+    assert.deepEqual(moves(commands), ["1->2", "2->2", ...expected], phase)
     assert.deepEqual(root.pins, { 3: ["app"] })
     assert.deepEqual(Object.keys(root.pendingMoves), [])
-  })
-}
+  }
+})
 
 test("a second drop from the original icon cannot follow replacements or unrelated moves", () => {
   const { root, saves, commands } = actions()

@@ -89,45 +89,51 @@ Item {
     property var paths: []
     property var plan: null
     property string snapshot: ""
+    property bool verified: false
 
     function begin() {
       paths = watch.directories
       plan = null
-      inspect()
+      snapshot = ""
+      verified = false
+      const script = decodeURIComponent(Qt.resolvedUrl("scripts/folder-watch.py").toString().replace(/^file:\/\//, ""))
+      probe.submit(["timeout", "-k", "0.3", "3", "python3", "-BIS", script, "--two-phase", watch.stateDir, watch.layoutDir].concat(paths))
     }
     function cancel() {
       probe.submit(null)
       submit(null)
     }
-    function inspect() {
-      const script = decodeURIComponent(Qt.resolvedUrl("scripts/folder-watch.py").toString().replace(/^file:\/\//, ""))
-      probe.submit(["timeout", "-k", "0.3", "3", "python3", "-BIS", script, watch.stateDir, watch.layoutDir].concat(paths))
-    }
 
-    // Recheck the inode map after inotifywait has attached. A link or a
-    // missing directory may have changed during installation itself.
+    // Recheck the inode map in the same helper after inotifywait has attached.
+    // A link or a missing directory may have changed during installation itself.
     property LatestProcess probe: LatestProcess {
-      stdout: StdioCollector { id: output; waitForEnd: true }
+      stdinEnabled: true
+      stdout: SplitParser {
+        onRead: function(line) {
+          if (!probe.current || watch.starting !== job) return
+          if (job.plan) {
+            job.verified = line === job.snapshot
+            return
+          }
+          job.snapshot = line
+          try { job.plan = JSON.parse(line) }
+          catch (error) { watch.failed(job); return }
+          job.submit(["/usr/bin/env", "LC_ALL=C", "inotifywait", "-m",
+            "-e", "create,delete,moved_to,moved_from,close_write,move_self,delete_self,unmount",
+            "--no-newline", "--format", "%e:%w%f%0", "--"].concat(Object.values(job.plan.nodes)))
+        }
+      }
       onDone: function(ok) {
         if (watch.starting !== job) return
-        if (!ok) { watch.failed(job); return }
-        if (job.plan) {
-          if (job.snapshot === output.text) watch.activate(job)
-          else watch.restart()
-          return
-        }
-        job.snapshot = output.text
-        try { job.plan = JSON.parse(job.snapshot) }
-        catch (error) { watch.failed(job); return }
-        job.submit(["/usr/bin/env", "LC_ALL=C", "inotifywait", "-m",
-          "-e", "create,delete,moved_to,moved_from,close_write,move_self,delete_self,unmount",
-          "--no-newline", "--format", "%e:%w%f%0", "--"].concat(Object.values(job.plan.nodes)))
+        if (!ok || !job.plan) watch.failed(job)
+        else if (job.verified) watch.activate(job)
+        else watch.restart()
       }
     }
 
     stderr: SplitParser {
       onRead: function(line) {
-        if (job.current && watch.starting === job && line === "Watches established.") job.inspect()
+        if (job.current && watch.starting === job && line === "Watches established.") probe.write("\n")
       }
     }
     stdout: SplitParser {

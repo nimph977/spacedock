@@ -5,8 +5,8 @@ ShellRoot {
   id: shell
   property var config: ({trash: true, trashCount: false})
   property bool displayAwake: true
-  property var solidPalette: ({accent: "blue", background: "black"})
-  property var ink: solidPalette
+  property var iconPalette: ({accent: "blue", background: "black"})
+  property var ink: iconPalette
   property var trash: basket
   property bool hasFiles: false
   property bool failStart: false

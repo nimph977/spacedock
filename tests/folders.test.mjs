@@ -1,14 +1,17 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync,
   utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 import { crc32 } from "node:zlib"
+
+const execFileAsync = promisify(execFile)
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const model = { exports: {} }
@@ -331,22 +334,30 @@ elif os.environ["MODE"] == "rewrite":
   }
 })
 
-function offscreen(t, { home, env }, source) {
+async function offscreen(t, { home, env }, source) {
   symlinkSync(join(root, "LatestProcess.qml"), join(home, "LatestProcess.qml"))
   writeFileSync(join(home, "shell.qml"), source)
-  const result = spawnSync("qs", ["--no-color", "-p", home], {
-    env: { ...env, XDG_RUNTIME_DIR: home, QT_QPA_PLATFORM: "offscreen", QT_QUICK_BACKEND: "software",
-      DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(home, "no-bus"), QS_DISABLE_FILE_WATCHER: "1" },
-    cwd: home, timeout: 6000, killSignal: "SIGKILL", encoding: "utf8"
-  })
-  if (result.error?.code === "ENOENT") return t.skip("requires Quickshell")
-  const log = result.stdout + result.stderr
-  assert.equal(result.status, 0, log)
+  let status = 0, stdout = "", stderr = ""
+  try {
+    ({ stdout, stderr } = await execFileAsync("qs", ["--no-color", "-p", home], {
+      env: { ...env, XDG_RUNTIME_DIR: home, QT_QPA_PLATFORM: "offscreen", QT_QUICK_BACKEND: "software",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(home, "no-bus"), QS_DISABLE_FILE_WATCHER: "1" },
+      cwd: home, timeout: 6000, killSignal: "SIGKILL", encoding: "utf8"
+    }))
+  } catch (err) {
+    if (err.code === "ENOENT") return t.skip("requires Quickshell")
+    status = err.code ?? 1
+    stdout = err.stdout ?? ""
+    stderr = err.stderr ?? ""
+  }
+  const log = stdout + stderr
+  assert.equal(status, 0, log)
   assert.doesNotMatch(log, /(?:WARN|ERROR).*\.qml[\[: ]|(?:Type|Reference|Syntax)Error:|Binding loop|ERROR:/, log)
   return log
 }
 
-test("a closed stack scans once when the watcher attaches and still works without it", t => {
+describe("offscreen folder components", { concurrency: 6 }, () => {
+test("a closed stack scans once when the watcher attaches and still works without it", async t => {
   const fx = fixture(t)
   const { home } = fx
   for (const file of ["Model.js", "FolderListing.qml"]) writeFileSync(join(home, file), readFileSync(join(root, file)))
@@ -356,7 +367,7 @@ with open("calls", "a") as log:
     print(sys.argv[1], sys.argv[3], file=log)
 print('{"count":0,"failed":false,"partial":false,"items":[]}')
 `)
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 ShellRoot {
   id: root
@@ -378,10 +389,37 @@ ShellRoot {
     ["/fallback 3", "/opened 120", "/stack 3"])
 })
 
-test("Qt switches from an evicted local thumbnail to the desktop hit and reloads it when the key changes", t => {
+test("software rendering keeps a thumbnail visible without a shader mask", async t => {
+  const fx = fixture(t)
+  for (const file of ["FileThumb.qml", "RoundedMask.qml"]) symlinkSync(join(root, file), join(fx.home, file))
+  const log = await offscreen(t, fx, `import QtQuick
+import Quickshell
+ShellRoot {
+  id: root
+  property int artRadius: 12
+  function thumbSource() { return "data:image/png;base64,${wide.toString("base64")}" }
+  function kindIconSource() { return "" }
+  Window {
+    width: 128; height: 128; visible: true
+    FileThumb { id: thumb; anchors.fill: parent; entry: ({}); dock: root }
+  }
+  Timer {
+    running: true; repeat: true; interval: 30
+    onTriggered: {
+      const image = thumb.children.find(child => child instanceof Image)
+      if (image.status !== Image.Ready || image.GraphicsInfo.api !== GraphicsInfo.Software) return
+      console.log("THUMB", image.visible, image.paintedWidth, image.layer.enabled)
+      Qt.quit()
+    }
+  }
+}`)
+  if (log) assert.match(log, /THUMB true 128 false/, log)
+})
+
+test("Qt switches from an evicted local thumbnail to the desktop hit and reloads it when the key changes", async t => {
   const fx = fixture(t)
   const { home, cache } = fx
-  for (const file of ["Model.js", "FileThumb.qml"]) symlinkSync(join(root, file), join(home, file))
+  for (const file of ["Model.js", "FileThumb.qml", "RoundedMask.qml"]) symlinkSync(join(root, file), join(home, file))
   const thumbSource = readFileSync(join(root, "Spacedock.qml"), "utf8").match(/function thumbSource\(entry\) \{[\s\S]*?\n  \}/)[0]
   mkdirSync(join(cache, "spacedock/thumbs"), { recursive: true })
   writeFileSync(join(cache, "spacedock/thumbs", "a".repeat(32) + ".png"), png)
@@ -389,7 +427,7 @@ test("Qt switches from an evicted local thumbnail to the desktop hit and reloads
   const path = join(cache, "thumbnails/normal/fixture.png")
   writeFileSync(path, wide)
   writeFileSync(path + ".new", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAAAAAC86un7AAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64")
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 import Quickshell.Io
 import "Model.js" as Model
@@ -435,8 +473,8 @@ ShellRoot {
   if (log) assert.match(log, /THUMB 128 128[\s\S]*THUMB 128 64[\s\S]*THUMB 64 128/, log)
 })
 
-test("Quickshell drops cancelled output and executes only the latest queued request", t => {
-  const log = offscreen(t, fixture(t), [
+test("Quickshell drops cancelled output and executes only the latest queued request", async t => {
+  const log = await offscreen(t, fixture(t), [
     "import QtQuick", "import Quickshell", "import Quickshell.Io",
     "ShellRoot {",
     "  LatestProcess {",
@@ -458,8 +496,8 @@ test("Quickshell drops cancelled output and executes only the latest queued requ
   assert.doesNotMatch(log, /read-unused|delivered-false/)
 })
 
-test("a failed start releases the queue and repeated refreshes keep one follow-up", t => {
-  const log = offscreen(t, fixture(t), `import QtQuick
+test("a failed start releases the queue and repeated refreshes keep one follow-up", async t => {
+  const log = await offscreen(t, fixture(t), `import QtQuick
 import Quickshell
 import Quickshell.Io
 ShellRoot {
@@ -485,7 +523,7 @@ ShellRoot {
 
 function popupComponents(home) {
   for (const file of ["Model.js", "FolderIcon.qml", "FolderListing.qml", "FolderPopup.qml",
-    "QuickLook.qml", "FileThumb.qml", "SmoothIcon.qml"])
+    "QuickLook.qml", "FileThumb.qml", "RoundedMask.qml", "SmoothIcon.qml"])
     writeFileSync(join(home, file), readFileSync(join(root, file)))
   mkdirSync(join(home, "Commons"))
   for (const [type, body] of Object.entries({
@@ -501,14 +539,14 @@ function popupComponents(home) {
   })) writeFileSync(join(home, "Commons", type + ".qml"), "pragma Singleton\nimport QtQuick\nQtObject { " + body + " }")
 }
 
-test("folder popups fit short and narrow displays and Quick Look tracks keyless metadata", t => {
+test("folder popups fit short and narrow displays and Quick Look tracks keyless metadata", async t => {
   const fx = fixture(t)
   popupComponents(fx.home)
-  const log = offscreen(t, fx, readFileSync(join(root, "tests/folder-popup.qml"), "utf8"))
+  const log = await offscreen(t, fx, readFileSync(join(root, "tests/folder-popup.qml"), "utf8"))
   if (log) assert.match(log, /POPUP_OK/)
 })
 
-test("a busy stack opens at full size and refreshes the current subfolder after stale Quick Look", t => {
+test("a busy stack opens at full size and refreshes the current subfolder after stale Quick Look", async t => {
   const fx = fixture(t)
   const { env, home, dir } = fx
   popupComponents(home)
@@ -535,11 +573,11 @@ if note.read_text() == "old":
     note.write_text("updated")
 runpy.run_path(os.environ["READER"], run_name="__main__")
 `)
-  const log = offscreen(t, fx, readFileSync(join(root, "tests/folders.qml"), "utf8"))
+  const log = await offscreen(t, fx, readFileSync(join(root, "tests/folders.qml"), "utf8"))
   if (log) assert.match(log, /FOLDER_OK/)
 })
 
-for (const deadline of ["soft", "hard"]) test(`${deadline} thumbnail deadlines advance past failures and resume only the current folder`, t => {
+for (const deadline of ["soft", "hard"]) test(`${deadline} thumbnail deadlines advance past failures and resume only the current folder`, async t => {
   const fx = fixture(t)
   const { dir, home, env } = fx
   for (const file of ["Model.js", "FolderListing.qml", "scripts"])
@@ -574,7 +612,7 @@ batch.__globals__["preview"] = decode
 batch(sys.argv[2], sys.argv[3:], False, seconds=0)
 `)
   const thumbCommand = readFileSync(join(root, "Spacedock.qml"), "utf8").match(/function thumbCommand\(folder, entries\) \{[\s\S]*?\n  \}/)[0]
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 import "Model.js" as Model
 ShellRoot {
@@ -605,7 +643,7 @@ ShellRoot {
   assert.match(log, /READY leave\.png[\s\S]*READY one\.png[\s\S]*READY two\.png[\s\S]*READY z\.png/)
 })
 
-test("watch replacement keeps state events flowing until the new watches are confirmed", t => {
+test("watch replacement keeps state events flowing until the new watches are confirmed", async t => {
   if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
   const fx = fixture(t)
   const { home, dir, env } = fx
@@ -623,7 +661,7 @@ for path; do
 done
 exec /usr/bin/inotifywait "$@"
 `, { mode: 0o700 })
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 ShellRoot {
   FolderWatch {
@@ -646,7 +684,7 @@ ShellRoot {
   if (log) assert.match(log, /HANDOVER true true/, log)
 })
 
-test("folder edits preserve __proto__ as data through a settings save and reload", t => {
+test("folder edits preserve __proto__ as data through a settings save and reload", async t => {
   const fx = fixture(t)
   const { home } = fx
   const path = join(home, ".config/omarchy/spacedock.json")
@@ -657,7 +695,7 @@ test("folder edits preserve __proto__ as data through a settings save and reload
   assert.deepEqual(M.editFolder(raw, 0, { sort: "name" }), [expected])
   for (const file of ["Model.js", "ConfigStore.qml", "scripts"])
     symlinkSync(join(root, file), join(home, file))
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 import "Model.js" as Model
 ShellRoot {
@@ -670,7 +708,7 @@ ShellRoot {
   if (log) assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).folders, [expected])
 })
 
-test("one watch follows parent replacements and retargeted links and refreshes both aliases", t => {
+test("one watch follows parent replacements and retargeted links and refreshes both aliases", async t => {
   if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
   const fx = fixture(t)
   const { home, dir, env } = fx
@@ -683,11 +721,11 @@ test("one watch follows parent replacements and retargeted links and refreshes b
   writeFileSync(join(dir, "other/new"), "")
   symlinkSync("parent/sub", join(dir, "link"))
   symlinkSync("link", join(dir, "alias"))
-  const log = offscreen(t, fx, readFileSync(join(root, "tests/folder-watch.qml"), "utf8"))
+  const log = await offscreen(t, fx, readFileSync(join(root, "tests/folder-watch.qml"), "utf8"))
   if (log) assert.match(log, /ALIAS_OK/)
 })
 
-test("restarting a lost watch reconciles launcher and layout edits made only during the gap", t => {
+test("restarting a lost watch reconciles launcher and layout edits made only during the gap", async t => {
   if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
   const fx = fixture(t)
   const { home, env } = fx
@@ -706,7 +744,7 @@ test("restarting a lost watch reconciles launcher and layout edits made only dur
 if mkdir "$HOME/once" 2>/dev/null; then exec timeout 0.9 /usr/bin/inotifywait "$@"; fi
 exec /usr/bin/inotifywait "$@"
 `, { mode: 0o700 })
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 import Quickshell.Io
 ShellRoot {
@@ -758,7 +796,7 @@ ShellRoot {
   if (log) assert.match(log, /OUTAGE_OK/)
 })
 
-test("the observer verifies link targets again before announcing readiness", t => {
+test("the observer verifies link targets again before announcing readiness", async t => {
   if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
   const fx = fixture(t)
   const { home, env } = fx
@@ -773,7 +811,7 @@ test("the observer verifies link targets again before announcing readiness", t =
 if mkdir "$HOME/once" 2>/dev/null; then ln -sfn new "$HOME/alias"; fi
 exec /usr/bin/inotifywait "$@"
 `, { mode: 0o700 })
-  const log = offscreen(t, fx, `import QtQuick
+  const log = await offscreen(t, fx, `import QtQuick
 import Quickshell
 import Quickshell.Io
 ShellRoot {
@@ -793,4 +831,5 @@ ShellRoot {
   }
 }`)
   if (log) assert.match(log, /VERIFIED/)
+})
 })

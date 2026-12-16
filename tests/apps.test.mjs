@@ -49,12 +49,9 @@ test("a stack keeps a failed refresh only for the same app", t => {
   if (!existsSync("/usr/bin/quickshell")) return t.skip("requires quickshell")
   const dir = mkdtempSync(join(tmpdir(), "spacedock-icons-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  for (const file of ["IconStack.qml", "SmoothIcon.qml", "Bounce.qml"])
+  for (const file of ["IconStack.qml", "SmoothIcon.qml", "Bounce.qml", "DockFit.js"])
     copyFileSync(new URL("../" + file, import.meta.url), join(dir, file))
   copyFileSync(new URL("icons.qml", import.meta.url), join(dir, "shell.qml"))
-  mkdirSync(join(dir, "Commons"))
-  writeFileSync(join(dir, "Commons/qmldir"), "module qs.Commons\nsingleton Style 1.0 Style.qml\n")
-  writeFileSync(join(dir, "Commons/Style.qml"), "pragma Singleton\nimport QtQuick\nQtObject { property var spacing: ({ sm: 2 }) }")
   writeFileSync(join(dir, "AgentBadge.qml"), "import QtQuick\nItem { property bool motion; property int size; property int pulseMargin: 0 }")
   writeFileSync(join(dir, "A.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16"/></svg>')
   const result = spawnSync("quickshell", ["--no-color", "--path", dir], {

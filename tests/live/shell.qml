@@ -20,7 +20,7 @@ ShellRoot {
     property bool hasFiles: false
     property QtObject trash: QtObject { property int count: 0; property string icon: ""; property bool busy: false }
     property var ink: ({ text: "#fff", accent: "#aaa", background: "#111" })
-    property var solidPalette: ink
+    property var iconPalette: ink
     property string fill: ink.background
     property int radius: 0
     property int artRadius: 0
@@ -28,7 +28,6 @@ ShellRoot {
     property bool reordering: false
     signal reorderStarted()
     signal reorderFinished(var path)
-    function registerDock() {}
     function duration() { return 0 }
     function t(key) { return key }
     function glyphSource() { return "" }

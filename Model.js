@@ -9,6 +9,7 @@
 // windows: [{ key, ws, address, focused }]               (ws >= 1 only)
 
 var SHELF = "shelf"
+var DENSITIES = ["relaxed", "compact", "dense"]
 
 // Omarchy squares its whole UI when Hyprland's rounding is 0; round to at
 // least `min` only when the user keeps rounded corners.
@@ -26,6 +27,10 @@ function dockRadius(config, rounding) {
 // so the gap between the two curves stays `pad` all the way round.
 function innerRadius(outer, pad) {
   return Math.max(0, outer - pad)
+}
+
+function hasBackground(config) {
+  return config.background !== "none" && config.opacity > 0
 }
 
 function isSpaceId(id) {
@@ -57,6 +62,17 @@ function folderList(raw) {
 
 function visibleFolder(f) {
   return f && validFolderPath(f.path)
+}
+
+// Only offer a shortcut for a single new local path. Compare the expanded
+// names but preserve the exact spelling of the dropped directory on disk.
+function pinFolderPath(paths, folders, home) {
+  if (!paths || paths.length !== 1 || !validFolderPath(paths[0]) || !paths[0].startsWith("/")) return ""
+  var path = paths[0].replace(/\/+$/, "")
+  if (!path || folders.some(function(f) {
+    return f.path.replace(/^~(?=\/|$)/, function() { return home }).replace(/\/+$/, "") === path
+  })) return ""
+  return path
 }
 
 // Edit the original entry. Hidden entries and keys from other versions survive.
@@ -112,9 +128,10 @@ function normalizeConfig(raw) {
     opacity: number(c.opacity, 0, 100, 100),
     blur: c.blur === true,
     shadow: c.shadow === true,
-    border: c.border !== false,
+    border: c.background !== "none" && c.border !== false,
     corners: choice(c.corners, ["theme", "rounded", "square"]),
     radius: number(c.radius, 0, 32, 12),
+    density: choice(c.density, DENSITIES),
     // Icons.
     iconSize: number(c.iconSize, 24, 64, 36),
     iconSet: typeof c.iconSet === "string" && /^[a-z0-9_][a-z0-9._+-]*$/.test(c.iconSet) ? c.iconSet : "",
@@ -439,7 +456,7 @@ function folderOptions(f) {
 // partial scan. timeout also covers a blocked filesystem or decoder.
 function listCommand(script, dir, sort, limit) {
   if (!dir || !limit) return null
-  return ["timeout", "-k", "0.3", "2", "python3", "-BES", script, dir,
+  return ["timeout", "-k", "0.3", "2", "python3", "-BIS", script, dir,
     FOLDER_SORTS.indexOf(sort) >= 0 ? sort : "added", String(limit === 3 ? 3 : SHOWN_MAX)]
 }
 
@@ -480,7 +497,7 @@ function sameFolderRows(before, after) {
 
 function previewCommand(script, folder, args, look) {
   if (!args.length) return null
-  return ["timeout", "-k", "0.3", look ? "3" : "13", "python3", "-BES", script,
+  return ["timeout", "-k", "0.3", look ? "3" : "13", "python3", "-BIS", script,
     look ? "look" : "thumbs", folder].concat(args)
 }
 
@@ -654,13 +671,25 @@ function folderPath(r) {
     + "V" + (88.5 - r) + "Q123.5 88.5 " + (123.5 - r) + " 88.5H" + (4.5 + r) + "Q4.5 88.5 4.5 " + (88.5 - r) + "Z"
 }
 
-// A folder's picture on 128×92: a quiet card, as in Files, or `solid` in
-// the accent, as a folder on the dock stands among app icons. Its place's
-// glyph ("downloads") sits on it when it has one. pal: { background,
-// lighter, dark, foreground, muted, accent, colors: colors.toml, radius, font }.
+function iconGradient(pal) {
+  return '<defs><linearGradient id="face" x1="0" y1="0" x2="1" y2="1">'
+    + svgEl("stop", { "stop-color": pal.accent })
+    + svgEl("stop", { offset: 1, "stop-color": pal.end || pal.accent }) + "</linearGradient></defs>"
+}
+
+// Keep the Files card in popups. On the dock use a paper insert, a tab,
+// a hard shadow and a large contrasting place mark on the front flap.
 function folderArt(place, pal, solid) {
-  return svgArt(svgEl("path", { d: folderPath(pal.radius), fill: solid ? pal.accent : pal.lighter })
-    + (place ? svgGlyph(place, 64, 47.5, 36, solid ? pal.background : pal.accent, 2.6) : ""))
+  if (!solid) return svgArt(svgEl("path", { d: folderPath(pal.radius), fill: pal.lighter })
+    + (place ? svgGlyph(place, 64, 47.5, 36, pal.accent, 2.6) : ""))
+  var back = "M8 10Q8 3 15 3H47Q51 3 54 7L59 13H113Q120 13 120 20V80Q120 86 113 86H15Q8 86 8 80Z"
+  return svgArt(iconGradient(pal)
+    + svgEl("path", { d: back, fill: pal.shadow, transform: "translate(0 4)" })
+    + svgEl("path", { d: back, fill: pal.mark, stroke: pal.edge, "stroke-width": 2.5 })
+    + svgEl("rect", { x: 18, y: 21, width: 92, height: 45, rx: 4, fill: pal.paper })
+    + svgEl("rect", { x: 8, y: 31, width: 112, height: 55, rx: 7, fill: "url(#face)", stroke: pal.edge, "stroke-width": 2.5 })
+    + (place ? svgGlyph(place, 64, 58, 46, pal.background, 5)
+      : svgEl("rect", { x: 18, y: 71, width: 30, height: 5, rx: 2, fill: pal.background, opacity: 0.45 })))
 }
 
 // A stand-in for a file with no thumbnail, on 128×92: a page with text
@@ -1327,40 +1356,56 @@ function toCss(c) {
   }).join("")
 }
 
+function fitCss(css, bg, ratio) {
+  var c = parseCss(css)
+  return c ? toCss(readable(c, bg, ratio)) : css
+}
+
 // The art palette (folderArt, kindArt) fitted to the surface it lies on:
 // the paper (lighter, dark) stands off it at 2:1, so a folder or a card
 // keeps its shape, and the accent and kind colours drawn on the paper read
 // there at 3:1.
 function fitPalette(pal, surface) {
-  function fit(css, bg, ratio) {
-    var c = parseCss(css)
-    return c ? toCss(readable(c, bg, ratio)) : css
-  }
   var out = Object.assign({}, pal)
-  out.lighter = fit(pal.lighter, surface, 2)
-  out.dark = fit(pal.dark, surface, 2)
+  out.lighter = fitCss(pal.lighter, surface, 2)
+  out.dark = fitCss(pal.dark, surface, 2)
   var paper = parseCss(out.lighter) || surface
-  out.accent = fit(pal.accent, paper, 3)
-  out.muted = fit(pal.muted, paper, 3)
+  out.accent = fitCss(pal.accent, paper, 3)
+  out.muted = fitCss(pal.muted, paper, 3)
   out.colors = {}
-  for (var k in pal.colors || {}) out.colors[k] = fit(pal.colors[k], paper, 3)
+  for (var k in pal.colors || {}) out.colors[k] = fitCss(pal.colors[k], paper, 3)
   return out
 }
 
-// Solid dock icons (folders, drives, tailnet machines) fill their shape in
+// Flat dock icons (drives and tailnet machines) fill their shape in
 // the accent directly over the dock's backdrop, with their glyph cut out in
 // the background colour: fit the fill against the dock and the glyph against
-// the fill, so a bright wallpaper does not flip a solid folder dark-on-dark.
+// the fill to keep the smaller symbols legible.
 function fitSolidPalette(pal, surface) {
-  function fit(css, bg, ratio) {
-    var c = parseCss(css)
-    return c ? toCss(readable(c, bg, ratio)) : css
-  }
   var out = Object.assign({}, pal)
-  out.accent = fit(pal.accent, surface, 3)
+  out.accent = fitCss(pal.accent, surface, 3)
   var fill = parseCss(out.accent) || surface
-  out.background = fit(pal.background, fill, 3)
+  out.background = fitCss(pal.background, fill, 3)
   return out
+}
+
+// Keep Omarchy's icon colours independent of the wallpaper. When the main
+// colour blends into it, adjust the silhouette instead of tinting the face.
+function dockIconPalette(pal, roles, surface) {
+  var accent = roles.icon_main || toCss(parseCss(pal.accent))
+  var fill = parseCss(accent)
+  var ink = fitCss(roles.icon_contrast || pal.background, fill, 4.5)
+  var end = roles.icon_main_end || accent
+  var shadow = roles.icon_shadow || pal.dark
+  return {
+    accent: accent,
+    end: contrast(parseCss(end), parseCss(ink)) >= 3 ? end : accent,
+    background: ink,
+    shadow: shadow,
+    edge: contrast(fill, surface) < 2 ? fitCss(shadow, surface, 3) : "none",
+    paper: roles.icon_paper || pal.foreground,
+    mark: roles.icon_mark || pal.muted
+  }
 }
 
 // Hyprland's ignore_alpha threshold for the dock's blur rule: high enough to
@@ -1405,8 +1450,8 @@ function parseTailnet(raw) {
       id: id,
       name: host && host.toLowerCase() !== "localhost" ? host : dns.split(".")[0] || host,
       dns: dns,
-      ipv4: ips.filter(function(ip) { return /^100\./.test(ip) })[0] || "",
-      ipv6: ips.filter(function(ip) { return /^fd7a:115c:a1e0:/i.test(ip) })[0] || "",
+      ipv4: ips.find(function(ip) { return /^100\./.test(ip) }) || "",
+      ipv6: ips.find(function(ip) { return /^fd7a:115c:a1e0:/i.test(ip) }) || "",
       os: String(p.OS || "").toLowerCase(),
       canSend: fileSharing && target
     })
@@ -1437,14 +1482,17 @@ function osGlyph(os) {
 // A tapered wastebasket. The open rim and paper above it distinguish the
 // two states even at the smallest dock size.
 function trashArt(full, pal) {
-  var ink = pal.background, fill = pal.accent
-  var paper = full ? svgEl("path", { d: "M32 35L20 12 46 2 58 22 68 3 95 13 90 23 107 19 96 40Z", fill: fill })
-    + svgEl("path", { d: "M51 11l10 19M93 16l-7 14", stroke: ink, "stroke-width": 5 }) : ""
+  var ink = pal.background, shadow = pal.shadow || ink
+  var body = "M20 39H108L98 108Q97 116 88 116H40Q31 116 30 108Z"
+  var paper = full ? svgEl("path", { d: "M34 38L21 15 48 5 59 23 69 5 94 14 90 24 106 21 96 39Z",
+    fill: pal.paper || ink, stroke: shadow, "stroke-width": 3, "stroke-linejoin": "round" })
+    + svgEl("path", { d: "M48 6L63 32M94 14L86 32", stroke: shadow, "stroke-width": 3 }) : ""
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
-    + paper
-    + svgEl("path", { d: "M19 38H109L98 111Q97 120 88 120H40Q31 120 30 111Z", fill: full ? fill : ink, stroke: fill, "stroke-width": 7 })
-    + svgEl("rect", { x: 11, y: 30, width: 106, height: 15, rx: 5, fill: fill, stroke: ink, "stroke-width": 4 })
-    + svgEl("path", { d: "M42 59L47 102M64 59V102M86 59L81 102", fill: "none", stroke: full ? ink : fill,
+    + iconGradient(pal) + paper
+    + svgEl("path", { d: body, fill: shadow, transform: "translate(0 4)" })
+    + svgEl("path", { d: body, fill: "url(#face)", stroke: pal.edge || "none", "stroke-width": 3 })
+    + svgEl("rect", { x: 13, y: 32, width: 102, height: 14, rx: 5, fill: pal.accent, stroke: shadow, "stroke-width": 3 })
+    + svgEl("path", { d: "M43 60L47 100M64 60V100M85 60L81 100", fill: "none", stroke: ink,
       "stroke-width": 7, "stroke-linecap": "round" }) + "</svg>"
 }
 
@@ -1505,10 +1553,11 @@ if (typeof module !== "undefined") module.exports = {
   trashCount: trashCount, trashArt: trashArt,
   driveArt: driveArt, parseDrives: parseDrives, DRIVE_ICON: DRIVE_ICON,
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, currentPeer: currentPeer, osGlyph: osGlyph,
-  contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, blurIgnoreAlpha: blurIgnoreAlpha,
+  contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, dockIconPalette: dockIconPalette, blurIgnoreAlpha: blurIgnoreAlpha,
   omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
   pinMove: pinMove, trackPinMoves: trackPinMoves,
   isSpaceId: isSpaceId, canVisit: canVisit, liveWindows: liveWindows, folderList: folderList, editFolder: editFolder, validFolderPath: validFolderPath,
+  pinFolderPath: pinFolderPath, hasBackground: hasBackground,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   workspacePath: workspacePath, rotateSlots: rotateSlots, workspaceGap: workspaceGap,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,

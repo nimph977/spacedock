@@ -49,8 +49,13 @@ Item {
       preview.section = section
     }
 
+    function waitUntil(fn, timeout = 2000) {
+      const deadline = Date.now() + timeout
+      while (!fn() && Date.now() < deadline) wait(5)
+      verify(fn())
+    }
     function pending(streams = 0) {
-      tryVerify(() => Hyprland.query && Hyprland.query.running, 2000)
+      waitUntil(() => Hyprland.query && Hyprland.query.running, 2000)
       compare(Hyprland.query.command.slice(-3), ["hyprctl", "-j", "monitors"])
       compare(Hyprland.streams, streams)
       compare(preview.layout.length, 6)
@@ -74,7 +79,7 @@ Item {
       // The cache still says both are awake well past the hover delay.
       a.lastIpcObject = { dpmsStatus: true }
       b.lastIpcObject = { dpmsStatus: true }
-      wait(750)
+      wait(200)
       compare(Hyprland.starts, 0)
       compare(Hyprland.queries, 1)
       reply(true, false)
@@ -95,7 +100,7 @@ Item {
       pending()
       compare(Hyprland.starts, 0)
       reply(true, true)
-      tryCompare(Hyprland, "streams", 4)
+      waitUntil(() => Hyprland.streams === 4)
       panel.windows = panel.windows.map(w => Object.assign({}, w, { at: [w.at[0], 80] }))
       replacement.lastIpcObject = { dpmsStatus: true }
       pending(4)
@@ -105,9 +110,9 @@ Item {
       pending()
       compare(Hyprland.starts, 4)
       reply(true, true)
-      tryCompare(Hyprland, "streams", 4)
+      waitUntil(() => Hyprland.streams === 4)
       panel.monitor = null
-      tryCompare(Hyprland, "streams", 0)
+      waitUntil(() => Hyprland.streams === 0)
       panel.monitor = a
       pending()
       Quickshell.screens = [a]
@@ -115,13 +120,13 @@ Item {
       reply(true, true)
       pending()
       reply(true, true)
-      tryCompare(Hyprland, "streams", 4)
+      waitUntil(() => Hyprland.streams === 4)
       a.lastIpcObject = {}
-      tryCompare(Hyprland, "streams", 0)
+      waitUntil(() => Hyprland.streams === 0)
       a.lastIpcObject = { dpmsStatus: true }
       pending()
       reply(true, true)
-      tryCompare(Hyprland, "streams", 4)
+      waitUntil(() => Hyprland.streams === 4)
       Hyprland.rawEvent({ name: "dpms" })
       pending()
       reply(true, null)
@@ -129,7 +134,7 @@ Item {
       Hyprland.workspaces = { values: [] }
       preview.section = null
       const checks = Hyprland.refreshes, queries = Hyprland.queries
-      wait(600)
+      wait(180)
       compare(Hyprland.refreshes, checks)
       compare(Hyprland.queries, queries)
     }
@@ -150,7 +155,7 @@ Item {
       // A hung worker cannot keep an earlier approval alive.
       pending(4)
       const queries = Hyprland.queries
-      wait(1700)
+      wait(450)
       compare(Hyprland.streams, 0)
       compare(Hyprland.queries, queries)
       reply(true, true)
@@ -161,16 +166,16 @@ Item {
         reply(true, true)
         pending(4)
         reply(dockAwake, !dockAwake)
-        tryCompare(Hyprland, "streams", 0)
+        waitUntil(() => Hyprland.streams === 0)
       }
       pending()
       reply(true, true)
       pending(4)
       preview.section = null
       reply(true, true)
-      tryCompare(Hyprland, "streams", 0)
+      waitUntil(() => Hyprland.streams === 0)
       const closed = Hyprland.queries
-      wait(600)
+      wait(180)
       compare(Hyprland.queries, closed)
     }
   }

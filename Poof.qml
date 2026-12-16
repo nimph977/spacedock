@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Effects
-import qs.Commons
 import qs.Commons as Commons
 
 // The puff of smoke an icon pulled off the dock vanishes in, as a widget

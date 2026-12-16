@@ -15,7 +15,7 @@ Item {
   property var folderItem: null
   readonly property var dock: dockWindow.dock
   readonly property var folder: folderItem ? folderItem.folder : null
-  readonly property var listing: nested ? subfolder.result : folderItem ? folderItem.listing : null
+  readonly property var listing: nested ? (subfolderLoader.item ? subfolderLoader.item.result : null) : folderItem ? folderItem.listing : null
   // A closed stack knows the total but only owns a sample. Reserve the
   // card's space without creating clickable or draggable sample rows.
   readonly property bool loading: !listing || !!listing.sample
@@ -50,12 +50,17 @@ Item {
     value: pop.here
     when: pop.nested && !!pop.folderItem
   }
-  FolderListing {
-    id: subfolder
-    dock: pop.dock
-    path: pop.nested ? pop.here : ""
-    sort: pop.folder ? pop.folder.sort : "added"
-    limit: pop.nested ? Model.SHOWN_MAX : 0
+  Loader {
+    id: subfolderLoader
+    active: pop.nested
+    sourceComponent: Component {
+      FolderListing {
+        dock: pop.dock
+        path: pop.here
+        sort: pop.folder ? pop.folder.sort : "added"
+        limit: Model.SHOWN_MAX
+      }
+    }
   }
 
   // The overlay can extend above a short display. Stay inside both bounds.
@@ -250,8 +255,8 @@ Item {
           onClicked: blade.more ? pop.openFolder() : pop.open(blade.entry)
           Drag.dragType: Drag.Automatic
           Drag.supportedActions: Qt.CopyAction
-          Drag.mimeData: blade.entry ? ({ "text/uri-list": Model.fileUrl(blade.entry.path) + "\r\n" }) : ({})
-          Drag.imageSource: bladeIcon.entry ? pop.dock.fileIconSource(bladeIcon.entry) : ""
+          Drag.mimeData: (bladeMouse.pressed || bladeDrag.active) && blade.entry ? ({ "text/uri-list": Model.fileUrl(blade.entry.path) + "\r\n" }) : ({})
+          Drag.imageSource: (bladeMouse.pressed || bladeDrag.active) && bladeIcon.entry ? pop.dock.fileIconSource(bladeIcon.entry) : ""
           Drag.imageSourceSize: Qt.size(fan.icon, fan.icon)
           Drag.active: bladeDrag.active && !!blade.entry
           Drag.onDragFinished: pop.dragEnded()
@@ -425,7 +430,7 @@ Item {
       cellHeight: card.cellH
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-      cacheBuffer: card.cellH * 2
+      cacheBuffer: 0
       model: card.visible && card.grid ? pop.rows : []
       delegate: Rectangle {
         id: cellBox
@@ -468,8 +473,8 @@ Item {
           onClicked: pop.open(cellBox.modelData)
           Drag.dragType: Drag.Automatic
           Drag.supportedActions: Qt.CopyAction
-          Drag.mimeData: ({ "text/uri-list": Model.fileUrl(cellBox.modelData.path) + "\r\n" })
-          Drag.imageSource: pop.dock.fileIconSource(cellIcon.entry)
+          Drag.mimeData: cellMouse.pressed || cellDrag.active ? ({ "text/uri-list": Model.fileUrl(cellBox.modelData.path) + "\r\n" }) : ({})
+          Drag.imageSource: cellMouse.pressed || cellDrag.active ? pop.dock.fileIconSource(cellIcon.entry) : ""
           Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
           Drag.active: cellDrag.active
           Drag.onDragFinished: pop.dragEnded()
@@ -487,7 +492,7 @@ Item {
       height: card.viewH
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-      cacheBuffer: card.rowH * 4
+      cacheBuffer: 0
       model: card.visible && !card.grid ? pop.rows : []
       delegate: Rectangle {
         id: rowBox
@@ -530,8 +535,8 @@ Item {
           onClicked: pop.open(rowBox.modelData)
           Drag.dragType: Drag.Automatic
           Drag.supportedActions: Qt.CopyAction
-          Drag.mimeData: ({ "text/uri-list": Model.fileUrl(rowBox.modelData.path) + "\r\n" })
-          Drag.imageSource: pop.dock.fileIconSource(rowIcon.entry)
+          Drag.mimeData: rowMouse.pressed || rowDrag.active ? ({ "text/uri-list": Model.fileUrl(rowBox.modelData.path) + "\r\n" }) : ({})
+          Drag.imageSource: rowMouse.pressed || rowDrag.active ? pop.dock.fileIconSource(rowIcon.entry) : ""
           Drag.imageSourceSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
           Drag.active: rowDrag.active
           Drag.onDragFinished: pop.dragEnded()

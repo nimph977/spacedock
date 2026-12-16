@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -73,8 +73,13 @@ test("Qt Quick waits for the current preview's DPMS reply before streaming", t =
     Util: "QtObject { function alpha(c, a) { return c } }"
   })
   write("AgentBadge.qml", "import QtQuick\nItem { property int size; property bool motion }")
-  for (const file of ["Model.js", "KeyedModel.qml", "LatestProcess.qml", "Preview.qml", "tests/tst_preview.qml"])
+  for (const file of ["Model.js", "KeyedModel.qml", "LatestProcess.qml", "tests/tst_preview.qml"])
     copyFileSync(new URL("../" + file, import.meta.url), join(dir, file.split("/").pop()))
+  const preview = readFileSync(new URL("../Preview.qml", import.meta.url), "utf8")
+  assert.ok(preview.includes("id: refresh\n    running: preview.shown && preview.layout.length > 0\n    repeat: true\n    interval: 500"))
+  write("Preview.qml", preview.replace(
+    "id: refresh\n    running: preview.shown && preview.layout.length > 0\n    repeat: true\n    interval: 500",
+    "id: refresh\n    running: preview.shown && preview.layout.length > 0\n    repeat: true\n    interval: 120"))
   const runner = ["/usr/lib/qt6/bin/qmltestrunner", "/usr/lib64/qt6/bin/qmltestrunner"].find(existsSync) || "qmltestrunner6"
   const result = spawnSync(runner, ["-o", "-,txt", "-input", dir, "-import", dir], {
     cwd: dir, timeout: 22000, encoding: "utf8",

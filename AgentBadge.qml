@@ -17,8 +17,8 @@ Item {
   readonly property real pulseScale: 1.25
   readonly property int pulseMargin: Math.ceil(size * (pulseScale - 1) / 2)
 
-  width: size
-  height: size
+  implicitWidth: size
+  implicitHeight: size
   visible: state !== ""
 
   readonly property color tone: state === "waiting" ? Commons.Color.warning : Commons.Color.accent

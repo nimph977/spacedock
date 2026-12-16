@@ -33,7 +33,38 @@ test("unconstrained geometry includes every gap, separator, label and stack", ()
   assert.equal(p.width, 8 + strip.reduce((a, b) => a + b) + (strip.length - 1) * 4)
   assert.equal(p.level, 0)
   assert.deepEqual(p.ids, ["1", "2"])
-  assert.equal(Fit.stackWidth(36, 4, 3), 40)
+  assert.equal(Fit.stackWidth(36, 4, 3), 60)
+  assert.equal(Fit.stackWidth(36, 4, 12), Fit.stackWidth(36, 4, 3))
+})
+
+function densityInput(density, options = {}) {
+  const i = input(2000, options)
+  const spacing = Fit.spacing(density, i.sm, i.md)
+  return { ...i, compact: spacing.compact, md: spacing.inset, sm: spacing.gap }
+}
+
+test("compact matches Omarchy's icon pitch before space runs out", () => {
+  const loose = Fit.plan(densityInput("relaxed"))
+  const compact = Fit.plan(densityInput("compact"))
+  assert.equal(compact.size, loose.size)
+  assert.equal(compact.slot, 48)
+  assert.equal(compact.iconGap, 0)
+  assert.equal(Fit.rowWidth(compact, 3), 144)
+  assert.ok(compact.width < loose.width && compact.gap < loose.gap)
+})
+
+test("extra compact trims slots and all four edges without shrinking the artwork", () => {
+  for (const size of [24, 36, 64]) {
+    const compact = Fit.plan(densityInput("compact", {size}))
+    const dense = Fit.plan(densityInput("dense", {size}))
+    assert.equal(dense.size, size)
+    assert.equal(dense.iconGap, 0)
+    assert.equal(dense.slot, size + 8)
+    assert.equal(dense.gap, 1)
+    assert.ok(dense.width < compact.width)
+    assert.ok(dense.slot + 2 * dense.gap < compact.slot + 2 * compact.gap)
+    assert.equal(Fit.rowWidth(dense, 3), 3 * (size + 8))
+  }
 })
 
 test("spacing, idle folds, smaller icons, then overflow, in order", () => {
@@ -63,7 +94,8 @@ test("fold animations reserve the full row width even at normal spacing", () => 
   })
   const p = Fit.plan(i)
   const full = p.width + Fit.rowWidth(p, 3, 2) - Fit.stackWidth(p.size, i.sm, 3)
-    + Fit.rowWidth(p, 3) + Fit.rowWidth(p, 4) - 2 * p.slot
+    + Fit.rowWidth(p, 3) - Math.max(p.slot, Fit.stackWidth(p.size, i.sm, 3))
+    + Fit.rowWidth(p, 4) - p.slot
   for (const available of [full, full - 1]) {
     const state = { ...i, available }
     const plan = Fit.plan(state)

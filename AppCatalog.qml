@@ -133,7 +133,7 @@ Item {
   }
   Process {
     id: reader
-    command: ["/usr/bin/timeout", "6", "/usr/bin/python3", "-I",
+    command: ["/usr/bin/timeout", "6", "/usr/bin/python3", "-BI",
       decodeURIComponent(Qt.resolvedUrl("scripts/desktop-entries.py").toString().replace(/^file:\/\//, ""))]
     stdinEnabled: true
     onStarted: {

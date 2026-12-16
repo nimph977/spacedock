@@ -23,6 +23,9 @@ Item {
   // Keep the previous workspace open while the pointer stays, space permitting.
   onActiveChanged: if (!active && section && dockWindow.engaged && !dockWindow.fitFrozen) dockWindow.keepOpen(key)
   readonly property bool active: !!section && section.active
+  readonly property bool standalone: active && dockWindow.bare
+  readonly property var ink: standalone ? dock.workspaceInk : dock.ink
+  readonly property alias highlight: highlight
   readonly property var plan: dockWindow.fit.rows[key] || ({ count: 0, label: 0, folded: false })
   readonly property int count: Math.min(plan.count, items.length)
   readonly property bool collapsed: count > 0 && plan.folded && dockWindow.springKey !== key
@@ -47,8 +50,9 @@ Item {
   // Exact row width even while collapsed (row hidden), preventing any 1-frame
   // jump on unfold or preview placement.
   readonly property int fullWidth: Fit.rowWidth(dockWindow.fit, count, pinnedCount)
-  readonly property int extraWidth: Math.max(0, fullWidth - stack.width)
-  readonly property real rowWidth: dockWindow.gridDragging && row.visible && row.implicitWidth > 0 ? row.implicitWidth : fullWidth
+  readonly property int stackWidth: Fit.stackWidth(dockWindow.iconSize, dockWindow.gap, count)
+  readonly property int extraWidth: Math.max(0, fullWidth - stackWidth)
+  readonly property real rowWidth: (dockWindow.gridDragging || changing) && row.visible && row.implicitWidth > 0 ? row.implicitWidth : fullWidth
   width: labelBox.width + content.width + pad * 2
   // Its width once open, for the preview to take its place at once.
   readonly property real openWidth: labelBox.width + rowWidth + pad * 2
@@ -76,9 +80,65 @@ Item {
     return map
   }
 
+  readonly property var order: {
+    var map = {}
+    sec.items.forEach(function(i, n) { map[i.key] = n })
+    return map
+  }
+
+  // An app that opens grows into the open row, one that closes or leaves
+  // shrinks away first: its cell stays (leaving) until then.
+  property bool rowBuilt: false
+  readonly property bool showRow: !sec.collapsed || row.visible
+  onShowRowChanged: {
+    if (showRow) Qt.callLater(function() { if (sec.showRow) sec.rowBuilt = true })
+    else rowBuilt = false
+  }
+  onCollapsedChanged: if (collapsed && Object.keys(leaving).length) syncKeys()
+  readonly property bool animateCells: rowBuilt && dockWindow.animateFold && !collapsed && dock.animates
+  property var leaving: ({})
+  // Cells still growing or shrinking; the row is followed frame by frame.
+  property var growing: ({})
+  readonly property bool changing: Object.keys(growing).length > 0
+  function mark(key, on) {
+    if (!!sec.growing[key] === on) return
+    var next = Object.assign({}, sec.growing)
+    if (on) next[key] = true
+    else delete next[key]
+    sec.growing = next
+  }
+  function syncKeys() {
+    var next = sec.items.map(function(i) { return i.key })
+    var keep = {}
+    if (sec.animateCells) {
+      var old = []
+      for (var i = 0; i < keys.count; i++) old.push(keys.get(i).key)
+      old.forEach(function(k, n) {
+        if (next.indexOf(k) >= 0) return
+        keep[k] = true
+        // Right after the nearest earlier neighbour that stays.
+        var at = 0
+        for (var p = n - 1; p >= 0; p--) {
+          var q = next.indexOf(old[p])
+          if (q >= 0) { at = q + 1; break }
+        }
+        next.splice(at, 0, k)
+      })
+    }
+    keys.sync(next)
+    sec.leaving = keep
+  }
+  function depart(key) {
+    if (!sec.leaving[key]) return
+    for (var i = 0; i < keys.count; i++) if (keys.get(i).key === key) { keys.remove(i); break }
+    var rest = Object.assign({}, sec.leaving)
+    delete rest[key]
+    sec.leaving = rest
+  }
+
   KeyedModel { id: keys }
-  onItemsChanged: keys.sync(sec.items.map(function(i) { return i.key }))
-  Component.onCompleted: keys.sync(sec.items.map(function(i) { return i.key }))
+  onItemsChanged: syncKeys()
+  Component.onCompleted: { syncKeys(); rowBuilt = showRow }
 
   Rectangle {
     anchors.fill: parent
@@ -96,18 +156,27 @@ Item {
     radius: Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
     color: Commons.Color.popups.background
     border.color: Util.alpha(sec.dock.ink.accent, 0.7)
-    border.width: Style.normalBorderWidth
+    border.width: sec.standalone ? 0 : Style.normalBorderWidth
     opacity: sec.lifted ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: sec.dock.duration(140) } }
   }
 
   Rectangle {
+    id: highlight
     anchors.fill: parent
-    radius: Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
-    color: sec.dropTarget ? Style.hoverFill : sec.active ? Style.selectedAccentFill : "transparent"
-    border.width: sec.dropTarget ? 1 : 0
-    border.color: sec.dock.ink.accent
+    anchors.margins: sec.dockWindow.bare && sec.pad > 1 ? 1 : 0
+    radius: sec.dockWindow.bare && !sec.dock.config.border ? sec.dock.radius
+      : Model.innerRadius(sec.dock.radius, sec.dockWindow.gap)
+    color: {
+      if (sec.standalone) {
+        const fill = sec.dock.workspaceFill
+        return sec.dropTarget ? Qt.tint(fill, Util.alpha(sec.ink.accent, 0.16)) : fill
+      }
+      return sec.dropTarget ? Style.hoverFill : sec.active ? Style.selectedAccentFill : "transparent"
+    }
+    border.width: sec.dropTarget && !sec.standalone ? 1 : 0
+    border.color: sec.ink.accent
     Behavior on color { ColorAnimation { duration: sec.dock.duration(180) } }
   }
 
@@ -158,17 +227,17 @@ Item {
         text: sec.ws
         font.pixelSize: sec.dockWindow.fit.font
         font.bold: sec.active
-        color: sec.agentState === "waiting" || sec.urgent ? sec.dock.ink.warning : sec.active ? sec.dock.ink.accent : sec.dock.ink.text
+        color: sec.agentState === "waiting" || sec.urgent ? sec.ink.warning : sec.active ? sec.ink.accent : sec.ink.text
       }
       Image {
         visible: sec.dock.config.layoutIcons
         width: Math.round(sec.dockWindow.iconSize * 0.16)
         height: width
         x: (parent.width - width) / 2
-        // Centred on AppIcon's dots: 4 high, their margin off the bottom.
-        y: parent.height - Math.max(1, Math.round(sec.dockWindow.iconInset / 3)) - 2 - height / 2
+        // Align with the running dots and keep larger marks inside the slot.
+        y: parent.height - Math.max(height, sec.dockWindow.indicatorMargin + (sec.dockWindow.spacing.dot + height) / 2)
         readonly property string mode: (sec.heldSection ? sec.heldSection.layout : sec.dock.layouts[sec.key]) || ""
-        source: visible ? sec.dock.layoutMarkSource(mode, label.color) : ""
+        source: visible ? sec.dock.layoutMarkSource(mode, label.color, sec.standalone) : ""
         sourceSize: Qt.size(width * 2, height * 2)
         smooth: true
         mipmap: true
@@ -222,7 +291,7 @@ Item {
       enabled: sec.dockWindow.animateFold
       NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic }
     }
-    width: Math.round(stack.width + (sec.rowWidth - stack.width) * unfold)
+    width: Math.round(sec.stackWidth + (sec.rowWidth - sec.stackWidth) * unfold)
 
     Row {
       id: row
@@ -237,27 +306,70 @@ Item {
       Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
       Repeater {
         id: cells
-        model: keys
+        model: sec.showRow ? keys : 0
         delegate: Row {
           id: cell
           required property string key
           required property int index
-          visible: index < sec.count
-          readonly property bool split: index > 0 && index === sec.pinnedCount
+          readonly property var pos: sec.order[key]
+          readonly property bool gone: !!sec.leaving[key]
+          visible: gone || pos < sec.count
+          enabled: !gone
+          readonly property bool split: pos > 0 && pos === sec.pinnedCount
           readonly property real centre: appIcon.x + appIcon.width / 2
+          // 0 to 1 as the app comes, back to 0 as it goes.
+          property real grow: 1
+          // The row adds its spacing after every cell: at grow 0, minus that
+          // spacing takes no room at all, so the gap opens with the icon.
+          width: grow < 1 ? (implicitWidth + row.spacing) * grow - row.spacing : implicitWidth
+          opacity: grow
+          transform: [
+            Scale {
+              origin.x: cell.implicitWidth / 2
+              origin.y: cell.height / 2
+              xScale: 0.6 + 0.4 * cell.grow
+              yScale: xScale
+            },
+            // Centred in the room it has so far.
+            Translate { x: (cell.width - cell.implicitWidth) / 2 }
+          ]
+          NumberAnimation on grow {
+            id: growth
+            running: false
+            duration: sec.dock.duration(220)
+            easing.type: Easing.OutCubic
+            onRunningChanged: sec.mark(cell.key, running)
+            onFinished: if (cell.gone) {
+              var k = cell.key
+              Qt.callLater(function() { sec.depart(k) })
+            }
+          }
+          onGoneChanged: {
+            growth.to = gone ? 0 : 1
+            growth.restart()
+          }
+          // Not on the section's first build, nor for an app dropped from
+          // the launcher: it lands in the room already open (AppIcon).
+          Component.onCompleted: if (sec.animateCells && sec.dockWindow.landKey !== key) {
+            grow = 0
+            growth.to = 1
+            growth.restart()
+          }
+          Component.onDestruction: if (sec) sec.mark(cell.key, false)
           DropGap { dockWindow: sec.dockWindow; open: cell.index === sec.gapIndex }
           Rectangle {
             visible: cell.split
             width: 1
             height: Math.round(sec.dockWindow.slotSize * 0.45)
             anchors.verticalCenter: parent.verticalCenter
-            color: sec.dock.ink.text
+            color: sec.ink.text
             opacity: 0.18
           }
-          Item { visible: cell.split; width: Style.spacing.xs; height: 1 }
+          Item { visible: cell.split; width: sec.dockWindow.fit.splitGap; height: 1 }
           AppIcon {
             id: appIcon
             dockWindow: sec.dockWindow
+            ink: sec.ink
             key: cell.key
             item: sec.itemsByKey[cell.key] || null
             ws: sec.ws
@@ -280,19 +392,29 @@ Item {
       }
     }
 
-    IconStack {
-      id: stack
-      dockWindow: sec.dockWindow
+    Loader {
+      id: stackLoader
       height: parent.height
-      items: sec.items.slice(0, sec.count)
-      running: !!sec.section && sec.section.running
-      agentState: sec.collapsed ? sec.agentState : ""
-      urgent: sec.urgent && sec.dock.config.attention === "bounce"
-      enabled: sec.collapsed || content.unfold < 1
+      readonly property bool wanted: sec.count > 0 && (sec.collapsed || content.unfold < 1)
+      function load() {
+        setSource(Qt.resolvedUrl("IconStack.qml"), {
+          dockWindow: sec.dockWindow,
+          height: Qt.binding(function() { return stackLoader.height }),
+          items: Qt.binding(function() { return sec.items.slice(0, Math.min(sec.count, Fit.STACK_MAX)) }),
+          agentState: Qt.binding(function() { return sec.collapsed ? sec.agentState : "" }),
+          urgent: Qt.binding(function() { return sec.urgent && sec.dock.config.attention === "bounce" }),
+          enabled: Qt.binding(function() { return sec.collapsed || content.unfold < 1 })
+        })
+      }
+      onWantedChanged: if (wanted) load(); else setSource("")
+      Component.onCompleted: if (wanted && !source.toString()) load()
       opacity: sec.collapsed ? 1 : 0
       visible: opacity > 0
       Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
-      onClicked: if (sec.section) sec.dock.activateSpace(sec.section)
+      Connections {
+        target: stackLoader.item
+        function onClicked() { if (sec.section) sec.dock.activateSpace(sec.section) }
+      }
     }
   }
 }

@@ -22,7 +22,7 @@ Process {
   signal finished(bool ok)
 
   // Keep the entire selection off both exec and uwsm command lines.
-  command: ["timeout", "8", "/usr/bin/python3", "-I", script]
+  command: ["timeout", "8", "/usr/bin/python3", "-BI", script]
   stdinEnabled: true
   stdout: StdioCollector { id: stamp; waitForEnd: true }
   Component.onCompleted: {
@@ -56,7 +56,7 @@ Process {
     id: opener
     // A scope inherits stdin and reports the helper's exit status. Ask the
     // dock about the workspace only after the final MIME check succeeds.
-    command: ["timeout", "15", "uwsm-app", "-t", "scope", "--", "/usr/bin/python3", "-I", probe.script, "--launch"]
+    command: ["timeout", "15", "uwsm-app", "-t", "scope", "--", "/usr/bin/python3", "-BI", probe.script, "--launch"]
     stdinEnabled: true
     onStarted: write(probe.request + stamp.text.trim() + "\n")
     property bool authorized: false

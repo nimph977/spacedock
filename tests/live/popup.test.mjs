@@ -1,29 +1,37 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
+import { execFile, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 
+const execFileAsync = promisify(execFile)
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const commons = "/usr/share/omarchy/shell/Commons"
 
-test("Quickshell opens and releases Spacedock popups on a private Wayland display",
-  t => runShell(t, "shell.qml"))
+describe("live popups", { concurrency: 4 }, () => {
+  test("Quickshell opens and releases Spacedock popups on a private Wayland display",
+    t => runShell(t, "shell.qml"))
 
-test("Quick Look keeps text readable above a nearly full-width folder on a portrait display",
-  t => runShell(t, "shell.qml", "540x960"))
+  test("Quick Look keeps text readable above a nearly full-width folder on a portrait display",
+    t => runShell(t, "shell.qml", "540x960"))
 
-test("the full dock watches a nested folder and desktop entries through the same process",
-  t => runShell(t, "services.qml"))
+  test("the full dock watches a nested folder and desktop entries through the same process",
+    t => runShell(t, "services.qml"))
 
-test("Omarchy's real grid and TUI launcher follow late edits and exact desktop ids",
-  t => runShell(t, "grid.qml"))
+  test("Omarchy's grid handles a removed screen, exact desktop ids and late edits",
+    t => runShell(t, "grid.qml"))
 
-async function runShell(t, fixture, mode = "1280x720") {
+  for (const lang of ["en", "pl"])
+    test(`appearance controls, About links and folder pinning in ${lang}`,
+      t => runShell(t, "appearance.qml", "1280x720", lang))
+})
+
+async function runShell(t, fixture, mode = "1280x720", lang = "en") {
   for (const path of ["/usr/bin/sway", "/usr/bin/quickshell", commons]) {
     if (!existsSync(path)) return t.skip("requires " + path)
   }
@@ -46,7 +54,7 @@ async function runShell(t, fixture, mode = "1280x720") {
   mkdirSync(env.PATH)
   for (const name of ["uname", "fc-match"]) symlinkSync("/usr/bin/" + name, join(env.PATH, name))
   symlinkSync("/usr/bin/true", join(env.PATH, "hyprctl"))
-  if (fixture === "services.qml" || fixture === "grid.qml") {
+  if (fixture !== "shell.qml") {
     if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
     if (spawnSync("/usr/bin/python3", ["-I", "-c", "from gi.repository import GioUnix"], { env }).status !== 0)
       return t.skip("requires python-gobject")
@@ -72,7 +80,15 @@ async function runShell(t, fixture, mode = "1280x720") {
       folders: [{ path: "~/Downloads", display: "stack" }, { path: "~/Other" }]
     }))
   }
+  if (fixture === "appearance.qml") {
+    symlinkSync("/usr/bin/true", join(env.PATH, "omarchy"))
+    env.TEST_LANGUAGE = lang
+    writeFileSync(join(dir, ".config/omarchy/language"), lang)
+    writeFileSync(join(env.PATH, "xdg-open"), '#!/bin/sh\necho "$@" >> "$HOME/links"\n', { mode: 0o700 })
+    mkdirSync(join(dir, "New folder "))
+  }
   if (fixture === "grid.qml") {
+    if (!existsSync("/usr/bin/swaymsg")) return t.skip("requires swaymsg")
     const shell = "/usr/share/omarchy/shell"
     for (const name of ["Ui", "plugins/dock/AppGrid.qml", "services/AppLibrary.qml", "services/AppSearch.js"])
       if (!existsSync(join(shell, name))) return t.skip("requires Omarchy's " + name)
@@ -116,7 +132,7 @@ async function runShell(t, fixture, mode = "1280x720") {
   writeFileSync(join(dir, "sway.conf"), "xwayland disable\nswaybg_command -\noutput * mode " + mode + "\n")
   const sway = spawn("/usr/bin/sway", ["-c", join(dir, "sway.conf")], {
     cwd: dir, timeout: 15000, env: { ...env, WLR_BACKENDS: "headless", WLR_RENDERER: "pixman",
-      WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1" }
+      WLR_HEADLESS_OUTPUTS: fixture === "grid.qml" ? "2" : "1", WLR_LIBINPUT_NO_DEVICES: "1" }
   })
   let log = ""
   sway.stderr.on("data", data => { log += data })
@@ -124,23 +140,48 @@ async function runShell(t, fixture, mode = "1280x720") {
   try {
     let socket
     for (let i = 0; i < 150 && sway.exitCode === null; i++) {
-      socket = readdirSync(dir, { withFileTypes: true })
-        .find(entry => entry.isSocket() && /^wayland-\d+$/.test(entry.name))
-      if (socket) break
+      const sockets = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isSocket())
+      socket = sockets.find(entry => /^wayland-\d+$/.test(entry.name))
+      const ipc = sockets.find(entry => entry.name.startsWith("sway-ipc."))
+      if (ipc) env.SWAYSOCK = join(dir, ipc.name)
+      if (socket && (fixture !== "grid.qml" || env.SWAYSOCK)) break
       await delay(20)
     }
     assert.ok(socket, "Headless Sway failed to start\n" + log)
-    const result = spawnSync("/usr/bin/quickshell", ["--no-color", "-p", dir], {
-      cwd: dir, encoding: "utf8", timeout: 10000, killSignal: "SIGKILL",
-      env: { ...env, WAYLAND_DISPLAY: socket.name, QT_QPA_PLATFORM: "wayland",
-        QT_QUICK_BACKEND: "software", QS_DISABLE_FILE_WATCHER: "1" }
-    })
-    log += result.stdout + result.stderr
-    assert.equal(result.status, 0, (result.error || result.signal || "") + "\n" + log)
+    if (fixture === "grid.qml") assert.ok(env.SWAYSOCK, "Missing private Sway socket")
+    let status = 0, stdout = "", stderr = "", reason = ""
+    try {
+      ({ stdout, stderr } = await execFileAsync("/usr/bin/quickshell", ["--no-color", "-p", dir], {
+        cwd: dir, encoding: "utf8", timeout: 10000, killSignal: "SIGKILL",
+        env: { ...env, WAYLAND_DISPLAY: socket.name, QT_QPA_PLATFORM: "wayland",
+          QT_QUICK_BACKEND: "software", QS_DISABLE_FILE_WATCHER: "1" }
+      }))
+    } catch (err) {
+      status = err.code ?? 1
+      stdout = err.stdout ?? ""
+      stderr = err.stderr ?? ""
+      reason = err.signal || err.message || ""
+    }
+    log += stdout + stderr
+    assert.equal(status, 0, reason + "\n" + log)
     // Sway lacks Hyprland's focus-grab protocol. QML diagnostics are failures.
     assert.doesNotMatch(log, /(?:WARN|ERROR).*\.qml[: ]|(?:Type|Reference|Syntax)Error:|Binding loop|ERROR:/)
     assert.match(log, /SPACEDOCK_POPUPS_OK/)
+    if (fixture === "appearance.qml") {
+      assert.deepEqual(readFileSync(join(dir, "links"), "utf8").trim().split("\n").sort(),
+        ["https://github.com/priard/spacedock", "https://x.com/priard"])
+      const saved = JSON.parse(readFileSync(join(dir, ".config/omarchy/spacedock.json"), "utf8"))
+      assert.equal(saved.density, "dense")
+      assert.equal(saved.border, false)
+      assert.deepEqual(saved.folders, [{ path: "~/Downloads", display: "stack" }, { path: "~/Other" },
+        { path: join(dir, "New folder ") }])
+      assert.deepEqual(readdirSync(join(dir, "New folder ")), [])
+    }
     if (fixture === "grid.qml") {
+      assert.match(log, /Grid drop failed .*test drop failure/)
+      assert.match(log, /Grid drag cleanup failed .*test cleanup failure/)
+      const saved = JSON.parse(readFileSync(join(dir, ".config/omarchy/spacedock.json"), "utf8"))
+      assert.deepEqual(saved.pins, { 1: ["Fixture"] })
       const calls = readFileSync(join(dir, "launched"), "utf8").trim().split("\n").map(line => JSON.parse(line))
       assert.deepEqual(calls, [[null, "-f"], [null, "-f", "two words", "$(touch unexpected)"]])
       assert.equal(existsSync(join(dir, "unexpected")), false)

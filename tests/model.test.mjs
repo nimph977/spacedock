@@ -10,7 +10,7 @@ const M = module.exports
 
 const win = (key, ws, extra = {}) => ({ key, ws, address: key + ws, focused: false, ...extra })
 
-test("normalizeConfig keeps one pin per app and drops bad targets", () => {
+test("normalizeConfig keeps one pin per app, validates switches, folders and defaults", () => {
   const c = M.normalizeConfig({ pins: { shelf: ["zen", "zen", 3], "3": ["zen", "mail"], "0": ["x"], bad: ["y"] } })
   assert.deepEqual(c.pins, { shelf: ["zen"], "3": ["mail"] })
   assert.equal(c.shelf, true)
@@ -24,19 +24,53 @@ test("normalizeConfig keeps one pin per app and drops bad targets", () => {
   assert.equal(c.folders[0].path, "~/Downloads")
   assert.equal(c.agentStatus, true)
   assert.equal(M.normalizeConfig({ agentIcons: false }).agentIcons, false)
-})
+  assert.equal(c.trash, true)
+  assert.equal(c.trashCount, false)
+  assert.equal(c.drives, true)
+  assert.deepEqual(c.driveFolder, { sort: "added", view: "auto", display: "folder" })
+  assert.equal(c.layoutIcons, false)
 
-test("normalizeConfig reads switches and folders", () => {
-  const c = M.normalizeConfig({ shelf: false, collapse: false, layoutIcons: true,
+  const custom = M.normalizeConfig({ shelf: false, collapse: false, layoutIcons: true,
+    trash: false, trashCount: true, tailnetFold: "folded", drives: false,
+    driveFolder: { sort: "name", view: "bad" },
     folders: [{ path: "~/omazen/" }, { name: "no path" }, { path: "~/Videos", icon: "../x" }] })
-  assert.equal(c.shelf, false)
-  assert.equal(c.collapse, false)
-  assert.equal(c.layoutIcons, true)
-  assert.equal(M.normalizeConfig({}).layoutIcons, false)
-  assert.deepEqual(c.folders, [
+  assert.equal(custom.shelf, false)
+  assert.equal(custom.collapse, false)
+  assert.equal(custom.layoutIcons, true)
+  assert.equal(custom.trash, false)
+  assert.equal(custom.trashCount, true)
+  assert.equal(custom.tailnetFold, "folded")
+  assert.deepEqual(custom.driveFolder, { sort: "name", view: "auto", display: "folder" })
+  assert.equal(M.normalizeConfig({ trashCount: "true" }).trashCount, false)
+  assert.deepEqual(custom.folders, [
     { path: "~/omazen/", name: "omazen", icon: "folder", sort: "added", view: "auto", display: "folder" },
     { path: "~/Videos", name: "Videos", icon: "folder", sort: "added", view: "auto", display: "folder" }
   ])
+  const paths = ["/", "~/Downloads", "~", "/A + B", "..", "-rf", "ftp://files", "~alex", "/foo\0", "/x\ny"]
+  assert.deepEqual(M.normalizeConfig({ folders: paths.map(path => ({ path })) }).folders.map(f => f.path), paths.slice(0, 4))
+})
+
+test("folder pins use exact local paths and ignore shortcuts already on the dock", () => {
+  const dirs = M.normalizeConfig({ folders: [{path:"~/Downloads/"}, {path:"/a//./b"}] }).folders
+  const pin = paths => M.pinFolderPath(paths, dirs, "/home/user")
+  for (const input of [null, [], ["/"], ["/home/user/Downloads"], ["/a/b/"], ["/a", "/b"],
+    ["/abc\n"], ["../abc"], ["~/docs"], ["/a/../b"]]) assert.equal(pin(input), "")
+  assert.equal(pin(M.droppedPaths(["file:///Pr%C3%B3ba%20%20/"])), "/Próba  ")
+})
+
+test("tighter spacing is opt-in and choosing no background disables the border", () => {
+  for (const density of [undefined, false, "small", "relaxed"])
+    assert.equal(M.normalizeConfig({density}).density, "relaxed")
+  assert.equal(M.normalizeConfig({density:"dense"}).density, "dense")
+  const none = M.normalizeConfig({background:"none", density:"compact", opacity:78, blur:true})
+  assert.equal(none.density, "compact")
+  assert.equal(none.opacity, 78)
+  assert.ok(none.blur && !none.border && !M.hasBackground(none))
+  assert.equal(M.normalizeConfig({background:"none", border:true}).border, false)
+  assert.equal(M.normalizeConfig({background:"theme", border:false}).border, false)
+  assert.equal(M.normalizeConfig({background:"theme"}).border, true)
+  assert.ok(!M.hasBackground(M.normalizeConfig({opacity:0})))
+  assert.ok(M.hasBackground(M.normalizeConfig({})))
 })
 
 test("parseLayouts reads each workspace's mode and skips the rest", () => {
@@ -60,21 +94,18 @@ test("layoutColor takes the layout's theme colour and keeps it readable", () => 
   assert.equal(M.layoutColor("dwindle", {}, dark), "")
 })
 
-test("placePin moves an app to one place and unpins it", () => {
+test("placePin moves, inserts and unpins apps", () => {
   const pins = { shelf: ["zen", "folio"], "3": ["mail"] }
   assert.deepEqual(M.placePin(pins, "zen", "3"), { shelf: ["folio"], "3": ["mail", "zen"] })
   assert.deepEqual(M.placePin(pins, "mail", ""), { shelf: ["zen", "folio"] })
   assert.equal(M.pinTarget(pins, "mail"), "3")
   assert.equal(M.pinTarget(pins, "nope"), "")
-})
-
-test("placePin puts an app before a given pin, counting it where it was", () => {
-  const pins = { shelf: ["a", "b", "c"], "2": ["x"] }
-  assert.deepEqual(M.placePin(pins, "x", "shelf", 1).shelf, ["a", "x", "b", "c"])
-  assert.deepEqual(M.placePin(pins, "a", "shelf", 2).shelf, ["b", "a", "c"])
-  assert.deepEqual(M.placePin(pins, "c", "shelf", 0).shelf, ["c", "a", "b"])
-  assert.deepEqual(M.placePin(pins, "a", "shelf", -1).shelf, ["b", "c", "a"])
-  assert.deepEqual(M.placePin(pins, "n", "3", 0)["3"], ["n"])
+  const ordered = { shelf: ["a", "b", "c"], "2": ["x"] }
+  assert.deepEqual(M.placePin(ordered, "x", "shelf", 1).shelf, ["a", "x", "b", "c"])
+  assert.deepEqual(M.placePin(ordered, "a", "shelf", 2).shelf, ["b", "a", "c"])
+  assert.deepEqual(M.placePin(ordered, "c", "shelf", 0).shelf, ["c", "a", "b"])
+  assert.deepEqual(M.placePin(ordered, "a", "shelf", -1).shelf, ["b", "c", "a"])
+  assert.deepEqual(M.placePin(ordered, "n", "3", 0)["3"], ["n"])
 })
 
 test("sections: pinned and running workspaces plus the active one, in order", () => {
@@ -252,14 +283,11 @@ test("grouped terminals open the herdr menu belonging to the strongest badge", (
   }
 })
 
-test("herdr's states read as badges", () => {
+test("herdrState and t3ThreadState map agent states to dock badges", () => {
   assert.equal(M.herdrState("working"), "working")
   assert.equal(M.herdrState("blocked"), "waiting")
   assert.equal(M.herdrState("done"), "done")
   assert.equal(M.herdrState("idle"), "")
-})
-
-test("t3ThreadState follows T3's awareness", () => {
   const t = (o) => M.t3ThreadState({ run: "completed", pending: 0, completedAt: "2026-12-11T10:00:00Z", lastVisitedAt: "2026-12-11T09:00:00Z", settledAt: null, ...o })
   assert.equal(t({ run: "running" }), "working")
   assert.equal(t({ run: "running", pending: 1 }), "waiting")
@@ -416,12 +444,16 @@ test("agent actions stay with their handle, owner PID, app, workspace and row", 
   assert.equal(M.liveAgentWindow(thread, app, 1, [app], info({ ...thread, id: "other" })), null)
 })
 
-test("normalizeConfig clamps appearance and falls back on unknown choices", () => {
+test("normalizeConfig clamps appearance, motion, corners and tailnet fold choices", () => {
   const d = M.normalizeConfig({})
   assert.equal(d.background, "theme")
   assert.equal(d.opacity, 100)
   assert.equal(d.autohide, "off")
   assert.equal(d.iconSet, "")
+  assert.equal(d.motion, "theme")
+  assert.equal(d.corners, "theme")
+  assert.equal(d.tailnet, true)
+  assert.equal(d.tailnetFold, "auto")
   const c = M.normalizeConfig({ background: "pink", opacity: 140, radius: -3, iconSize: 40.4,
     hover: "glow", attention: "nope", autohide: "smart", iconSet: "../etc", blur: true })
   assert.equal(c.background, "theme")
@@ -433,17 +465,36 @@ test("normalizeConfig clamps appearance and falls back on unknown choices", () =
   assert.equal(c.autohide, "smart")
   assert.equal(c.iconSet, "")
   assert.equal(c.blur, true)
-  assert.equal(d.motion, "theme")
   assert.equal(M.normalizeConfig({ motion: "fast" }).motion, "theme")
   assert.equal(M.normalizeConfig({ motion: "reduced" }).motion, "reduced")
-})
+  assert.equal(M.normalizeConfig({ corners: "bogus" }).corners, "theme")
+  assert.equal(M.normalizeConfig({ tailnetFold: "nope" }).tailnetFold, "auto")
 
-test("motionDuration follows Omarchy only in theme mode", () => {
   assert.equal(M.motionDuration("theme", 180, false), 180)
   assert.equal(M.motionDuration("theme", 180, true), 0)
   assert.equal(M.motionDuration("reduced", 180, false), 90)
   assert.equal(M.motionDuration("reduced", 180, true), 90)
   assert.equal(M.motionDuration("off", 180, false), 0)
+
+  assert.equal(M.tailnetFolded("auto", 3), false)
+  assert.equal(M.tailnetFolded("auto", 4), true)
+  assert.equal(M.tailnetFolded("open", 9), false)
+  assert.equal(M.tailnetFolded("folded", 1), true)
+
+  assert.equal(M.corner(0, 8), 0)
+  assert.equal(M.corner(4, 8), 8)
+  assert.equal(M.corner(14, 8), 14)
+  assert.equal(M.innerRadius(12, 4), 8)
+  assert.equal(M.innerRadius(4, 4), 0)
+  assert.equal(M.innerRadius(0, 4), 0)
+  assert.equal(M.dockRadius(d, 0), 0)
+  assert.equal(M.dockRadius(d, 10), 10)
+  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "rounded", radius: 20 }), 0), 20)
+  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "square", radius: 20 }), 10), 0)
+  assert.equal(M.blurIgnoreAlpha(0), 0.05)
+  assert.equal(M.blurIgnoreAlpha(0.08), 0.05)
+  assert.equal(M.blurIgnoreAlpha(0.36), 0.18)
+  assert.equal(M.blurIgnoreAlpha(1), 0.45)
 })
 
 test("coversBottom sees only windows that reach the strip", () => {
@@ -508,27 +559,12 @@ test("only bounded, regular, uncached inputs need preview work", () => {
   assert.equal(M.fileKind({ ext: "__proto__" }), "file")
 })
 
-test("Trash defaults to a visible basket with an optional count", () => {
-  const c = M.normalizeConfig({})
-  assert.equal(c.trash, true)
-  assert.equal(c.trashCount, false)
-  const hidden = M.normalizeConfig({ trash: false, trashCount: true, tailnetFold: "folded", driveFolder: { view: "grid" } })
-  assert.equal(hidden.trash, false)
-  assert.equal(hidden.trashCount, true)
-  assert.equal(hidden.tailnetFold, "folded")
-  assert.equal(hidden.driveFolder.view, "grid")
-  assert.equal(M.normalizeConfig({ trashCount: "true" }).trashCount, false)
-})
-
-test("All drop targets take local files and folders, decoding each URL once", () => {
+test("All drop targets decode local URLs once and reject ambiguous or non-local paths", () => {
   assert.deepEqual(M.droppedPaths([
     "file:///tmp/za%C5%BC%C3%B3%C5%82%C4%87%20%23%3F",
     "file://localhost/home/me/dir/",
     "file:///tmp/%2520%20%24(test)%3B%20--empty", "FILE://LOCALHOST/tmp/a%0Ab"
   ]), ["/tmp/zażółć #?", "/home/me/dir/", "/tmp/%20 $(test); --empty", "/tmp/a\nb"])
-})
-
-test("All drop targets reject the whole drop on ambiguous or non-local paths", () => {
   for (const bad of ["file://other/tmp/doc", "https://example.org", "trash:///file", "file:///",
     "file:////host/file", "file://localhost//host/file", "file:///bad\nurl", "file://user@localhost/file",
     "file:////", "file:///tmp/%2e%2e", "file:///a/./b", "file:///dir%2Fname", "file:///a%00b",
@@ -575,6 +611,11 @@ test("files and folders are drawn as Files draws them, in the theme's colours", 
   assert.equal(M.placeGlyph("folder"), "")
   assert.ok(M.folderArt("downloads", pal).includes("<g "))
   assert.ok(!M.folderArt("", pal).includes("<g "))
+  const device = M.deviceArt(M.osGlyph("macos"), { accent: "#d4a", background: "#111", radius: 6, glyphFont: "Nerd" })
+  assert.match(device, /fill="#d4a"/)
+  assert.match(device, /font-family="Nerd"[^>]*fill="#111">󰀵<\/text>/)
+  assert.match(M.driveArt({ accent: "#d4a", background: "#111", radius: 6 }), /fill="#d4a"/)
+  assert.match(M.agentSpinnerSvg("#4bb249"), /^<svg [^>]*viewBox="0 0 24 24"[^>]*><path [^>]*stroke="#4bb249"[^>]*\/><\/svg>$/)
 })
 
 test("an app unpinned while it runs stays in its workspace, unpinned", () => {
@@ -642,6 +683,28 @@ test("fitSolidPalette keeps solid dock icons and their glyphs legible on any bac
   assert.ok(M.contrast(M.parseCss(onPale.background), M.parseCss(onPale.accent)) >= 2.95)
 })
 
+test("folder and Trash faces share Omarchy's icon roles across wallpapers", () => {
+  const base = { background: "#312b20", foreground: "#d3ccb9", dark: "#251d0e", muted: "#948d73", accent: "rgb(241,203,41)" }
+  const roles = { icon_main: "#f1cb29", icon_main_end: "#f5db69", icon_contrast: "#1c170f",
+    icon_paper: "#ffffff", icon_mark: "#009eda", icon_shadow: "#1c170f" }
+  for (const wallpaper of ["#1c170f", "#f1cb29", "#eee1ce"]) {
+    const surface = M.parseCss(wallpaper)
+    const p = M.dockIconPalette(base, roles, surface)
+    assert.equal(p.accent, roles.icon_main)
+    assert.equal(p.end, roles.icon_main_end)
+    assert.ok(M.contrast(M.parseCss(p.accent), M.parseCss(p.background)) > 4.5)
+    if (wallpaper === "#f1cb29") assert.ok(M.contrast(M.parseCss(p.edge), surface) >= 2.95)
+    for (const art of [M.folderArt("downloads", p, true), M.trashArt(true, p)]) {
+      for (const value of [p.paper, p.accent, p.end, p.background]) assert.ok(art.includes(value))
+      assert.doesNotMatch(art, /undefined/)
+    }
+    assert.equal(M.dockIconPalette(base, {}, surface).accent, "#f1cb29")
+    const custom = M.dockIconPalette(base, { ...roles, icon_main:"#232342" }, surface)
+    assert.equal(custom.accent, "#232342")
+    assert.ok(M.contrast(M.parseCss(custom.accent), M.parseCss(custom.background)) >= 4.45)
+  }
+})
+
 test("svgBadge keeps extension text readable even on a darkened badge", () => {
   const pal = { background: "#1a1a1a", lighter: "#eeeeee", dark: "#222222", foreground: "#111111",
     muted: "#444444", accent: "#333333", colors: { red: "#3a1010" }, radius: 0, font: "monospace" }
@@ -649,13 +712,6 @@ test("svgBadge keeps extension text readable even on a darkened badge", () => {
   const match = svg.match(/<text[^>]*fill="(#[0-9a-f]{6})">PDF<\/text>/)
   assert.ok(match)
   assert.ok(M.contrast(M.parseCss(match[1]), M.parseCss("#3a1010")) >= 4.4)
-})
-
-test("blurIgnoreAlpha stays below the dock fill while clipping outer corner fringe", () => {
-  assert.equal(M.blurIgnoreAlpha(0), 0.05)
-  assert.equal(M.blurIgnoreAlpha(0.08), 0.05)
-  assert.equal(M.blurIgnoreAlpha(0.36), 0.18)
-  assert.equal(M.blurIgnoreAlpha(1), 0.45)
 })
 
 test("parseTailnet keeps online machines by name, and who takes Taildrop", () => {
@@ -683,44 +739,6 @@ test("parseTailnet keeps online machines by name, and who takes Taildrop", () =>
   assert.ok(M.parseTailnet(JSON.stringify(status)).devices.every(d => !d.canSend))
   assert.deepEqual(M.parseTailnet(JSON.stringify({ ...status, BackendState: "Stopped" })).devices, [])
   assert.deepEqual(M.parseTailnet("not json").devices, [])
-})
-
-test("tailnet group folds as set", () => {
-  assert.equal(M.normalizeConfig({}).tailnet, true)
-  assert.equal(M.normalizeConfig({}).tailnetFold, "auto")
-  assert.equal(M.normalizeConfig({ tailnetFold: "nope" }).tailnetFold, "auto")
-  assert.equal(M.tailnetFolded("auto", 3), false)
-  assert.equal(M.tailnetFolded("auto", 4), true)
-  assert.equal(M.tailnetFolded("open", 9), false)
-  assert.equal(M.tailnetFolded("folded", 1), true)
-})
-
-test("deviceArt draws the screen in the accent with the OS glyph cut in", () => {
-  const svg = M.deviceArt(M.osGlyph("macos"), { accent: "#d4a", background: "#111", radius: 6, glyphFont: "Nerd" })
-  assert.match(svg, /fill="#d4a"/)
-  assert.match(svg, /font-family="Nerd"[^>]*fill="#111">󰀵<\/text>/)
-})
-
-test("corner squares everything when Hyprland rounding is off", () => {
-  assert.equal(M.corner(0, 8), 0)
-  assert.equal(M.corner(4, 8), 8)
-  assert.equal(M.corner(14, 8), 14)
-})
-
-test("innerRadius keeps corners concentric, square once the inset eats them", () => {
-  assert.equal(M.innerRadius(12, 4), 8)
-  assert.equal(M.innerRadius(4, 4), 0)
-  assert.equal(M.innerRadius(0, 4), 0)
-})
-
-test("dockRadius follows Omarchy on Theme, the slider on Rounded", () => {
-  const c = M.normalizeConfig({})
-  assert.equal(c.corners, "theme")
-  assert.equal(M.dockRadius(c, 0), 0)
-  assert.equal(M.dockRadius(c, 10), 10)
-  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "rounded", radius: 20 }), 0), 20)
-  assert.equal(M.dockRadius(M.normalizeConfig({ corners: "square", radius: 20 }), 10), 0)
-  assert.equal(M.normalizeConfig({ corners: "bogus" }).corners, "theme")
 })
 
 test("parseDrives lists the mounted filesystems of hot-plugged disks", () => {
@@ -760,15 +778,6 @@ test("drive labels and fallback names are bounded and safe for display", () => {
   ] })), [])
 })
 
-test("drives are on by default and share one set of folder options", () => {
-  const c = M.normalizeConfig({})
-  assert.equal(c.drives, true)
-  assert.deepEqual(c.driveFolder, { sort: "added", view: "auto", display: "folder" })
-  assert.deepEqual(M.normalizeConfig({ drives: false, driveFolder: { sort: "name", view: "bad" } }).driveFolder,
-    { sort: "name", view: "auto", display: "folder" })
-  assert.match(M.driveArt({ accent: "#d4a", background: "#111", radius: 6 }), /fill="#d4a"/)
-})
-
 test("itemsAgentState and itemsUrgent scan items without intermediate arrays", () => {
   const items = [
     { key: "a", windows: [{ address: "0x1" }, { address: "0x2" }] },
@@ -782,11 +791,6 @@ test("itemsAgentState and itemsUrgent scan items without intermediate arrays", (
   assert.equal(M.itemsUrgent(items, { "0x2": true }), true)
   assert.equal(M.itemsUrgent(items, { "0x9": true }), false)
   assert.equal(M.itemsUrgent([], { "0x2": true }), false)
-})
-
-test("agentSpinnerSvg draws a rounded quarter arc in the given colour", () => {
-  const svg = M.agentSpinnerSvg("#4bb249")
-  assert.match(svg, /^<svg [^>]*viewBox="0 0 24 24"[^>]*><path [^>]*stroke="#4bb249"[^>]*\/><\/svg>$/)
 })
 
 test("dragging a workspace inserts it and carries all pins, including hidden ones", () => {
@@ -818,12 +822,6 @@ test("insertion follows the handle across narrow and wide neighbours in either d
   assert.deepEqual(gap(24), { to: 2, offset: 0 })
   assert.deepEqual(gap(26), { to: 3, offset: 50 })
   assert.deepEqual(gap(1000), { to: 4, offset: 80 })
-})
-
-test("folder locations are local and unambiguous", () => {
-  const paths = ["/", "~/Downloads", "~", "/A + B", "..", "-rf", "ftp://files", "~alex", "/foo\0", "/x\ny"]
-  const config = M.normalizeConfig({ folders: paths.map(path => ({ path })) })
-  assert.deepEqual(config.folders.map(f => f.path), paths.slice(0, 4))
 })
 
 test("desktop ids are data even when they match JavaScript property names", () => {

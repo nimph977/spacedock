@@ -9,6 +9,8 @@ With Qt 6 `qmltestrunner`, `tests/dock-geometry.test.mjs` exercises the dock
 at different widths, including overflow, shadow visibility, layout changes
 and replacement of a drive or Taildrop recipient during a drag. Additional
 cases check the Trash confirmation at double scale on short displays.
+The same suite checks all three spacing options, folded stacks, the blur region after
+the dock moves and drag targets for pinning versus copying a directory.
 `tests/live/settings.test.mjs` uses an offscreen Quickshell and a temporary
 home to verify consecutive edits, malformed JSON and delayed workspace
 confirmation after a worker timeout.
@@ -38,7 +40,7 @@ node --test tests/live/popup.test.mjs
 ```
 
 Run as a regular user with Sway, Quickshell and Omarchy installed. The test
-starts a private headless Sway with one 1280×720 or 540×960 output, software rendering,
+starts a private headless Sway with 1280×720 or 540×960 outputs, software rendering,
 a temporary home and a private runtime directory. It passes no desktop session
 environment or input devices to the compositor. It starts its own Quickshell
 and uses the installed Commons module with a stub for its startup hyprctl query.
@@ -57,6 +59,16 @@ changes a file and a desktop entry under the same watcher and switches to
 another folder. It replaces both watched directories and verifies subsequent
 edits. It also checks that changing a drive option preserves
 other fields on disk. It needs `inotifywait` and Python GObject bindings.
+
+The appearance fixture switches between a transparent and a filled dock,
+checks the visible settings and verifies that a directory shortcut and
+extra compact spacing reach the temporary configuration file. It also checks
+the About links in English and Polish with a local stub for `xdg-open`.
+
+The grid fixture uses `swaymsg` on a private socket to disconnect one of
+two outputs. It drops an app from Omarchy's grid onto the remaining dock,
+checks the saved pin and verifies the grid closes after a drop, cancellation
+or callback error. It also checks desktop ids, live edits and TUI launches.
 
 ## Repeatable dock benchmark
 

@@ -18,11 +18,11 @@ Item {
   readonly property bool highlighted: (drop.containsDrag && dockWindow.dropOwner === drop) || unpin
 
   visible: dock.config.trash && trash.count >= 0
-  width: dockWindow.slotSize
-  height: width
+  implicitWidth: dockWindow.slotSize
+  implicitHeight: implicitWidth
   onHoveredChanged: dockWindow.hoverIcon(hovered ? icon : null, label)
   onLabelChanged: if (hovered) dockWindow.hoverIcon(icon, label)
-  onVisibleChanged: if (!visible && dockWindow.menuAnchor === icon) dockWindow.closeMenu()
+  onVisibleChanged: if (!visible && dockWindow && dockWindow.menuAnchor === icon) dockWindow.closeMenu()
 
   function openMenu() {
     var w = dockWindow
@@ -135,8 +135,8 @@ Item {
     height: Math.max(14, Math.round(icon.dockWindow.iconSize * 0.43))
     width: Math.max(height, badge.implicitWidth + Style.spacing.md)
     radius: Style.cornerRadius > 0 ? height / 2 : 0
-    color: icon.dock.solidPalette.background
-    border.color: icon.dock.solidPalette.accent
+    color: icon.dock.iconPalette.background
+    border.color: icon.dock.iconPalette.accent
     Text {
       id: badge
       anchors.centerIn: parent
@@ -144,7 +144,7 @@ Item {
       text: icon.trash.count > 99 ? "99+" : Commons.I18n.formatNumber(icon.trash.count)
       font.pixelSize: Math.round(parent.height * 0.7)
       font.bold: true
-      color: icon.dock.solidPalette.accent
+      color: icon.dock.iconPalette.accent
     }
   }
 

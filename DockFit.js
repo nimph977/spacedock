@@ -3,9 +3,23 @@
 // All dimensions are logical pixels. Only the original lists, the requested
 // folds and the theme enter the solver. Never measure a live (possibly
 // hidden, animating, or already compressed) delegate to decide if it fits.
+var STACK_MAX = 3
+function stackSize(size) { return Math.round(size * 0.82) }
+function stackStep(small) { return Math.round(small * 0.42) }
 function stackWidth(size, gap, count) {
-  var small = Math.round(size * 0.62)
-  return count ? small + Math.round(small * 0.32) * (Math.min(count, 3) - 1) + gap : 0
+  var small = stackSize(size)
+  return count ? small + stackStep(small) * (Math.min(count, STACK_MAX) - 1) + gap : 0
+}
+
+// Compact already puts slots side by side. Extra compact also trims each
+// slot and the dock edges, leaving room below the icon for a running mark.
+function spacing(density, sm, md) {
+  if (density === "dense")
+    return { compact: true, gap: Math.max(1, Math.round(sm / 4)),
+             inset: Math.min(md, Math.max(4, Math.round(md * 2 / 3))), dot: 3 }
+  if (density === "compact")
+    return { compact: true, gap: Math.max(1, Math.round(sm / 2)), inset: md, dot: 4 }
+  return { compact: false, gap: sm, inset: md, dot: 4 }
 }
 
 function rowWidth(p, count, pins) {
@@ -34,10 +48,12 @@ function metrics(input, p, size, tightness) {
   p.size = size
   p.inset = space(input.md, Math.max(4, Math.ceil(size * 0.08)))
   p.slot = size + 2 * p.inset
-  p.iconGap = space(input.md, 0)
+  // Omarchy's dock places adjacent slots flush, leaving the inset on
+  // each side of the icon for hover and running indicators.
+  p.iconGap = input.compact ? 0 : space(input.md, 0)
   p.gap = space(input.sm, 2)
-  p.sectionGap = space(input.xs, 1)
-  p.splitGap = input.xs
+  p.sectionGap = space(input.compact ? Math.min(input.sm, input.xs) : input.xs, 1)
+  p.splitGap = input.compact ? Math.min(input.sm, input.xs) : input.xs
   p.font = Math.max(Math.round(12 * input.scale), Math.round(size * 0.36))
   p.moreWidth = p.slot
 }
@@ -222,5 +238,5 @@ function hidden(input, p) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-  plan: plan, hidden: hidden, rowWidth: rowWidth, stackWidth: stackWidth, animationFits: animationFits
+  spacing: spacing, plan: plan, hidden: hidden, rowWidth: rowWidth, stackWidth: stackWidth, animationFits: animationFits
 }

@@ -51,10 +51,13 @@ PanelWindow {
     window.poofRunning = false
   }
 
-  readonly property int gap: Style.spacing.sm
+  readonly property var spacing: Fit.spacing(dock.config.density, Style.spacing.sm, Style.spacing.md)
+  readonly property bool bare: !Model.hasBackground(dock.config)
+  readonly property int gap: spacing.gap
   readonly property int requestedSize: Math.round(dock.config.iconSize * Style.fontScale)
   readonly property int iconSize: fit.size
   readonly property int iconInset: fit.inset
+  readonly property int indicatorMargin: Math.max(1, Math.round(iconInset / 3))
   readonly property int slotSize: fit.slot
   // Between apps in a row, so their icons do not run together.
   readonly property int iconGap: fit.iconGap
@@ -86,7 +89,7 @@ PanelWindow {
   Timer {
     id: overlayUnload
     interval: 2000
-    onTriggered: if (!window.overlayWanted) window.overlayLoaded = false
+    onTriggered: if (!window.overlayWanted) { window.overlayLoaded = false; Qt.callLater(gc) }
   }
 
   color: "transparent"
@@ -100,7 +103,45 @@ PanelWindow {
 
   mask: Region {
     item: window.obscured ? null : window.shown ? body : revealStrip
+    Region {
+      x: body.x + pinZone.x
+      y: body.y + pinZone.y
+      width: pinZone.visible ? pinZone.width : 0
+      height: pinZone.visible ? pinZone.height : 0
+    }
     Region { item: !window.obscured && window.dragging ? window.contentItem : null }
+  }
+
+  // Give Wayland the exact card to blur, leaving the transparent area
+  // around the dock and the space reserved for tooltips untouched.
+  readonly property Item activeHighlight: {
+    if (!window.bare || !window.shown || workspaceDrag.source) return null
+    for (var i = 0; i < sectionRepeater.count; i++) {
+      var section = sectionRepeater.itemAt(i)
+      if (section && section.active) return section.highlight
+    }
+    return null
+  }
+  BackgroundEffect.blurRegion: window.activeHighlight ? highlightBlur
+    : window.dock.blurWanted && body.visible ? dockBlur : null
+  Region {
+    id: dockBlur
+    x: body.x
+    y: body.y
+    width: body.width
+    height: body.height
+    radius: Math.min(body.radius, width / 2, height / 2)
+  }
+  Region {
+    id: highlightBlur
+    // Region.item observes the item's own geometry, but misses movement
+    // of its ancestors when the dock recentres or another section opens.
+    readonly property Item card: window.activeHighlight
+    x: card && card.parent ? body.x + strip.x + sectionsRow.x + card.parent.x + card.x : 0
+    y: card && card.parent ? body.y + strip.y + sectionsRow.y + card.parent.y + card.y : 0
+    width: card ? card.width : 0
+    height: card ? card.height : 0
+    radius: card ? Math.min(card.radius, width / 2, height / 2) : 0
   }
 
   // ---- auto-hide ----------------------------------------------------------
@@ -132,6 +173,17 @@ PanelWindow {
   // receiving an exit, or receive one just because the row moved under it.
   property var dropPaths: null
   readonly property bool dropHover: dropPaths !== null
+  readonly property string pinPath: dropHover ? Model.pinFolderPath(dropPaths, dock.config.folders, dock.expandPath("~")) : ""
+  onPinPathChanged: {
+    directoryCheck.accepted = false
+    directoryCheck.submit(pinPath ? ["timeout", "3", "/usr/bin/test", "-d", pinPath] : null)
+  }
+  LatestProcess {
+    id: directoryCheck
+    objectName: "folderDropCheck"
+    property bool accepted: false
+    onDone: function(ok) { accepted = ok }
+  }
   property Item dropOwner: null
   property var dropSlot: null
   Connections {
@@ -148,6 +200,8 @@ PanelWindow {
   // Follow the visible row down to the icon. Each fileDrop supplies its
   // identity, an optional hover check and the action to submit.
   function fileTargetAt(item, at) {
+    if (pinZone.visible && pinZone.contains(pinZone.mapFromItem(window.contentItem, at.x, at.y)))
+      return pinZone
     while (item && item.visible && item.enabled) {
       const drop = item.fileDrop
       if (drop) return drop
@@ -225,13 +279,13 @@ PanelWindow {
   // ---- model --------------------------------------------------------------
 
   readonly property var sectionsById: {
-    var map = {}
-    dock.sections.forEach(function(s) { map[String(s.id)] = s })
+    var map = {}, list = dock.sections
+    for (var i = 0; i < list.length; i++) map[String(list[i].id)] = list[i]
     return map
   }
   readonly property var shelfByKey: {
-    var map = {}
-    dock.shelf.forEach(function(i) { map[i.key] = i })
+    var map = {}, list = dock.shelf
+    for (var i = 0; i < list.length; i++) map[list[i].key] = list[i]
     return map
   }
 
@@ -283,7 +337,6 @@ PanelWindow {
     syncDrives()
     ready = true
     updateFit()
-    dock.registerDock(window, screen ? screen.name : "", true)
   }
 
   // Drives by mount and disk generation: one that went stays on the dock, marked as
@@ -319,7 +372,6 @@ PanelWindow {
       return
     }
   }
-  Component.onDestruction: dock.registerDock(window, screen ? screen.name : "", false)
 
   // ---- name above the hovered icon ---------------------------------------
 
@@ -367,7 +419,8 @@ PanelWindow {
   // choosing an icon, and keep the group open across gaps between icons.
   function unfoldForFiles(at) {
     if (window.dragging || window.gridDragging || window.dock.reordering) return
-    var item = window.inside(tailnetGroup, at) ? tailnetGroup : window.targetItem(at)
+    var tg = tailnetLoader.item
+    var item = tg && window.inside(tg, at) ? tg : window.targetItem(at)
     if (!item || !item.collapsed) return
     window.holdAnchor(item)
     window.openItem(item, true)
@@ -387,7 +440,7 @@ PanelWindow {
     var devices = c.tailnet ? dock.tailnet.devices.length : 0
     return {
       available: window.width || (screen ? screen.width : 0),
-      size: requestedSize, scale: Style.fontScale, md: Style.spacing.md, sm: gap, xs: Style.spacing.xs,
+      size: requestedSize, scale: Style.fontScale, md: spacing.inset, sm: gap, xs: Style.spacing.xs, compact: spacing.compact,
       hot: opened.includes(window.hotKey) ? window.hotKey : "",
       sections: dock.sections.map(function(s) {
         var key = String(s.id), n = s.items.length
@@ -616,7 +669,7 @@ PanelWindow {
   function targetAt(at) {
     // Dropping a dock shortcut on Trash only unpins it, just like dragging
     // it off the dock. Only file URLs go through the Trash drop area.
-    if (at.y < body.y - window.slotSize || window.inside(trashIcon, at)) return ""
+    if (at.y < body.y - window.slotSize || window.inside(trashLoader.item, at)) return ""
     if (window.dragFolder >= 0) return null
     var item = window.targetItem(at)
     return item ? item.dropKey : null
@@ -954,8 +1007,8 @@ PanelWindow {
     } else if (entry.kind === "device") {
       window.openDeviceMenu(more, item)
     } else if (entry.kind === "trash") {
-      if (context) trashIcon.openMenu()
-      else d.trash.open()
+      if (context && trashLoader.item) trashLoader.item.openMenu()
+      else if (!context) d.trash.open()
     } else if (entry.kind === "button") {
       if (context) window.openSettingsMenu(more)
       else d.openApps()
@@ -974,8 +1027,9 @@ PanelWindow {
     window.closeMenu()
     window.closePreview()
     window.hovered = null
+    if (opening && item.startOpenScan) item.startOpenScan()
     window.openFolderItem = opening ? item : null
-    if (opening) item.refresh()
+    if (opening && !item.startOpenScan) item.refresh()
   }
 
   function closeFolder() {
@@ -1050,8 +1104,8 @@ PanelWindow {
     height: window.dockHeight
     radius: dock.radius
     color: window.dock.fill
-    border.width: dock.config.border && dock.config.background !== "none" ? Style.normalBorderWidth : 0
-    border.color: Style.normalBorderColor
+    border.width: dock.config.border ? Math.max(1, Style.normalBorderWidth) : 0
+    border.color: window.bare ? Util.alpha(dock.ink.text, 0.6) : Style.normalBorderColor
     opacity: window.obscured ? 0 : 1
     visible: !window.obscured && (window.shown || y < window.height)
 
@@ -1073,6 +1127,7 @@ PanelWindow {
     }
     DropArea {
       anchors.fill: parent
+      anchors.topMargin: pinZone.visible ? -pinZone.height : 0
       function point(event) { return mapToItem(window.contentItem, event.x, event.y) }
       onEntered: function(drag) {
         window.clearFileDrop()
@@ -1102,6 +1157,46 @@ PanelWindow {
             && target.submit(paths)) event.accept(Qt.CopyAction)
         else event.accepted = false
         window.clearFileDrop()
+      }
+    }
+
+    // Keep the drop target outside the row. Making room by shifting icons
+    // could put a copy destination or Trash under a stationary pointer.
+    Item {
+      id: pinZone
+      objectName: "pinFolder"
+      visible: window.shown && !window.dock.reordering && !!window.pinPath && directoryCheck.accepted
+      readonly property bool selected: window.dropOwner === pinZone
+      readonly property real centre: strip.x + (folderDivider.visible
+        ? folderDivider.x + window.fit.folders * (window.slotSize + strip.spacing) / 2
+        : sectionsRow.x + sectionsRow.width)
+      x: Math.max(0, Math.min(body.width - width, Math.round(centre - width / 2)))
+      y: -height
+      width: Math.min(body.width, pinLabel.implicitWidth + Style.spacing.lg * 3)
+      height: Math.min(window.tipRoom, Math.max(window.iconSize, pinLabel.implicitHeight + Style.spacing.lg * 2) + window.gap)
+      function key() { return "pin-folder" }
+      function submit(paths) {
+        return visible && paths.length === 1 && window.dock.addFolder(window.pinPath, true)
+      }
+      Rectangle {
+        width: parent.width
+        height: parent.height - window.gap
+        radius: Model.corner(Style.cornerRadius, 8)
+        color: pinZone.selected ? Commons.Color.accent : Commons.Color.popups.background
+        border.color: Commons.Color.accent
+        border.width: 1
+        Text {
+          id: pinLabel
+          anchors.centerIn: parent
+          width: Math.max(0, parent.width - Style.spacing.md)
+          horizontalAlignment: Text.AlignHCenter
+          textFormat: Text.PlainText
+          text: window.dock.t("drop.pinFolder")
+          elide: Text.ElideRight
+          font.pixelSize: window.fit.font
+          font.bold: true
+          color: pinZone.selected ? Commons.Color.popups.background : Commons.Color.popups.text
+        }
       }
     }
 
@@ -1187,12 +1282,17 @@ PanelWindow {
         readonly property int gapIndex: window.dropTarget === "shelf" && window.gridDragging && !collapsed
           && window.roomForGap(shelfBox) ? window.dropIndex : -1
         function insertIndex(at) { return collapsed ? -1 : window.slotIndex(shelfCells, count, at) }
-        readonly property int extraWidth: Math.max(0, Fit.rowWidth(window.fit, count) - Math.max(window.slotSize, shelfStack.width))
+        readonly property int stackWidth: Fit.stackWidth(window.iconSize, window.gap, count)
+        readonly property int extraWidth: Math.max(0, Fit.rowWidth(window.fit, count) - Math.max(window.slotSize, stackWidth))
         readonly property bool collapsed: plan.folded && window.springKey !== dropKey
         readonly property var stackItems: {
-          var items = window.dock.shelf.slice(0, count)
-          return items.filter(function(i) { return i.windows.length > 0 })
-            .concat(items.filter(function(i) { return i.windows.length === 0 }))
+          var front = [], idle = []
+          for (var i = 0; i < count && i < window.dock.shelf.length && front.length < Fit.STACK_MAX; i++) {
+            var item = window.dock.shelf[i]
+            if (item.windows.length) front.push(item)
+            else if (idle.length < Fit.STACK_MAX) idle.push(item)
+          }
+          return front.concat(idle).slice(0, Fit.STACK_MAX)
         }
         width: Math.max(shelfContent.width, window.slotSize)
         height: window.slotSize
@@ -1216,7 +1316,7 @@ PanelWindow {
           }
           readonly property real rowWidth: window.gridDragging && shelfRow.visible && shelfRow.implicitWidth > 0
             ? shelfRow.implicitWidth : Fit.rowWidth(window.fit, shelfBox.count)
-          width: Math.round(shelfStack.width + (rowWidth - shelfStack.width) * unfold)
+          width: Math.round(shelfBox.stackWidth + (rowWidth - shelfBox.stackWidth) * unfold)
 
           Row {
             id: shelfRow
@@ -1231,7 +1331,7 @@ PanelWindow {
             Behavior on opacity { enabled: !window.snapFit; NumberAnimation { duration: window.dock.duration(180) } }
             Repeater {
               id: shelfCells
-              model: shelfKeys
+              model: !shelfBox.collapsed || shelfRow.visible ? shelfKeys : 0
               delegate: Row {
                 id: shelfCell
                 required property string key
@@ -1263,20 +1363,30 @@ PanelWindow {
             }
           }
 
-          IconStack {
-            id: shelfStack
-            x: Style.spacing.xs
-            dockWindow: window
+          Loader {
+            id: shelfStackLoader
+            x: Math.max(0, Math.round((window.slotSize - shelfBox.stackWidth) / 2))
             height: parent.height
-            items: shelfBox.stackItems
-            running: shelfBox.stackItems.length > 0 && shelfBox.stackItems[0].windows.length > 0
-            agentState: shelfBox.collapsed ? window.dock.itemsAgentState(window.dock.shelf) : ""
-            urgent: shelfBox.collapsed && window.dock.config.attention === "bounce" && window.dock.itemsUrgent(window.dock.shelf)
-            enabled: shelfBox.collapsed
+            readonly property bool wanted: shelfBox.count > 0 && (shelfBox.collapsed || shelfContent.unfold < 1)
+            function load() {
+              setSource(Qt.resolvedUrl("IconStack.qml"), {
+                dockWindow: window,
+                height: Qt.binding(function() { return shelfStackLoader.height }),
+                items: Qt.binding(function() { return shelfBox.stackItems }),
+                agentState: Qt.binding(function() { return shelfBox.collapsed ? window.dock.itemsAgentState(window.dock.shelf) : "" }),
+                urgent: Qt.binding(function() { return shelfBox.collapsed && window.dock.config.attention === "bounce" && window.dock.itemsUrgent(window.dock.shelf) }),
+                enabled: Qt.binding(function() { return shelfBox.collapsed })
+              })
+            }
+            onWantedChanged: if (wanted) load(); else setSource("")
+            Component.onCompleted: if (wanted && !source.toString()) load()
             opacity: shelfBox.collapsed ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { enabled: !window.snapFit; NumberAnimation { duration: window.dock.duration(180) } }
-            onClicked: window.openItem(shelfBox)
+            Connections {
+              target: shelfStackLoader.item
+              function onClicked() { window.openItem(shelfBox) }
+            }
           }
         }
       }
@@ -1296,7 +1406,7 @@ PanelWindow {
         }
       }
 
-      Divider { visible: window.fit.folders > 0 }
+      Divider { id: folderDivider; visible: window.fit.folders > 0 }
 
       Repeater {
         id: folderRepeater
@@ -1307,11 +1417,15 @@ PanelWindow {
         }
       }
 
-      Divider { visible: tailnetGroup.visible }
+      Divider { visible: tailnetLoader.visible }
 
-      TailnetGroup {
-        id: tailnetGroup
-        dockWindow: window
+      Loader {
+        id: tailnetLoader
+        readonly property bool wanted: window.dock.config.tailnet && window.dock.tailnet.devices.length > 0
+        visible: window.fit.rows.tailnet.count > 0 && window.dock.tailnet.devices.length > 0
+        function load() { setSource(Qt.resolvedUrl("TailnetGroup.qml"), { dockWindow: window }) }
+        onWantedChanged: if (wanted) load(); else setSource("")
+        Component.onCompleted: if (wanted && !source.toString()) load()
       }
 
       // Plugged-in drives, then Trash at the far end.
@@ -1323,11 +1437,15 @@ PanelWindow {
         delegate: DriveSlot {}
       }
 
-      Divider { visible: trashIcon.visible }
-      TrashIcon {
-        id: trashIcon
-        dockWindow: window
+      Divider { visible: trashLoader.visible }
+      Loader {
+        id: trashLoader
+        readonly property bool wanted: window.dock.config.trash
         visible: window.fit.trash
+        function load() { setSource(Qt.resolvedUrl("TrashIcon.qml"), { dockWindow: window }) }
+        onWantedChanged: if (wanted) load(); else setSource("")
+        Component.onCompleted: if (wanted && !source.toString()) load()
+        onLoaded: item.visible = Qt.binding(function() { return window.fit.trash })
       }
 
       Item {
@@ -1418,7 +1536,7 @@ PanelWindow {
   Rectangle {
     id: nameTip
     readonly property point at: window.hovered ? window.hovered.mapToItem(window.contentItem, window.hovered.width / 2, 0) : Qt.point(0, 0)
-    visible: !window.obscured && !!window.hovered && !window.menuOpen && !window.dragging && !window.previewOpen && !window.folderOpen
+    visible: !window.obscured && !!window.hovered && !window.menuOpen && !window.dragging && !window.previewOpen && !window.folderOpen && !window.dropHover
     x: Math.max(0, Math.min(window.width - width, Math.round(at.x - width / 2)))
     y: body.y - height - window.gap
     width: Math.min(window.width, tipText.implicitWidth + Style.spacing.lg * 2)
@@ -1442,11 +1560,12 @@ PanelWindow {
   // Lazy overlay window for popups, previews, menus, drag ghosts and poofs.
   Loader {
     id: overlayLoader
-    active: window.overlayLoaded && !window.obscured
-    sourceComponent: Component {
-      DockOverlay {
-        dockWindow: window
-      }
+    readonly property bool wanted: window.overlayLoaded && !window.obscured
+    function load() { setSource(Qt.resolvedUrl("DockOverlay.qml"), { dockWindow: window }) }
+    onWantedChanged: {
+      if (wanted) load()
+      else { setSource(""); Qt.callLater(gc) }
     }
+    Component.onCompleted: if (wanted && !source.toString()) load()
   }
 }

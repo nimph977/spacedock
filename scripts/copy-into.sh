@@ -11,7 +11,7 @@ exec {folder}< "$requested"
 dest=/proc/self/fd/$folder
 if [[ $1 == --drive ]]; then
   (( $# >= 6 )) || exit 1
-  /usr/bin/python3 -I -S "${BASH_SOURCE[0]%/*}/drives.py" "$folder" "$requested" "$2" "$3" "$4" "$5"
+  /usr/bin/python3 -BIS "${BASH_SOURCE[0]%/*}/drives.py" "$folder" "$requested" "$2" "$3" "$4" "$5"
   shift 5
 fi
 limit=$(getconf NAME_MAX "$dest")

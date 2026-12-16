@@ -1,4 +1,4 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
@@ -38,7 +38,8 @@ async function run(dir, onLog = () => {}) {
   return log
 }
 
-test("Quickshell coalesces edits and keeps the last good settings until the file is fixed", options, async t => {
+describe("live settings", { ...options, concurrency: 6 }, () => {
+test("Quickshell coalesces edits and keeps the last good settings until the file is fixed", async t => {
   const { dir, file } = fixture(t)
   writeFileSync(join(dir, "shell.qml"), `import QtQuick
 import Quickshell
@@ -174,7 +175,9 @@ test("startup shows a read-only dock while interrupted layouts recover without a
   const helper = join(dir, "scripts/state.py")
   // Interrupt a prior worker after installing the layouts. The fake
   // compositor will accept a mode refresh only once the dock is visible.
-  const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `folder = Path.home() / ".config/omarchy"
+  const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `import contextlib, os
+from pathlib import Path
+folder = Path.home() / ".config/omarchy"
 calls = Path.home() / "calls"
 
 def dispatch(lua):
@@ -227,6 +230,7 @@ test("an unreadable save pauses edits until a repaired file settles the receipt"
   writeFileSync(file, '{"iconSize":44}')
   const helper = join(dir, "scripts/state.py")
   writeFileSync(helper, readFileSync(helper, "utf8").replace("        result = process(json.loads(line))", `
+        from pathlib import Path
         request = json.loads(line)
         assert request["op"] in ("read", "save")
         if request["op"] == "save" and "iconSize" in request["changes"]:
@@ -261,7 +265,8 @@ test("late workspace confirmation unlocks writes and completes the move just onc
   const helper = join(dir, "scripts/state.py")
   // The fake compositor claims the ticket immediately. Only the ticket,
   // not the watched configuration, changes once the move finishes.
-  writeFileSync(helper, readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `def dispatch(lua):
+  writeFileSync(helper, readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `from pathlib import Path
+def dispatch(lua):
     ready, = (Path.home() / ".config/omarchy").glob("*.ready")
     ready.rename(ready.with_suffix(".running"))
 
@@ -314,7 +319,9 @@ for (const scenario of ["lost_move_reply", "lost_poll_reply", "prior_reader", "o
     const foreign = scenario === "other_ticket"
     writeFileSync(file, noPins ? '{"opacity":50}' : '{"pins":{"1":["foot"]}}')
     const helper = join(dir, "scripts/state.py")
-    const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `scenario = "${scenario}"
+    const script = readFileSync(helper, "utf8").replace(/def dispatch\(lua\):[^]*?\ndef stage\(/, `import os
+from pathlib import Path
+scenario = "${scenario}"
 folder = Path.home() / ".config/omarchy"
 default = Path.home() / ".local/state/omarchy/workspace-layouts/default.lua"
 
@@ -409,4 +416,5 @@ ShellRoot {
     writeFileSync(file, '{"iconSize":53}')
   })
   assert.deepEqual(log.match(/SD_[A-Z_]+ \d+/g), ["SD_READ_ONLY 4", "SD_RECOVERED 5"], log)
+})
 })

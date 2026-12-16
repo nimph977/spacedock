@@ -1,6 +1,4 @@
 import QtQuick
-import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
 import "DockFit.js" as Fit
 
@@ -19,7 +17,7 @@ Item {
   readonly property bool collapsed: plan.folded
 
   visible: plan.count > 0 && devices.length > 0
-  height: dockWindow.slotSize
+  implicitHeight: dockWindow.slotSize
   // As on the shelf: only the folding animates.
   property real progress: collapsed ? 0 : 1
   readonly property real unfold: dockWindow.animateFold ? progress : collapsed ? 0 : 1
@@ -33,7 +31,7 @@ Item {
   readonly property real reveal: dockWindow.fitFrozen ? (collapsed ? 0 : 1) : fade
   Behavior on fade { enabled: !group.dockWindow.snapFit; NumberAnimation { duration: group.dock.duration(180) } }
   readonly property int rowWidth: Fit.rowWidth(dockWindow.fit, Math.min(plan.count, devices.length))
-  width: Math.round(dockWindow.slotSize + (rowWidth - dockWindow.slotSize) * unfold)
+  implicitWidth: Math.round(dockWindow.slotSize + (rowWidth - dockWindow.slotSize) * unfold)
   clip: unfold < 1
 
   HoverHandler { id: groupHover }

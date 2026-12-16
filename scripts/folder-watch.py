@@ -1,74 +1,121 @@
 #!/usr/bin/env python3
 """Map one inotify watch per inode to the logical paths that depend on it."""
 
-from collections import deque
-from functools import cache
-import json
-import os
-import stat
+import _json
+import _stat
+import posix
 import sys
+
+_S_ISDIR = _stat.S_ISDIR
+_S_ISLNK = _stat.S_ISLNK
+_ENC = _json.encode_basestring_ascii
+
+
+def _join(base, name):
+    return "/" + name if base == "/" else base + "/" + name
+
+
+def _dirname(path):
+    i = path.rfind("/")
+    return "/" if i <= 0 else path[:i]
+
+
+def _makedirs(path):
+    parts = []
+    cur = path.rstrip("/") or "/"
+    while cur != "/":
+        try:
+            posix.stat(cur)
+            break
+        except FileNotFoundError:
+            parts.append(cur)
+            cur = _dirname(cur)
+    for d in reversed(parts):
+        try:
+            posix.mkdir(d)
+        except FileExistsError:
+            pass
+
+
+def _dump_plan(data):
+    nodes = ",".join(_ENC(k) + ":" + _ENC(v) for k, v in data["nodes"].items())
+    routes = ",".join(_ENC(k) + ":[" + ",".join(map(str, v)) + "]" for k, v in data["routes"].items())
+    guards = ",".join(_ENC(k) + ":[" + ",".join(map(str, v)) + "]" for k, v in data["guards"].items())
+    missing = ",".join(map(str, data["missing"]))
+    return '{"nodes":{' + nodes + '},"routes":{' + routes + '},"guards":{' + guards + '},"missing":[' + missing + "]}"
 
 
 def plan(paths):
     nodes, routes, guards, missing = {}, {}, {}, []
+    watched = {}
 
-    @cache
     def watch(path):
+        if path in watched:
+            return watched[path]
+        result = None
         try:
-            st = os.stat(path)
-            if stat.S_ISDIR(st.st_mode) and os.access(path, os.R_OK):
-                return nodes.setdefault(f"{st.st_dev}:{st.st_ino}", path)
+            st = posix.stat(path)
+            if _S_ISDIR(st.st_mode) and posix.access(path, posix.R_OK):
+                result = nodes.setdefault(f"{st.st_dev}:{st.st_ino}", path)
         except OSError:
             pass
-        return None
+        watched[path] = result
+        return result
 
     def guard(name, index):
         # A link can revisit the same ancestor more than once.
-        targets = guards.setdefault(name, [])
-        if not targets or targets[-1] != index:
+        targets = guards.get(name)
+        if targets is None:
+            guards[name] = [index]
+        elif targets[-1] != index:
             targets.append(index)
 
     for index, path in enumerate(paths):
-        if not os.path.isabs(path):
+        if not path.startswith("/"):
             missing.append(index)
             continue
         # Follow links component by component. realpath alone would lose the
         # names of intermediate links, which can themselves be replaced.
         base, links = "/", 0
-        parts = deque(path.split("/"))
+        # Store remaining parts reversed so pop() is O(1) without deque.
+        parts = path.split("/")[::-1]
         while True:
             parent = watch(base)
             if parent:
                 guard(parent, index)  # MOVE_SELF, DELETE_SELF or UNMOUNT
             if not parts:
                 if parent:
-                    routes.setdefault(parent, []).append(index)
+                    r = routes.get(parent)
+                    if r is None:
+                        routes[parent] = [index]
+                    else:
+                        r.append(index)
                 else:
                     missing.append(index)
                 break
-            name = parts.popleft()
-            if name in ("", "."):
+            name = parts.pop()
+            if not name or name == ".":
                 continue
             if name == "..":
-                base = os.path.dirname(base)
+                base = _dirname(base)
                 continue
             if parent:
                 # The nearest existing parent also detects missing paths returning.
-                guard(os.path.join(parent, name), index)
-            child = os.path.join(base, name)
+                guard(_join(parent, name), index)
+            child = _join(base, name)
             try:
-                mode = os.lstat(child).st_mode
-                if stat.S_ISDIR(mode):
+                mode = posix.lstat(child).st_mode
+                if _S_ISDIR(mode):
                     base = child
                     continue
-                if not stat.S_ISLNK(mode) or links >= 40:
+                if not _S_ISLNK(mode) or links >= 40:
                     missing.append(index)
                     break
-                target = os.readlink(child)
+                target = posix.readlink(child)
                 links += 1
                 if target.startswith("/"):
                     base = "/"
-                parts.extendleft(reversed(target.split("/")))
+                parts.extend(target.split("/")[::-1])
             except OSError:
                 missing.append(index)
                 break
@@ -76,11 +123,19 @@ def plan(paths):
 
 
 if __name__ == "__main__":
-    state, layout, *paths = sys.argv[1:]
+    argv = sys.argv[1:]
+    two_phase = bool(argv and argv[0] == "--two-phase")
+    if two_phase:
+        argv = argv[1:]
+    state, layout, *paths = argv
     for directory in (state, layout):
-        if os.path.isabs(directory):
+        if directory.startswith("/"):
             try:
-                os.makedirs(directory, exist_ok=True)
+                _makedirs(directory)
             except OSError:
                 pass  # Keep observing the readable directories.
-    print(json.dumps(plan(paths), separators=(",", ":")))
+    sys.stdout.write(_dump_plan(plan(paths)) + "\n")
+    sys.stdout.flush()
+    if two_phase and sys.stdin.readline():
+        sys.stdout.write(_dump_plan(plan(paths)) + "\n")
+        sys.stdout.flush()

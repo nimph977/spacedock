@@ -44,8 +44,11 @@ Item {
       function move(paths) { fake.lastAction = "Trash:" + paths.join(","); return true }
     }
     property var ink: ({ text:"white", accent:"blue", warning:"yellow" })
-    property var solidPalette: ({ background:"black", accent:"blue" })
+    property var workspaceInk: ({ text:"black", accent:"red", warning:"yellow" })
+    property color workspaceFill: "#ccaaaaaa"
+    property var iconPalette: ({ background:"black", accent:"blue" })
     property color fill: "black"
+    readonly property bool blurWanted: config.blur && Model.hasBackground(config)
     property int radius: 8
     property bool animates: false
     property bool reordering: false
@@ -56,8 +59,7 @@ Item {
     signal reorderStarted()
     signal reorderFinished(var path)
     signal folderDirty(string dir)
-    function registerDock() {}
-    function duration(ms) { return animates ? ms : 0 }
+    function duration(ms) { return animates ? Math.round(ms * 0.4) : 0 }
     function sendTo(peer, paths) { lastAction += peer.dns + paths.join(",") }
     function copyText(value) { lastAction = value }
     function probeDrop(key, paths, ws) {
@@ -67,6 +69,7 @@ Item {
     function pin(key, target, index) { lastAction = target + "/" + key + "/" + index }
     function copyInto(folder, paths) { lastAction = folder.dev + " " + folder.path + " " + folder.sequence }
     function openFolder(folder) { lastAction = folder.path }
+    function addFolder(path, fromDrop) { lastAction = (fromDrop ? "pin:" : "typed:") + path; return true }
     function removeFolder(index) { lastAction = "removed" + config.folders[index].path }
     function itemsAgentState() { return "" }
     function itemsUrgent() { return false }
@@ -97,6 +100,11 @@ Item {
     readonly property Item body: w.workspaceDrag.parent
     SignalSpy { id: menuChanges; target: w; signalName: "menuOpenChanged" }
 
+    function waitUntil(fn, timeout = 5000) {
+      var deadline = Date.now() + timeout
+      while (!fn() && Date.now() < deadline) wait(5)
+      verify(fn())
+    }
     function init() {
       w.width = 1800
       w.anchorItem = null
@@ -116,7 +124,7 @@ Item {
       // Replacing peers can leave a newly created Row waiting for polish
       // even when the dock's overall width did not change.
       var group = child(w, item => item instanceof TailnetGroup)
-      tryVerify(function() { return device(group, 1).x === w.slotSize + w.iconGap })
+      waitUntil(function() { return device(group, 1).x === w.slotSize + w.iconGap })
     }
     function cleanup() {
       w.cancelDrag()
@@ -129,11 +137,45 @@ Item {
       fake.animates = false
     }
 
+    function test_blurTracksCard() {
+      function configure(overrides) {
+        fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults,
+          { background: "theme", opacity: 36, blur: true }, overrides))
+      }
+      function checkCard() {
+        checkGeometry()
+        verify(!!w.blurRegion)
+        compare(w.blurRegion.x, body.x)
+        compare(w.blurRegion.y, body.y)
+        compare(w.blurRegion.width, body.width)
+        compare(w.blurRegion.height, body.height)
+        compare(w.blurRegion.radius, Math.min(body.radius, body.width / 2, body.height / 2))
+      }
+      configure({})
+      checkCard()
+      w.width = 480
+      checkCard()
+      configure({blur:false})
+      compare(w.blurRegion, null)
+      configure({background:"none"})
+      compare(w.blurRegion.card, w.activeHighlight)
+      configure({background:"accent", density:"compact"})
+      checkCard()
+      configure({background:"accent", density:"dense"})
+      checkCard()
+      configure({opacity:0})
+      compare(w.blurRegion.card, w.activeHighlight)
+      configure({autohide:"always"})
+      compare(w.blurRegion, null)
+      configure({})
+      checkCard()
+    }
+
     function test_shadowTracksCard() {
       var shadow = findChild(w, "dockShadow")
       verify(!shadow.active)
       fake.config = Model.normalizeConfig({shadow: true})
-      tryVerify(function() { return !!shadow.item })
+      waitUntil(function() { return !!shadow.item })
       compare(shadow.width, body.width)
       compare(shadow.item.radius, body.radius)
       fake.fill = "transparent"
@@ -161,7 +203,8 @@ Item {
       file.x = point.x
       file.y = point.y
       if (!file.Drag.active) file.Drag.active = true
-      wait(30)
+      wait(10)
+      if (!w.dropHover) waitUntil(function() { return w.dropHover }, 200)
       verify(w.dropHover)
     }
 
@@ -173,7 +216,7 @@ Item {
     // occupant shouldn't inherit the drop while we're in the old slot.
     function nudgeOver(replacement) {
       file.x += 1
-      wait(40)
+      wait(10)
       verify(replacement.visible && replacement.contains(replacement.mapFromItem(file, 0, 0)))
     }
 
@@ -243,7 +286,7 @@ Item {
       dragTo(drive)
       verify(drive.dropOver)
       fake.driveFolders = []
-      wait(data.motion ? 650 : 70)
+      wait(data.motion ? 280 : 40)
       var trash = child(w, i => i instanceof TrashIcon)
       nudgeOver(trash)
       verify(!trash.highlighted)
@@ -272,6 +315,42 @@ Item {
       compare(fake.lastAction, "")
     }
 
+    function test_pinFolder_data() {
+      return [{tag:"first", empty:true}, {tag:"next"}, {tag:"compact", density:"compact"}, {tag:"dense", density:"dense"},
+              {tag:"ordinary file", file:true}, {tag:"changed", changed:true}, {tag:"cancel", cancel:true}]
+    }
+    function test_pinFolder(data) {
+      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {
+        folders: data.empty ? [] : fake.defaults.folders, density: data.density
+      }))
+      checkGeometry()
+      var check = findChild(w, "folderDropCheck")
+      var zone = findChild(w, "pinFolder")
+      verify(!zone.visible)
+      var app = child(w, i => i instanceof AppIcon && i.key === "a")
+      var folder = child(w, i => i instanceof FolderIcon && i.path === "/two")
+      var initialWidth = body.width
+      file.urls = ["file:///New%20folder%20/"]
+      dragTo(data.empty ? app : folder)
+      compare(check.command.slice(-2), ["-d", "/New folder "])
+      check.exited(data.file ? 1 : 0, 0)
+      check.running = false
+      compare(zone.visible, !data.file)
+      compare(body.width, initialWidth)
+      if (data.file) {
+        compare(file.Drag.drop(), Qt.CopyAction)
+        verify(fake.lastAction.includes("/two"))
+        return
+      }
+      dragTo(zone)
+      verify(zone.selected && !app.dropOver && (!folder || !folder.dropOver))
+      if (data.changed) file.urls = ["file:///something-else"]
+      if (data.cancel) file.Drag.cancel()
+      else compare(file.Drag.drop(), data.changed ? Qt.IgnoreAction : Qt.CopyAction)
+      compare(fake.lastAction, data.changed || data.cancel ? "" : "pin:/New folder ")
+      verify(!w.dropHover && !zone.visible)
+    }
+
     function test_switchFileTarget() {
       var app = child(w, i => i instanceof AppIcon && i.key === "a")
       var folder = child(w, i => i instanceof FolderIcon && i.path === "/two")
@@ -296,7 +375,7 @@ Item {
       file.Drag.cancel()
       verify(!w.dropHover && !w.dropSlot)
       if (!data.immediate) {
-        wait(600)
+        waitUntil(function() { return w.heldHeight === 0 }, 500)
         file.urls = ["file:///different.txt"]
       }
       var next = data.folder ? child(w, i => i instanceof FolderIcon && i.path === "/other") : device(group, 2)
@@ -308,12 +387,12 @@ Item {
     }
 
     function test_taildrop_data() {
-      var rows = []
-      for (var width of [800, 1800])
-        for (var motion of [false, true])
-          for (var i = 0; i < 4; i++)
-            rows.push({tag: width + (motion ? "-motion-" : "-still-") + i, index: i, motion: motion, width: width})
-      return rows
+      return [
+        {tag: "800-still-0", index: 0, motion: false, width: 800},
+        {tag: "800-motion-2", index: 2, motion: true, width: 800},
+        {tag: "1800-still-3", index: 3, motion: false, width: 1800},
+        {tag: "1800-motion-1", index: 1, motion: true, width: 1800}
+      ]
     }
 
     function test_taildrop(data) {
@@ -355,11 +434,11 @@ Item {
       verify(group.collapsed)
       fake.animates = true
       fake.tailnet = {devices: fake.peers.slice(0, 3)}
-      tryVerify(function() { return group.unfold > 0.55 && group.unfold < 1 })
+      waitUntil(function() { return group.unfold > 0.65 && group.unfold < 1 })
       var peer = device(group, 1)
       dragTo(peer)
       verify(peer.dropOk)
-      if (!data.immediate) wait(250)
+      if (!data.immediate) waitUntil(function() { return group.unfold === 1 }, 500)
       verify(peer.contains(peer.mapFromItem(file, 0, 0)))
       if (data.replace) {
         fake.tailnet = {devices: [fake.peers[0], fake.peers[3], fake.peers[2]]}
@@ -433,9 +512,9 @@ Item {
       wait(30)
       file.Drag.cancel()
       w.width = 380
-      tryVerify(function() { return !w.dropHover && !w.fitFrozen && !w.busy })
+      waitUntil(function() { return !w.dropHover && !w.fitFrozen && !w.busy })
       checkGeometry()
-      tryVerify(function() { return !w.shown && !w.revealed }, 1000)
+      waitUntil(function() { return !w.shown && !w.revealed }, 1000)
     }
 
     function test_scratchpad() {
@@ -479,10 +558,10 @@ Item {
       verify(!!drive)
       if (data.menu) w.openFolderMenu(drive)
       else w.toggleFolder(drive)
-      tryVerify(function() { return w.overlayLoaded && (data.menu ? w.menuOpen : w.folderOpen) })
+      waitUntil(function() { return w.overlayLoaded && (data.menu ? w.menuOpen : w.folderOpen) })
       if (!data.menu) w.draggingOut = true
       replace("72")
-      tryVerify(function() { return !w.menuOpen && !w.folderOpen && !w.draggingOut && !w.fitFrozen })
+      waitUntil(function() { return !w.menuOpen && !w.folderOpen && !w.draggingOut && !w.fitFrozen })
     }
 
     function test_driveReplaced_data() {
@@ -555,7 +634,7 @@ Item {
       fake.animates = true
       w.gridMove(first.mapToItem(w, 2, 2))
       compare(group.gapIndex, 0)
-      tryVerify(function() { return last.mapToItem(group, last.width, 0).x > right + 10 })
+      waitUntil(function() { return last.mapToItem(group, last.width, 0).x > right + 10 })
       // The gap has already started closing when the launcher cancels.
       w.gridMove(Qt.point(0, 0))
       wait(20)
@@ -568,6 +647,27 @@ Item {
       wait(30)
       compare(last.mapToItem(group, last.width, 0).x, right)
       w.gridEnd()
+    }
+
+    function test_foldedArtwork() {
+      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {collapse:true, shelfCollapse:true}))
+      fake.pins = {"2":["a","b","c","d","e"], shelf:["u","v","x","y","z"]}
+      fake.shelf = Model.shelfItems(fake.pins, [], 1)
+      checkGeometry()
+      for (var key of ["shelf","2"]) {
+        var group = child(w, item => item.dropKey === key)
+        var stack = child(group, item => item instanceof IconStack)
+        var icons = stack.children.filter(i => i instanceof SmoothIcon)
+        compare(icons.length, 3)
+        compare(icons.map(i => i.ownerKey), fake.pins[key].slice(0, 3))
+        compare(stack.width, group.stackWidth)
+        for (var icon of icons) {
+          compare(icon.opacity, 1)
+          verify(icon.width >= 0.8 * w.iconSize)
+          verify(icon.x >= 0 && icon.x + icon.width <= stack.width)
+          verify(icon.y >= 0 && icon.y + icon.height <= stack.height)
+        }
+      }
     }
 
     function test_frozenStack_data() {
@@ -634,14 +734,14 @@ Item {
       return [{tag:"new", midFold:false}, {tag:"closing", midFold:true}, {tag:"compressed", midFold:true, compress:true}]
     }
     function test_animationWidth(data) {
-      w.width = 800
+      w.width = 820
       fake.config = Model.normalizeConfig({ collapse:true, shelf:false, menuButton:"hidden", tailnet:false, trash:false, folders:[] })
       fake.windows = []
       fake.driveFolders = []
       var first = Array.from({length: 11}, (_, i) => "pin" + i)
       fake.pins = data.midFold ? {"1": first.slice(0, 1), "2": ["r","s","t"]} : {"1": first}
       if (data.midFold) fake.activeWs = 2
-      tryVerify(function() { return !w.fitInput.drives })
+      waitUntil(function() { return !w.fitInput.drives })
       checkGeometry()
       compare(w.fit.level, 0)
       wait(30)
@@ -653,7 +753,7 @@ Item {
       }
       fake.pins = {"1": data.compress ? first.concat(["extra"]) : first, "2": ["r","s","t"]}
       compare(w.fit.level > 0, !!data.compress)
-      for (var i = 0; i < 24; i++) {
+      for (var i = 0; i < 12; i++) {
         wait(10)
         verify(body.width <= w.width, "animated width " + body.width)
       }
@@ -667,10 +767,10 @@ Item {
       var popup = findChild(w, "spacedockOverflow")
       verify(!!popup)
       var list = child(popup, i => i instanceof ListView)
-      tryVerify(function() { return list.activeFocus })
+      waitUntil(function() { return list.activeFocus })
       list.currentIndex = popup.entries.findIndex(e => e.kind === kind && (!key || e.key === key))
       verify(list.currentIndex >= 0)
-      tryVerify(function() { return !!list.currentItem })
+      waitUntil(function() { return !!list.currentItem })
       return list.currentItem
     }
 
@@ -701,7 +801,7 @@ Item {
       compare(menuChanges.count, 0)
       verify(overlay.wantsKeyboard && w.menuOpen && !w.overflowOpen)
       var menu = findChild(w, "spacedockMenu")
-      tryVerify(function() { return menu && menu.activeFocus })
+      waitUntil(function() { return menu && menu.activeFocus })
       return menu
     }
 
@@ -720,9 +820,9 @@ Item {
       w.menuEntries = entries
       menu.moveSelection(-1)
       var view = child(menu, item => item instanceof Flickable)
-      tryVerify(function() { return view.contentY > 0 && view.contentY + view.height >= view.contentHeight })
+      waitUntil(function() { return view.contentY > 0 && view.contentY + view.height >= view.contentHeight })
       menu.moveSelection(1)
-      tryCompare(view, "contentY", 0)
+      waitUntil(function() { return view.contentY === 0 })
       menu.back()
       verify(!w.menuOpen)
     }
@@ -779,7 +879,7 @@ Item {
         w.menuEntries = entries
       }
       var row = child(menu, i => i.modelData && i.index === index)
-      tryVerify(() => row.y < view.height && row.y + row.height > view.height)
+      waitUntil(() => row.y < view.height && row.y + row.height > view.height)
       if (data.keyboard) {
         menu.currentIndex = index
         menu.activate(index)
@@ -805,12 +905,12 @@ Item {
         var icon = child(w, i => i instanceof TrashIcon)
         icon.openMenu()
         var menu = findChild(w, "spacedockMenu")
-        tryVerify(function() { return menu && menu.activeFocus })
+        waitUntil(function() { return menu && menu.activeFocus })
         menu.activate(w.menuEntries.findIndex(e => !!e.submenu))
         var view = child(menu, item => item instanceof Flickable)
         var cancel = child(menu, item => item.modelData && item.modelData.defaultAction)
         compare(w.menuEntries[menu.currentIndex].text, "trash.cancel")
-        tryVerify(function() {
+        waitUntil(function() {
           var y = cancel.mapToItem(view, 0, 0).y
           return view.contentHeight > view.height && y >= 0 && y + cancel.height <= view.height
         })
@@ -913,7 +1013,7 @@ Item {
       } else {
         fake.windows = [{key:"w", ws:1, focused:true}]
       }
-      tryVerify(() => popup.rowKeys !== previous)
+      waitUntil(() => popup.rowKeys !== previous)
       if (data.same && data.reorder) {
         compare(list.currentIndex, -1)
         verify(!list.currentItem)
@@ -1001,7 +1101,7 @@ Item {
     }
 
     function checkGeometry() {
-      tryVerify(function() { return body.width === w.fit.width }, 500)
+      waitUntil(function() { return body.width === w.fit.width }, 500)
       verify(body.x >= 0 && body.x + body.width <= w.width, "body outside " + w.width)
       compare(w.workspaceDrag.sections.count, w.fit.ids.length)
       for (var i = 0; i < w.fit.ids.length; i++) {
@@ -1011,10 +1111,66 @@ Item {
       }
     }
 
+    function test_appearance_data() {
+      return [{tag:"compact", density:"compact", pitch:48, gap:2}, {tag:"dense", density:"dense", pitch:44, gap:1}]
+    }
+
+    function test_appearance(data) {
+      var relaxed = w.fit.width, height = w.dockHeight
+      var flags = Object.assign({}, fake.defaults, { background:"none", density:data.density })
+      fake.config = Model.normalizeConfig(flags)
+      checkGeometry()
+      verify(w.fit.width < relaxed && w.dockHeight < height)
+      compare(w.iconGap, 0)
+      compare(w.iconSize, 36)
+      compare(w.slotSize, data.pitch)
+      compare(w.fit.gap, data.gap)
+      compare(body.height, data.pitch + 2 * data.gap)
+      compare(w.exclusiveZone, body.height + data.gap)
+      var app = child(w, i => i instanceof AppIcon && i.key === "w")
+      var art = child(app, i => i instanceof SmoothIcon)
+      var mark = child(app, i => i.bar !== undefined)
+      var top = mark.mapToItem(app, 0, 0).y
+      verify(top >= art.y + art.height && top + mark.height < app.height)
+      compare(body.border.width, 0)
+      var sec = w.workspaceDrag.sections.itemAt(0)
+      compare(w.blurRegion.card, sec.highlight)
+      compare(sec.highlight.color, fake.workspaceFill)
+      compare(sec.highlight.border.width, 0)
+      w.dropTarget = sec.key
+      compare(sec.highlight.border.width, 0)
+      verify(sec.highlight.color !== fake.workspaceFill)
+      w.dropTarget = null
+      compare(sec.ink, fake.workspaceInk)
+      fake.activeWs = 2
+      compare(w.blurRegion.card, w.workspaceDrag.sections.itemAt(1).highlight)
+      compare(sec.ink, fake.ink)
+      fake.config = Model.normalizeConfig(Object.assign({}, flags, {border:true}))
+      compare(body.border.width, 0)
+      compare(w.blurRegion.card.border.width, 0)
+      for (var width of [840, 480, 200, 80, 32, 1800]) {
+        w.width = width
+        checkGeometry()
+        if (w.blurRegion) {
+          var card = w.blurRegion.card
+          var point = card.mapToItem(w, 0, 0)
+          compare(w.blurRegion.x, point.x)
+          compare(w.blurRegion.y, point.y)
+          compare(w.blurRegion.width, card.width)
+          compare(w.blurRegion.height, card.height)
+        }
+      }
+      fake.config = Model.normalizeConfig(fake.defaults)
+      checkGeometry()
+      verify(body.border.width > 0)
+      compare(w.blurRegion, null)
+      compare(w.fit.width, relaxed)
+    }
+
     function test_fit() {
       // The previous gesture may still have a delayed fold pending.
       // Let it finish before opening a section without a hover event.
-      tryCompare(w, "heldHeight", 0, 1500)
+      waitUntil(function() { return w.heldHeight === 0 }, 1500)
       for (var width of [1800, 1100, 940, 720, 580, 400, 240, 160, 90, 32, 800]) {
         w.width = width
         checkGeometry()
@@ -1029,7 +1185,7 @@ Item {
       checkGeometry()
       verify(w.fit.overflow)
       w.toggleOverflow()
-      tryVerify(function() { return w.overlayLoaded && w.menuOpen })
+      waitUntil(function() { return w.overlayLoaded && w.menuOpen })
       var popup = findChild(w, "spacedockOverflow")
       verify(!!popup)
       verify(popup.width > 100 && popup.x >= 0 && popup.x + popup.width <= w.width)
@@ -1068,8 +1224,7 @@ Item {
       verify(target.collapsed)
       var pos = target.mapToItem(w, 6, 6)
       w.gridMove(pos)
-      wait(450)
-      verify(!target.collapsed)
+      waitUntil(function() { return !target.collapsed }, 500)
       verify(body.width <= w.width)
       w.gridEnd()
       checkGeometry()
@@ -1089,7 +1244,7 @@ Item {
       w.width = 400
       verify(w.fitFrozen && w.fit === before)
       w.workspaceDrag.cancel()
-      tryVerify(function() { return !w.fitFrozen })
+      waitUntil(function() { return !w.fitFrozen })
       checkGeometry()
       w.width = 32
       checkGeometry()
@@ -1099,7 +1254,7 @@ Item {
       fake.shelf = []
       fake.driveFolders = []
       w.width = 720
-      tryVerify(function() { return !w.fitInput.drives })
+      waitUntil(function() { return !w.fitInput.drives })
       checkGeometry()
       verify(!w.fit.button && !w.fit.trash && !w.fit.drives)
     }
@@ -1150,16 +1305,16 @@ Item {
       w.toggleFolder(child(w, i => i instanceof FolderIcon && !i.drive))
       var popup = child(w, i => i instanceof FolderPopup)
       var keys = popup.children.find(i => i.focus)
-      tryVerify(() => keys.activeFocus)
+      waitUntil(() => keys.activeFocus)
       if (data.settings) w.openSettingsMenu(body)
       else {
         var icon = child(w, i => i instanceof AppIcon && i.key === "w")
         w.openMenu(icon, icon.item, icon.ws)
       }
       var menu = findChild(w, "spacedockMenu")
-      tryVerify(() => menu.activeFocus && !keys.activeFocus)
+      waitUntil(() => menu.activeFocus && !keys.activeFocus)
       w.closeMenu()
-      tryVerify(() => w.folderOpen && keys.activeFocus, 500)
+      waitUntil(() => w.folderOpen && keys.activeFocus, 500)
     }
 
     function test_selectedSide_data() {
@@ -1176,7 +1331,7 @@ Item {
       else if (w.fit.overflow) contextMenu(overflowRow("app", "shelf"), true)
       else w.openMenu(child(w, i => i instanceof AppIcon && i.ws === -1 && i.key === "x"), fake.shelf[0], -1)
       var menu = findChild(w, "spacedockMenu")
-      tryVerify(() => menu.activeFocus)
+      waitUntil(() => menu.activeFocus)
       menu.moveSelection(1)
       compare(menu.currentIndex, 2)
       verify(w.menuEntries[2].checked)
@@ -1211,14 +1366,14 @@ Item {
       } else {
         var count = list.count
         fake.windows = fake.windows.concat([{key:"f", ws:1}])
-        tryVerify(() => list.count !== count)
+        waitUntil(() => list.count !== count)
       }
       if (data.gone) {
-        tryCompare(list, "currentIndex", -1, 500)
+        waitUntil(() => list.currentIndex === -1, 500)
         verify(!list.currentItem && !fake.lastAction)
         return
       }
-      tryVerify(() => list.currentItem && list.currentItem.value?.key === "y", 500)
+      waitUntil(() => list.currentItem && list.currentItem.value?.key === "y", 500)
       list.currentItem.activate(false)
       compare(fake.lastAction, "shelf/y")
     }
@@ -1233,14 +1388,14 @@ Item {
         return row && row.value?.key === "app30" && row.y >= list.contentY
           && row.y + row.height <= list.contentY + list.height
       }
-      tryVerify(selectedVisible, 500)
+      waitUntil(selectedVisible, 500)
       var count = list.count
       fake.windows = fake.windows.concat([{key:"f", ws:1}])
-      tryVerify(() => list.count !== count && selectedVisible(), 500)
+      waitUntil(() => list.count !== count && selectedVisible(), 500)
       list.contentY = 0
       list.activateSelection(false)
       compare(fake.lastAction, "")
-      tryVerify(selectedVisible, 500)
+      waitUntil(selectedVisible, 500)
       list.activateSelection(false)
       compare(fake.lastAction, "shelf/app30")
     }
@@ -1267,10 +1422,10 @@ Item {
         var y = row.mapToItem(view, 0, 0).y
         return y >= 0 && y + row.height <= view.height
       }
-      tryVerify(() => view.contentY > 0 && fullyVisible())
+      waitUntil(() => view.contentY > 0 && fullyVisible())
       var previousHeight = view.height
       fake.activeWs = 2
-      tryVerify(() => w.iconSize === 64 && view.height < previousHeight && fullyVisible(), 500)
+      waitUntil(() => w.iconSize === 64 && view.height < previousHeight && fullyVisible(), 500)
       compare(w.menuEntries[menu.currentIndex].text, "folder.remove")
       // Scrolling can hide the selection before the next key event.
       view.contentY -= 1

@@ -192,7 +192,7 @@ Item {
   }
   Process {
     id: worker
-    command: ["/usr/bin/timeout", "-k", "2", "8", "/usr/bin/python3", "-I", "-S", store.script]
+    command: ["/usr/bin/timeout", "-k", "2", "8", "/usr/bin/python3", "-BIS", store.script]
     stdinEnabled: true
     onStarted: write(JSON.stringify(store.request) + "\n")
     onRunningChanged: if (!running) Qt.callLater(store.checkStopped)

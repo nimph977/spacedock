@@ -36,7 +36,7 @@ test("Qt Quick lays out the dock within the plan", t => {
       property int exclusiveZone
       property int exclusionMode
     }`,
-    Region: "Item { property Item item }",
+    Region: "Item { property Item item; property real radius }",
     ExclusionMode: "QtObject { enum Mode { Normal, Ignore } }"
   })
   mock("Quickshell.Wayland", {
@@ -75,11 +75,23 @@ test("Qt Quick lays out the dock within the plan", t => {
 
   for (const name of ["DockWindow", "Section", "IconStack", "KeyedModel", "WorkspaceDrag", "DropGap",
     "TailnetGroup", "AppIcon", "TrashIcon", "FolderIcon", "SmoothIcon", "Bounce", "AgentBadge", "FileThumb",
-    "DockOverlay", "OverflowMenu", "FolderPopup", "QuickLook", "LatestProcess", "FolderListing", "Poof", "Preview"]) {
+    "RoundedMask", "DockOverlay", "OverflowMenu", "FolderPopup", "QuickLook", "LatestProcess", "FolderListing", "Poof", "Preview"]) {
     // Layer-shell anchors and attached properties do not exist on an Item.
-    const source = read(name + ".qml").replace(/^  (WlrLayershell\.|anchors \{ bottom: true;).*/gm, "")
+    let source = read(name + ".qml").replace(/^  (WlrLayershell\.|anchors \{ bottom: true;).*/gm, "")
       // Qt's internal Drag carries its source, without platform MIME data.
       .replace(/\b(drag|event)\.urls\b/g, "$1.source.urls")
+    if (name === "DockWindow") {
+      source = source.replace("BackgroundEffect.blurRegion:", "readonly property var blurRegion:")
+      // Assert production debounce/hide timers, then shorten them for the offscreen harness.
+      for (const [pattern, replacement] of [
+        ["id: hideTimer; interval: 600", "id: hideTimer; interval: 80"],
+        ["id: settle\n    interval: 350", "id: settle\n    interval: 160"],
+        ["id: spring\n    property Item item: null\n    interval: 400", "id: spring\n    property Item item: null\n    interval: 80"]
+      ]) {
+        assert.ok(source.includes(pattern), "missing " + pattern)
+        source = source.replace(pattern, replacement)
+      }
+    }
     write(name + ".qml", source)
   }
   for (const file of ["Model.js", "DockFit.js"]) write(file, read(file))

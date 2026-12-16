@@ -3,8 +3,8 @@ import Quickshell
 import Quickshell.Io
 import "Dock" as Dock
 
-// Keep Omarchy's own AppGrid, AppLibrary, search and launch utility. Only
-// intercept the dock actions, so the grid cannot launch or pin a real app.
+// Use the real grid and dock for drag and drop in a temporary home.
+// Intercept launch and context menu actions in the desktop id checks.
 ShellRoot {
   id: harness
   Dock.Spacedock { id: dock }
@@ -16,12 +16,42 @@ ShellRoot {
     property string pinned: ""
     property string launched: ""
     property string dropped: ""
+    property bool failDrag: false
     function pinnedAt(key) { return key === pinned ? "shelf" : "" }
     function pin(key, ws) { pinned = ws ? key : "" }
     function launch(key) { launched = key }
     function gridDragMove() {}
-    function gridDragEnd() {}
-    function dropFromGrid(screen, x, y, key) { dropped = key }
+    function gridDragEnd() { if (failDrag) throw Error("test cleanup failure") }
+    function dropFromGrid(screen, x, y, key) {
+      if (failDrag) throw Error("test drop failure")
+      dropped = key
+    }
+  }
+  function firstSection(item) {
+    if (item instanceof Dock.Section && item.key === "1") return item
+    for (const child of item.children) {
+      const match = firstSection(child)
+      if (match) return match
+    }
+    return null
+  }
+  function checkDrag(grid) {
+    const w = dock.dockWindows[0]
+    const app = grid.apps.find(e => e.id === "Fixture")
+    const row = firstSection(w.contentItem)
+    const at = row.mapToItem(w.contentItem, row.width / 2, row.height / 2)
+    grid.dragTo(app, Qt.point(at.x, at.y + w.screen.height - w.height))
+    if (!w.gridDragging || w.dropTarget !== row.key) throw Error("missing drop target")
+    grid.dropDrag()
+    if (dock.pinnedAt(app.id) !== row.key) throw Error("missing grid pin")
+    if (grid.opened || grid.dragging || grid.dragEntry || w.gridDragging) throw Error("stuck grid after drop")
+
+    grid.open()
+    grid.dragTo(app, Qt.point(10, 10))
+    if (!w.gridDragging) throw Error("second drag did not start")
+    grid.close()
+    if (grid.opened || grid.dragging || grid.dragEntry || w.gridDragging) throw Error("stuck grid after cancel")
+    grid.open()
   }
   function checkChat(grid) {
     const key = "org.telegram.desktop"
@@ -63,13 +93,20 @@ ShellRoot {
     running: true
     repeat: true
     interval: 50
-    property int step: 0
+    property int step: -1
     property int settled: 0
     onTriggered: {
       if (!dock.fsWatchOk || !dock.entry("Fixture") || !dock.appLibrary) return
       const host = dock.children.find(c => c instanceof Dock.AppGridHost)
+      if (step === -1) {
+        // A disappearing output can leave a stale dock in a name-based registry.
+        if (Quickshell.screens.length !== 2) return
+        writer.exec(["/usr/bin/swaymsg", "output", Quickshell.screens[0].name, "disable"])
+        step++
+        return
+      }
       if (step === 0) {
-        host.dock = actions
+        if (Quickshell.screens.length !== 1) return
         host.toggle()
         step++
         return
@@ -77,6 +114,15 @@ ShellRoot {
       const grid = host.children.find(c => c instanceof Loader && c.item?.setFilter)?.item
       if (!grid) return
       if (step === 1) {
+        harness.checkDrag(grid)
+        host.dock = actions
+        // Even a throwing drop or cleanup must let AppGrid.close() finish.
+        actions.failDrag = true
+        grid.dragTo(grid.apps[0], Qt.point(10, 10))
+        grid.dropDrag()
+        if (grid.opened || grid.dragging || grid.dragEntry) throw Error("stuck grid after callback error")
+        actions.failDrag = false
+        grid.open()
         if (grid.apps.some(e => e.name === "Other")) throw Error("unexpected second app")
         harness.checkChat(grid)
         writer.exec(["cp", "other-app", "data/applications/org.telegram.desktop"])

@@ -1,7 +1,5 @@
 import QtQuick
-import Quickshell
 import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
 
 // A folder on the dock: its icon, or with "stack" its newest files piled up.
@@ -42,6 +40,7 @@ Item {
     limit: folderIcon.popupOpen && !folderIcon.nestedPath ? Model.SHOWN_MAX : folderIcon.folder.display === "stack" ? 3 : 0
   }
   function refresh() { files.refresh() }
+  function startOpenScan() { if (!nestedPath) files.openNow(); else files.refresh() }
 
   Item {
     id: art
@@ -58,7 +57,7 @@ Item {
       visible: !folderIcon.stack
       sourceSize: Qt.size(width * 2, height * 2)
       fillMode: Image.PreserveAspectFit
-      source: folderIcon.dock.folderIconSource(folderIcon.folder.icon)
+      source: !folderIcon.stack ? folderIcon.dock.folderIconSource(folderIcon.folder.icon) : ""
     }
 
     // The newest three, the first on top, each turned a little.

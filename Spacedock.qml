@@ -280,7 +280,7 @@ Item {
       + ", blur_popups = " + on + ", ignore_alpha = " + alpha + " }) "
       + "_G.spacedock_blur_sig = \"" + sig + "\" end"])
   }
-  readonly property bool blurWanted: config.blur && config.background !== "none" && config.opacity > 0
+  readonly property bool blurWanted: config.blur && Model.hasBackground(config)
   readonly property real blurAlpha: Model.blurIgnoreAlpha(root.fill.a)
   onBlurWantedChanged: blurDebounce.restart()
   onBlurAlphaChanged: blurDebounce.restart()
@@ -310,6 +310,16 @@ Item {
   // The theme's background until the wallpaper is sampled, and for a video.
   property color wallpaperTone: Commons.Color.background
   readonly property var backdrop: Model.over(root.fill, root.wallpaperTone)
+  // Without a dock card, give just the current workspace a tinted surface.
+  // Its label and running marks sit on that surface, not on the wallpaper.
+  readonly property color workspaceFill: Util.alpha(Qt.tint(Commons.Color.popups.background,
+    Util.alpha(Commons.Color.accent, 0.09)), 0.54)
+  readonly property QtObject workspaceInk: QtObject {
+    readonly property var surface: Model.over(root.workspaceFill, root.backdrop)
+    readonly property color text: root.readable(Commons.Color.foreground, surface, 4.5)
+    readonly property color accent: root.readable(Commons.Color.accent, surface, 4.5)
+    readonly property color warning: root.readable(Commons.Color.warning, surface, 4.5)
+  }
   function readable(c, bg, ratio) {
     var r = Model.readable(c, bg, ratio)
     return Qt.rgba(r.r, r.g, r.b, c.a)
@@ -334,13 +344,14 @@ Item {
     if (fsWatch.ready && fsWatch.missing.includes(dir)) fsWatch.restart(dir)
   }
   readonly property var openFolderDirs: {
-    const dirs = Object.create(null)
-    for (const name in root.dockWindows) {
-      const win = root.dockWindows[name]
-      const icon = win && win.openFolderItem
-      if (icon) dirs[(icon.nestedPath || icon.path).replace(/\/+$/, "") || "/"] = true
+    var dirs = null
+    for (const win of root.dockWindows) {
+      var icon = win && win.openFolderItem
+      if (!icon) continue
+      if (!dirs) dirs = Object.create(null)
+      dirs[(icon.nestedPath || icon.path).replace(/\/+$/, "") || "/"] = true
     }
-    return Object.keys(dirs)
+    return dirs ? Object.keys(dirs) : []
   }
   readonly property var watchedDirs: {
     var seen = Object.create(null)
@@ -536,7 +547,7 @@ Item {
   }
 
   readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("scripts/agents.py").toString().replace(/^file:\/\//, ""))
-  readonly property var agentCommand: ["/usr/bin/python3", "-I", "-S", root.agentScript]
+  readonly property var agentCommand: ["/usr/bin/python3", "-BIS", root.agentScript]
   readonly property string t3Dir: (Quickshell.env("T3CODE_HOME") || Quickshell.env("HOME") + "/.t3") + "/userdata"
   readonly property bool hasT3Window: {
     for (var i = 0; i < root.windows.length; i++) if (Model.isT3Code(root.windows[i].key)) return true
@@ -922,14 +933,9 @@ Item {
     omarchyPath: root.omarchyPath
   }
 
-  // Docks by screen name, for monitor refreshes and drops from the grid.
-  property var dockWindows: ({})
-  function registerDock(w, name, on) {
-    var next = Object.assign({}, root.dockWindows)
-    if (on) next[name] = w
-    else if (next[name] === w) delete next[name]
-    root.dockWindows = next
-  }
+  // A removed output can lose its name before the window is destroyed.
+  // Use the live delegates for both screen routing and popup state.
+  readonly property alias dockWindows: docks.instances
 
   // DPMS changes need not produce a socket event. A sleeping display must
   // still be able to wake after its preview (and preview timer) closed.
@@ -937,28 +943,27 @@ Item {
     id: monitorRefresh
     interval: 1000
     repeat: true
-    running: Object.values(root.dockWindows).some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
+    running: root.dockWindows.some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
     onTriggered: Hyprland.refreshMonitors()
   }
 
   // An app dragged out of the grid (screen-local point): the dock on that
   // screen opens room for it where it would land, the others let go.
   function gridDragMove(screen, x, y) {
-    var name = screen ? String(screen.name || "") : ""
-    for (var n in root.dockWindows) {
-      var w = root.dockWindows[n]
-      if (n === name) w.gridMove(Qt.point(x, y - (screen.height - w.height)))
+    for (const w of root.dockWindows) {
+      if (screen && w.modelData === screen) w.gridMove(Qt.point(x, y - (screen.height - w.height)))
       else w.gridEnd()
     }
   }
   function gridDragEnd() {
-    for (var n in root.dockWindows) root.dockWindows[n].gridEnd()
+    for (const w of root.dockWindows) w.gridEnd()
   }
   // Dropped, it is pinned where its room opened: a section, the shelf, else
   // not at all.
   function dropFromGrid(screen, x, y, key) {
-    var w = root.dockWindows[screen ? String(screen.name || "") : ""]
-    if (w && key) w.gridDrop(Qt.point(x, y - (screen.height - w.height)), key)
+    if (!screen || !key) return
+    const w = root.dockWindows.find(w => w.modelData === screen)
+    if (w) w.gridDrop(Qt.point(x, y - (screen.height - w.height)), key)
   }
 
   function expandPath(path) {
@@ -1032,9 +1037,10 @@ Item {
     var fg = Commons.Color.foreground
     return Model.fitPalette(Object.assign({}, root.basePalette, { lighter: root.css(Qt.tint(Commons.Color.background, Qt.rgba(fg.r, fg.g, fg.b, 0.3))) }), root.backdrop)
   }
-  // Solid dock icons (folders, drives, tailnet machines) fill in the accent
+  // Flat dock icons (drives and tailnet machines) fill in the accent
   // right on the dock, so their accent and cut-out glyph fit the dock backdrop.
   readonly property var solidPalette: Model.fitSolidPalette(root.basePalette, root.backdrop)
+  readonly property var iconPalette: Model.dockIconPalette(root.basePalette, iconSet.roles, root.backdrop)
 
   // Memoize generated SVG data URLs per palette revision so large folders and
   // repeated icon evaluations avoid regenerating SVGs and running WCAG searches.
@@ -1043,6 +1049,7 @@ Item {
   onArtPaletteChanged: _artGen++
   onRaisedPaletteChanged: _artGen++
   onSolidPaletteChanged: _artGen++
+  onIconPaletteChanged: _artGen++
   onThemeColorsChanged: _artGen++
   onBackdropChanged: _artGen++
   function _cachedSvg(cacheKey, build) {
@@ -1062,6 +1069,7 @@ Item {
   }
 
   function kindIconSource(entry, raised) {
+    if (raised && entry.dir) return root.folderIconSource("folder")
     var kind = Model.fileKind(entry)
     var ext = entry.dir ? "" : entry.ext
     var pal = raised ? root.raisedPalette : root.artPalette
@@ -1071,8 +1079,8 @@ Item {
   }
   // A folder's own icon on the dock, from its freedesktop name.
   function folderIconSource(icon) {
-    var pal = root.solidPalette
     var key = String(icon || "folder")
+    var pal = key === Model.DRIVE_ICON ? root.solidPalette : root.iconPalette
     return root._cachedSvg("f|" + key, function() {
       if (key === Model.DRIVE_ICON) return Model.driveArt(pal)
       return Model.folderArt(Model.placeGlyph(key), pal, true)
@@ -1089,9 +1097,10 @@ Item {
     })
   }
 
-  function layoutMarkSource(mode, fallbackColor) {
+  function layoutMarkSource(mode, fallbackColor, standalone) {
     var m = String(mode || "")
-    var color = Model.layoutColor(m, root.themeColors, root.backdrop) || root.css(fallbackColor)
+    var surface = standalone ? root.workspaceInk.surface : root.backdrop
+    var color = Model.layoutColor(m, root.themeColors, surface) || root.css(fallbackColor)
     return root._cachedSvg("l|" + m + "|" + color, function() { return Model.layoutMark(m, color) })
   }
 
@@ -1132,21 +1141,23 @@ Item {
 
   // ---- dropping files ----------------------------------------------------
 
+  property var _dropComp: null
   function probeDrop(key, paths, ws) {
     var entry = root.entry(key)
     if (!entry || !paths.length) return null
-    return dropProbe.createObject(root, { appId: entry.id, paths: paths, workspace: ws })
-  }
-  Component {
-    id: dropProbe
-    AppDrop {
-      appRevision: appCatalog.entryRevision(appId)
-      activeWs: root.activeWs
-      goTo: function(ws) { return root.goTo(ws) }
-      onFinished: function(ok) {
-        if (!ok) Quickshell.execDetached(["omarchy-notification-send", root.t("drop.openFailed")])
-      }
-    }
+    if (!root._dropComp) root._dropComp = Qt.createComponent(Qt.resolvedUrl("AppDrop.qml"))
+    if (root._dropComp.status !== Component.Ready) return null
+    var id = entry.id
+    var probe = root._dropComp.createObject(root, {
+      appId: id, paths: paths, workspace: ws,
+      appRevision: Qt.binding(function() { return appCatalog.entryRevision(id) }),
+      activeWs: Qt.binding(function() { return root.activeWs }),
+      goTo: function(target) { return root.goTo(target) }
+    })
+    if (probe) probe.finished.connect(function(ok) {
+      if (!ok) Quickshell.execDetached(["omarchy-notification-send", root.t("drop.openFailed")])
+    })
+    return probe
   }
 
   function copyInto(folder, paths) {
@@ -1181,7 +1192,28 @@ Item {
     Quickshell.execDetached(["xdg-open", path])
   }
 
-  readonly property Trash trash: Trash { dock: root }
+  QtObject {
+    id: emptyTrash
+    readonly property int count: -1
+    readonly property int revision: 0
+    readonly property bool current: false
+    readonly property var ticket: null
+    readonly property bool busy: false
+    readonly property bool recoveryIncomplete: false
+    readonly property string icon: ""
+    function open() {}
+    function prepare() {}
+    function move() { return false }
+    function empty() {}
+  }
+  Loader {
+    id: trashLoader
+    readonly property bool wanted: root.config.trash
+    function load() { setSource(Qt.resolvedUrl("Trash.qml"), { dock: root }) }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
+  }
+  readonly property var trash: trashLoader.item || emptyTrash
 
   // ---- drives --------------------------------------------------------------
 
@@ -1226,13 +1258,13 @@ Item {
     function schedule() { retrying = false; restart() }
     interval: retrying ? 1000 : 300
     onTriggered: if (root.config.drives)
-      driveProc.submit(["/usr/bin/python3", "-I", "-S", decodeURIComponent(Qt.resolvedUrl("scripts/drives.py").toString().replace(/^file:\/\//, ""))])
+      driveProc.submit(["/usr/bin/python3", "-BIS", decodeURIComponent(Qt.resolvedUrl("scripts/drives.py").toString().replace(/^file:\/\//, ""))])
   }
 
   // Unmounts the drive's disk, locks it if encrypted, powers it off; a
   // notification says whether it can be pulled out.
   function eject(drive) {
-    Quickshell.execDetached(["/usr/bin/python3", "-I", "-S", decodeURIComponent(Qt.resolvedUrl("scripts/eject.py").toString().replace(/^file:\/\//, "")),
+    Quickshell.execDetached(["/usr/bin/python3", "-BIS", decodeURIComponent(Qt.resolvedUrl("scripts/eject.py").toString().replace(/^file:\/\//, "")),
       drive.disk, drive.dev, drive.path, drive.sequence, root.t("drive.ejected", drive.name), root.t("drive.ejectFailed", drive.name)])
   }
 
@@ -1341,7 +1373,12 @@ Item {
   }
 
   function setOption(name, value) {
-    return root.writeConfig(function(raw) { raw[name] = value })
+    return root.writeConfig(function(raw) {
+      raw[name] = value
+      // Older configs may still have a border saved while the background is off.
+      if (name === "background" && (value === "none" || root.config.background === "none"))
+        raw.border = false
+    })
   }
 
   // ---- Omarchy's own dock ---------------------------------------------------
@@ -1382,8 +1419,8 @@ Item {
     onExited: root.refreshOmarchyDock()
   }
 
-  function addFolder(path) {
-    path = String(path || "").trim()
+  function addFolder(path, fromDrop) {
+    if (!fromDrop) path = String(path || "").trim()
     if (!path) return false
     if (!Model.validFolderPath(path)) {
       Quickshell.execDetached(["omarchy-notification-send", root.t("settings.invalidFolder")])
@@ -1420,20 +1457,29 @@ Item {
     function agent(session: string, state: string, pids: string): void { root.reportAgent(session, state, pids) }
   }
 
-  // Loaded on demand so the 600-line settings UI holds zero RAM while closed.
+  // Loaded on demand so the settings UI holds zero RAM while closed.
   Loader {
     id: settingsLoader
-    active: root.settingsOpen
-    sourceComponent: Component {
-      SettingsPanel {
-        dock: root
+    readonly property bool wanted: root.settingsOpen
+    function load() {
+      setSource(Qt.resolvedUrl("SettingsPanel.qml"), {
+        dock: root,
         page: root.settingsPage
-        onPageChanged: root.settingsPage = page
-      }
+      })
+    }
+    onWantedChanged: {
+      if (wanted) load()
+      else { setSource(""); Qt.callLater(gc) }
+    }
+    Component.onCompleted: if (wanted && !source.toString()) load()
+    Connections {
+      target: settingsLoader.item
+      function onPageChanged() { root.settingsPage = settingsLoader.item.page }
     }
   }
 
   Variants {
+    id: docks
     model: settings.loaded ? Quickshell.screens : []
     delegate: Component {
       DockWindow {

@@ -7,6 +7,7 @@ ShellRoot {
     property var dock: mock
     property bool animates: false
     property int iconSize: 36
+    property int gap: 4
     property bool broken: false
     function iconFor(key) { return Qt.resolvedUrl(key === "A" && !broken ? "A.svg" : "missing.svg") }
   }

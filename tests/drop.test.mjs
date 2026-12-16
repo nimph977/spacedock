@@ -1,4 +1,4 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
+const execFileAsync = promisify(execFile)
 const copy = fileURLToPath(new URL("../scripts/copy-into.sh", import.meta.url))
 const check = fileURLToPath(new URL("../scripts/drop-check.py", import.meta.url))
 
@@ -31,6 +32,7 @@ function desktopEnv(dir) {
   }
 }
 
+describe("file and app drops", { concurrency: 4 }, () => {
 test("GIO checks every path, inherited and wildcard types, using the current desktop file", async t => {
   const python = "/usr/bin/python3"
   if (spawnSync(python, ["-c", "from gi.repository import Gio, GioUnix"]).status !== 0)
@@ -195,12 +197,19 @@ function dropShell(t) {
     'if [ -x "$HOME/before" ]; then "$HOME/before" || exit 3; fi',
     'exec "$@"'
   ].join("\n"), { mode: 0o700 })
-  function run() {
-    const result = spawnSync("quickshell", ["--no-color", "--path", shell], {
-      cwd: dir, env, timeout: 8000, encoding: "utf8"
-    })
-    const log = result.stdout + result.stderr
-    assert.equal(result.status, 0, log)
+  async function run() {
+    let status = 0, stdout = "", stderr = ""
+    try {
+      ({ stdout, stderr } = await execFileAsync("quickshell", ["--no-color", "--path", shell], {
+        cwd: dir, env, timeout: 8000, encoding: "utf8"
+      }))
+    } catch (err) {
+      status = err.code ?? 1
+      stdout = err.stdout ?? ""
+      stderr = err.stderr ?? ""
+    }
+    const log = stdout + stderr
+    assert.equal(status, 0, log)
     assert.doesNotMatch(log, /(?:Type|Reference|Syntax)Error:|Binding loop|ERROR:/)
     assert.match(log, /DROP-RESULT /)
     return JSON.parse(log.match(/DROP-RESULT (.+)/)[1])
@@ -208,7 +217,7 @@ function dropShell(t) {
   return { dir, script, env, run }
 }
 
-test("app drop recovers from failed start and scopes each fresh check to the submitted files and workspace", t => {
+test("app drop recovers from failed start and scopes each fresh check to the submitted files and workspace", async t => {
   const shell = dropShell(t)
   if (!shell) return
   const { dir, script, run } = shell
@@ -224,7 +233,7 @@ test("app drop recovers from failed start and scopes each fresh check to the sub
     "if input() != 'open': sys.exit(1)",
     "with open(app, 'w') as f: json.dump(paths, f)"
   ].join("\n"))
-  const [results, workspaces] = run()
+  const [results, workspaces] = await run()
   assert.deepEqual(workspaces.sort((a, b) => a - b), [5, 7, 9, 10])
   assert.deepEqual(results.sort(), [
     ["after", true], ["changed", false], ["denied", false], ["missing", false],
@@ -256,7 +265,7 @@ test("GIO rejects changed paths and launchers, then opens a valid drop after a 2
   ].join("\n"), { mode: 0o700 })
   env.DROP_DESKTOP = "1"
   env.DROP_FILES = JSON.stringify([file])
-  function attempt(before, expected) {
+  async function attempt(before, expected) {
     writeFileSync(target, [
       "[Desktop Entry]", "Type=Application", "Name=DropTest", 'Exec="' + fake + '" %F',
       "MimeType=text/plain;", ""
@@ -269,17 +278,18 @@ test("GIO rejects changed paths and launchers, then opens a valid drop after a 2
     ].join("\n"), { mode: 0o700 })
     const results = [["org.spacedock.DropTest", expected]]
     if (env.DROP_HUGE) results.unshift(["oversized", false])
-    assert.deepEqual(run(), [results, expected ? [101] : []])
+    assert.deepEqual(await run(), [results, expected ? [101] : []])
     assert.equal(readdirSync(dir).includes("unexpected"), false)
     if (!expected) assert.equal(readdirSync(dir).includes("opened"), false)
   }
-  attempt("entry.write_text(entry.read_text().replace('text/plain', 'image/png'))", false)
-  attempt("new = Path('new')\nnew.write_text(entry.read_text())\nnew.replace(entry)", false)
-  attempt("file.unlink()\nfile.mkdir()", false)
+  await attempt("entry.write_text(entry.read_text().replace('text/plain', 'image/png'))", false)
+  await attempt("new = Path('new')\nnew.write_text(entry.read_text())\nnew.replace(entry)", false)
+  await attempt("file.unlink()\nfile.mkdir()", false)
   rmSync(file, { recursive: true })
   env.DROP_HUGE = "1"
-  attempt("", true)
+  await attempt("", true)
   const deadline = Date.now() + 2000
   while (!readdirSync(dir).includes("opened") && Date.now() < deadline) await delay(20)
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "opened"))), [file])
+})
 })

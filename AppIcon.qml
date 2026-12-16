@@ -1,6 +1,4 @@
 import QtQuick
-import qs.Commons
-import qs.Commons as Commons
 import "Model.js" as Model
 
 // One app in a section or on the shelf: its icon, a dot per window (a bar for
@@ -11,6 +9,7 @@ Item {
   id: icon
 
   required property var dockWindow
+  property var ink: dockWindow.dock.ink
   required property string key
   // The model item (Model.buildSections / shelfItems) or null.
   property var item: null
@@ -81,36 +80,42 @@ Item {
   }
 
   // The glow behind a hovered icon, and the ring an urgent one pulses.
-  Rectangle {
+  // Instantiated lazily so resting icons allocate zero glow/pulse objects.
+  Loader {
+    active: icon.dropOk || (icon.urgent && icon.attention === "pulse") || (icon.hovered && icon.hoverStyle === "glow")
     anchors.centerIn: image
-    width: icon.size * 1.2
-    height: width
-    radius: width / 2
-    color: icon.urgent && icon.attention === "pulse" ? icon.dockWindow.dock.ink.warning : icon.dockWindow.dock.ink.accent
-    opacity: icon.dropOk ? 0.35
-      : icon.urgent && icon.attention === "pulse" ? (pulsing.running ? 0.15 + 0.3 * icon.pulse : 0.3)
-      : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
-    visible: opacity > 0
-    scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
-    Behavior on scale { NumberAnimation { duration: icon.dockWindow.dock.duration(160); easing.type: Easing.OutCubic } }
-    Behavior on opacity { enabled: !icon.urgent; NumberAnimation { duration: icon.dockWindow.dock.duration(160) } }
+    sourceComponent: Component {
+      Rectangle {
+        id: glow
+        anchors.centerIn: parent
+        width: icon.size * 1.2
+        height: width
+        radius: width / 2
+        color: icon.urgent && icon.attention === "pulse" ? icon.ink.warning : icon.ink.accent
+        property real pulse: 0
+        opacity: icon.dropOk ? 0.35
+          : icon.urgent && icon.attention === "pulse" ? (pulsing.running ? 0.15 + 0.3 * pulse : 0.3)
+          : icon.hovered && icon.hoverStyle === "glow" ? 0.28 : 0
+        scale: icon.dropOk || (icon.hovered && icon.hoverStyle === "glow") ? 1 : 0.8
+        SequentialAnimation on pulse {
+          id: pulsing
+          running: icon.visible && icon.urgency === "pulse" && icon.attention === "pulse" && icon.dockWindow.dock.animates && icon.dockWindow.shown
+          loops: Animation.Infinite
+          NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
+          NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
+          onRunningChanged: if (!running) glow.pulse = 0
+        }
+      }
+    }
   }
 
-  property real pulse: 0
-  SequentialAnimation on pulse {
-    id: pulsing
-    running: icon.visible && icon.urgency === "pulse" && icon.attention === "pulse" && icon.dockWindow.dock.animates && icon.dockWindow.shown
-    loops: Animation.Infinite
-    NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
-    NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
-    onRunningChanged: if (!running) icon.pulse = 0
+  Loader {
+    id: bouncerLoader
+    readonly property bool wanted: icon.visible && icon.urgent && icon.attention === "bounce" && icon.dockWindow.dock.animates && icon.dockWindow.shown
+    onWantedChanged: if (wanted) setSource(Qt.resolvedUrl("Bounce.qml"), { active: true }); else setSource("")
+    Component.onCompleted: if (wanted) setSource(Qt.resolvedUrl("Bounce.qml"), { active: true })
   }
-
-  Bounce {
-    id: bouncer
-    active: icon.visible && icon.urgent && icon.attention === "bounce" && icon.dockWindow.dock.animates && icon.dockWindow.shown
-  }
-  readonly property real hop: bouncer.hop
+  readonly property real hop: bouncerLoader.item ? bouncerLoader.item.hop : 0
 
   SmoothIcon {
     id: image
@@ -139,41 +144,54 @@ Item {
   readonly property var agent: agentWindows.length > 0 ? icon.dockWindow.dock.agentSummary(agentWindows) : Model.EMPTY_AGENT
   readonly property bool agentMark: !!agent.agent && icon.key !== "omarchy-agent-" + agent.agent && icon.key !== "org.omarchy." + agent.agent
 
-  SmoothIcon {
-    visible: icon.agentMark
-    source: icon.agentMark ? icon.dockWindow.dock.agentLogo(icon.agent.agent) : ""
-    width: Math.round(icon.size * 0.46)
-    height: width
-    sourceSize: Qt.size(width * 2, height * 2)
+  Loader {
+    active: icon.agentMark
     x: image.x - width * 0.2
     y: image.y + image.height - height * 0.8
+    width: Math.round(icon.size * 0.46)
+    height: width
     z: 2
+    sourceComponent: Component {
+      SmoothIcon {
+        anchors.fill: parent
+        source: icon.dockWindow.dock.agentLogo(icon.agent.agent)
+        sourceSize: Qt.size(width * 2, height * 2)
+      }
+    }
   }
 
-  AgentBadge {
-    state: icon.agent.state
-    count: icon.agent.count
-    size: Math.round(icon.size * 0.42)
-    motion: icon.visible && icon.dockWindow.dock.animates && icon.dockWindow.shown
+  Loader {
+    id: badgeLoader
+    readonly property bool wanted: icon.agent.state !== ""
+    z: 2
+    function load() {
+      setSource(Qt.resolvedUrl("AgentBadge.qml"), {
+        state: Qt.binding(function() { return icon.agent.state }),
+        count: Qt.binding(function() { return icon.agent.count }),
+        size: Qt.binding(function() { return Math.round(icon.size * 0.42) }),
+        motion: Qt.binding(function() { return icon.visible && icon.dockWindow.dock.animates && icon.dockWindow.shown })
+      })
+    }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
     x: image.x + image.width - width * 0.7
     y: image.y - height * 0.3
-    z: 2
   }
 
   Row {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: Math.max(1, Math.round(icon.dockWindow.iconInset / 3))
+    anchors.bottomMargin: icon.dockWindow.indicatorMargin
     spacing: 3
     Repeater {
       model: Math.min(3, icon.dotWindows.length)
       delegate: Rectangle {
         required property int index
         readonly property bool bar: icon.focused && index === 0
-        width: bar ? 10 : 4
-        height: 4
-        radius: icon.dockWindow.dock.radius > 0 ? 2 : 0
-        color: bar ? icon.dockWindow.dock.ink.accent : icon.dockWindow.dock.ink.text
+        width: bar ? 10 : height
+        height: icon.dockWindow.spacing.dot
+        radius: icon.dockWindow.dock.radius > 0 ? height / 2 : 0
+        color: bar ? icon.ink.accent : icon.ink.text
         Behavior on width { NumberAnimation { duration: icon.dockWindow.dock.duration(160); easing.type: Easing.OutCubic } }
       }
     }

@@ -14,6 +14,7 @@ PanelWindow {
 
   required property var dock
   readonly property var config: dock.config
+  readonly property bool hasBackground: Model.hasBackground(config)
   function t(key, a1, a2) { return panel.dock.t(key, a1, a2) }
 
   // Opens on the screen in front at the moment it opens.
@@ -166,48 +167,50 @@ PanelWindow {
         Page {
           name: "appearance"
           ChoiceRow {
+            option: "background"
             label: panel.t("settings.background")
-            hint: panel.t("settings.backgroundHint")
-            value: panel.config.background
+            hint: panel.hasBackground ? panel.t("settings.backgroundHint") : panel.t("settings.noBackgroundHint")
             options: ["theme", "bar", "black", "accent", "none"]
-            onPicked: function(v) { panel.dock.setOption("background", v) }
           }
           SliderRow {
+            option: "opacity"
+            visible: panel.config.background !== "none"
             label: panel.t("settings.opacity")
-            value: panel.config.opacity
             from: 0; to: 100; unit: "%"
-            onMoved: function(v) { panel.dock.setOption("opacity", v) }
           }
           SwitchRow {
+            option: "blur"
+            visible: panel.hasBackground
             label: panel.t("settings.blur")
             hint: panel.t("settings.blurHint")
-            checked: panel.config.blur
-            onToggled: panel.dock.setOption("blur", !panel.config.blur)
           }
           SwitchRow {
-            visible: panel.config.background !== "none" && panel.config.opacity > 0
+            option: "shadow"
+            visible: panel.hasBackground
             label: panel.t("settings.shadow")
-            checked: panel.config.shadow
-            onToggled: panel.dock.setOption("shadow", !panel.config.shadow)
           }
           SwitchRow {
+            option: "border"
+            visible: panel.config.background !== "none"
             label: panel.t("settings.border")
-            checked: panel.config.border
-            onToggled: panel.dock.setOption("border", !panel.config.border)
           }
           ChoiceRow {
-            label: panel.t("settings.corners")
-            hint: panel.t("settings.cornersHint")
-            value: panel.config.corners
+            option: "corners"
+            label: !panel.hasBackground && !panel.config.border ? panel.t("settings.workspaceCorners") : panel.t("settings.corners")
+            hint: panel.hasBackground ? panel.t("settings.cornersHint")
+              : panel.config.border ? panel.t("settings.borderCornersHint") : panel.t("settings.workspaceCornersHint")
             options: ["theme", "rounded", "square"]
-            onPicked: function(v) { panel.dock.setOption("corners", v) }
           }
           SliderRow {
+            option: "radius"
             visible: panel.config.corners === "rounded"
             label: panel.t("settings.radius")
-            value: panel.config.radius
             from: 0; to: 32; unit: " px"
-            onMoved: function(v) { panel.dock.setOption("radius", v) }
+          }
+          ChoiceRow {
+            option: "density"
+            label: panel.t("settings.density")
+            options: Model.DENSITIES
           }
         }
 
@@ -215,15 +218,14 @@ PanelWindow {
         Page {
           name: "icons"
           SliderRow {
+            option: "iconSize"
             label: panel.t("settings.iconSize")
-            value: panel.config.iconSize
             from: 24; to: 64; unit: " px"
-            onMoved: function(v) { panel.dock.setOption("iconSize", v) }
           }
           ChoiceRow {
+            option: "iconSet"
             label: panel.t("settings.iconSet")
             hint: panel.t("settings.iconSetHint")
-            value: panel.config.iconSet
             options: [""].concat(panel.dock.iconSets)
             optionText: function(v) {
               if (v === "") return panel.t("settings.iconSet.omarchy")
@@ -231,32 +233,27 @@ PanelWindow {
               var tr = panel.t(key)
               return tr !== key ? tr : v.charAt(0).toUpperCase() + v.slice(1)
             }
-            onPicked: function(v) { panel.dock.setOption("iconSet", v) }
           }
           ChoiceRow {
+            option: "hover"
             label: panel.t("settings.hover")
-            value: panel.config.hover
             options: ["scale", "lift", "glow", "none"]
-            onPicked: function(v) { panel.dock.setOption("hover", v) }
           }
           ChoiceRow {
+            option: "attention"
             label: panel.t("settings.attention")
             hint: panel.t("settings.attentionHint")
-            value: panel.config.attention
             options: ["bounce", "pulse", "off"]
-            onPicked: function(v) { panel.dock.setOption("attention", v) }
           }
           SwitchRow {
+            option: "agentStatus"
             label: panel.t("settings.agentStatus")
             hint: panel.t("settings.agentStatusHint")
-            checked: panel.config.agentStatus
-            onToggled: panel.dock.setOption("agentStatus", !panel.config.agentStatus)
           }
           SwitchRow {
+            option: "agentIcons"
             label: panel.t("settings.agentIcons")
             hint: panel.t("settings.agentIconsHint")
-            checked: panel.config.agentIcons
-            onToggled: panel.dock.setOption("agentIcons", !panel.config.agentIcons)
           }
         }
 
@@ -264,25 +261,22 @@ PanelWindow {
         Page {
           name: "behavior"
           ChoiceRow {
+            option: "autohide"
             label: panel.t("settings.autohide")
             hint: panel.t("settings.autohideHint")
-            value: panel.config.autohide
             options: ["off", "smart", "always"]
-            onPicked: function(v) { panel.dock.setOption("autohide", v) }
           }
           ChoiceRow {
+            option: "menuButton"
             label: panel.t("settings.menuButton")
             hint: panel.t("settings.menuButtonHint")
-            value: panel.config.menuButton
             options: ["menu", "grid", "hidden"]
-            onPicked: function(v) { panel.dock.setOption("menuButton", v) }
           }
           ChoiceRow {
+            option: "motion"
             label: panel.t("settings.motion")
             hint: panel.t("settings.motionHint")
-            value: panel.config.motion
             options: ["theme", "reduced", "off"]
-            onPicked: function(v) { panel.dock.setOption("motion", v) }
           }
           SwitchRow {
             visible: panel.dock.omarchyDockVisibility !== ""
@@ -296,78 +290,40 @@ PanelWindow {
         // ---- workspaces
         Page {
           name: "workspaces"
-          SwitchRow {
-            label: panel.t("settings.defaultSpaces")
-            hint: panel.t("settings.defaultSpacesHint")
-            checked: panel.config.defaultSpaces
-            onToggled: panel.dock.setOption("defaultSpaces", !panel.config.defaultSpaces)
-          }
-          SwitchRow {
-            label: panel.t("settings.collapse")
-            hint: panel.t("settings.collapseHint")
-            checked: panel.config.collapse
-            onToggled: panel.dock.setOption("collapse", !panel.config.collapse)
-          }
-          SwitchRow {
-            label: panel.t("settings.collapseSingle")
-            hint: panel.t("settings.collapseSingleHint")
-            checked: panel.config.collapseSingle
-            onToggled: panel.dock.setOption("collapseSingle", !panel.config.collapseSingle)
-          }
-          SwitchRow {
-            label: panel.t("settings.previews")
-            hint: panel.t("settings.previewsHint")
-            checked: panel.config.previews
-            onToggled: panel.dock.setOption("previews", !panel.config.previews)
-          }
-          SwitchRow {
-            label: panel.t("settings.layoutIcons")
-            hint: panel.t("settings.layoutIconsHint")
-            checked: panel.config.layoutIcons
-            onToggled: panel.dock.setOption("layoutIcons", !panel.config.layoutIcons)
-          }
+          SwitchRow { option: "defaultSpaces"; label: panel.t("settings.defaultSpaces"); hint: panel.t("settings.defaultSpacesHint") }
+          SwitchRow { option: "collapse"; label: panel.t("settings.collapse"); hint: panel.t("settings.collapseHint") }
+          SwitchRow { option: "collapseSingle"; label: panel.t("settings.collapseSingle"); hint: panel.t("settings.collapseSingleHint") }
+          SwitchRow { option: "previews"; label: panel.t("settings.previews"); hint: panel.t("settings.previewsHint") }
+          SwitchRow { option: "layoutIcons"; label: panel.t("settings.layoutIcons"); hint: panel.t("settings.layoutIconsHint") }
         }
 
         // ---- shelf
         Page {
           name: "shelf"
-          SwitchRow {
-            label: panel.t("settings.shelf")
-            hint: panel.t("settings.shelfHint")
-            checked: panel.config.shelf
-            onToggled: panel.dock.setOption("shelf", !panel.config.shelf)
-          }
-          SwitchRow {
-            label: panel.t("settings.shelfCollapse")
-            hint: panel.t("settings.shelfCollapseHint")
-            checked: panel.config.shelfCollapse
-            onToggled: panel.dock.setOption("shelfCollapse", !panel.config.shelfCollapse)
-          }
+          SwitchRow { option: "shelf"; label: panel.t("settings.shelf"); hint: panel.t("settings.shelfHint") }
+          SwitchRow { option: "shelfCollapse"; label: panel.t("settings.shelfCollapse"); hint: panel.t("settings.shelfCollapseHint") }
         }
 
         // ---- extras
         Page {
           name: "extras"
           SwitchRow {
+            option: "trash"
             primary: true
             label: panel.t("settings.trash")
             hint: panel.config.trash && panel.dock.trash.count < 0 ? panel.t("settings.trashUnavailable") : panel.t("settings.trashHint")
-            checked: panel.config.trash
-            onToggled: panel.dock.setOption("trash", !panel.config.trash)
           }
           SwitchRow {
+            option: "trashCount"
             visible: panel.config.trash
             label: panel.t("settings.trashCount")
-            checked: panel.config.trashCount
-            onToggled: panel.dock.setOption("trashCount", !panel.config.trashCount)
           }
           Separator {}
           SwitchRow {
+            option: "tailnet"
             primary: true
             label: panel.t("settings.tailnet")
             hint: panel.t("settings.tailnetHint")
-            checked: panel.config.tailnet
-            onToggled: panel.dock.setOption("tailnet", !panel.config.tailnet)
           }
           ExtraChoice {
             visible: panel.config.tailnet
@@ -378,11 +334,10 @@ PanelWindow {
           }
           Separator {}
           SwitchRow {
+            option: "drives"
             primary: true
             label: panel.t("settings.drives")
             hint: panel.t("settings.drivesHint")
-            checked: panel.config.drives
-            onToggled: panel.dock.setOption("drives", !panel.config.drives)
           }
           Repeater {
             model: panel.config.drives ? [
@@ -404,6 +359,7 @@ PanelWindow {
         // ---- folders
         Page {
           name: "folders"
+          Hint { text: panel.t("settings.folderDropHint") }
           Repeater {
             model: panel.config.folders
             delegate: Item {
@@ -492,18 +448,15 @@ PanelWindow {
           }
           Hint { text: panel.t("settings.aboutText") }
           Hint { text: panel.t("settings.license") }
-          Text {
-            textFormat: Text.PlainText
-            text: panel.t("settings.repo") + " ↗"
-            color: Commons.Color.accent
-            font.pixelSize: panel.fontSize
-            font.underline: repoMouse.containsMouse
-            MouseArea {
-              id: repoMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: Quickshell.execDetached(["xdg-open", "https://github.com/priard/spacedock"])
+          Row {
+            spacing: Style.spacing.xxl
+            AboutLink {
+              label: panel.t("settings.repo")
+              url: "https://github.com/priard/spacedock"
+            }
+            AboutLink {
+              label: panel.t("settings.xProfile", "@priard")
+              url: "https://x.com/priard"
             }
           }
         }
@@ -512,6 +465,24 @@ PanelWindow {
   }
 
   // ---- building blocks
+
+  component AboutLink: Text {
+    id: link
+    required property string label
+    required property string url
+    textFormat: Text.PlainText
+    text: link.label + " ↗"
+    color: Commons.Color.accent
+    font.pixelSize: panel.fontSize
+    font.underline: linkMouse.containsMouse
+    MouseArea {
+      id: linkMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: Quickshell.execDetached(["xdg-open", link.url])
+    }
+  }
 
   // One settings page: shown while it is the one picked.
   component Page: Column {
@@ -565,9 +536,10 @@ PanelWindow {
   // A title, a hint at full width, then the options as buttons from the left.
   component ChoiceRow: Column {
     id: choice
+    property string option: ""
     property string label
     property string hint
-    property var value
+    property var value: option ? panel.config[option] : undefined
     property var options: []
     property var optionText: null
     signal picked(var value)
@@ -585,7 +557,7 @@ PanelWindow {
           required property var modelData
           label: choice.optionText ? choice.optionText(modelData) : panel.t("settings.option." + modelData)
           selected: choice.value === modelData
-          onClicked: choice.picked(modelData)
+          onClicked: choice.option ? panel.dock.setOption(choice.option, modelData) : choice.picked(modelData)
         }
       }
     }
@@ -594,8 +566,9 @@ PanelWindow {
   // A title and its value, a track below; the file is written on release.
   component SliderRow: Column {
     id: slider
+    property string option: ""
     property string label
-    property real value
+    property real value: option ? panel.config[option] : 0
     property real from: 0
     property real to: 100
     property string unit: ""
@@ -653,7 +626,11 @@ PanelWindow {
         }
         onPressed: function(e) { slider.dragging = true; slider.live = at(e.x) }
         onPositionChanged: function(e) { if (pressed) slider.live = at(e.x) }
-        onReleased: { slider.dragging = false; if (slider.live !== slider.value) slider.moved(slider.live) }
+        onReleased: {
+          slider.dragging = false
+          if (slider.live !== slider.value)
+            slider.option ? panel.dock.setOption(slider.option, slider.live) : slider.moved(slider.live)
+        }
         onCanceled: { slider.dragging = false; slider.live = slider.value }
       }
     }
@@ -670,9 +647,10 @@ PanelWindow {
 
   component SwitchRow: Item {
     id: row
+    property string option: ""
     property string label
     property string hint
-    property bool checked
+    property bool checked: option ? !!panel.config[option] : false
     property bool primary: false
     signal toggled()
     width: column.width
@@ -706,7 +684,7 @@ PanelWindow {
     MouseArea {
       anchors.fill: parent
       cursorShape: Qt.PointingHandCursor
-      onClicked: row.toggled()
+      onClicked: row.option ? panel.dock.setOption(row.option, !row.checked) : row.toggled()
     }
   }
 

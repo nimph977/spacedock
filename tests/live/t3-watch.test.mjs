@@ -1,4 +1,4 @@
-import { test } from "node:test"
+import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -11,8 +11,9 @@ const options = { skip: !["quickshell", "inotifywait"].every(name => existsSync(
 
 // Keep the writer connected throughout. Closing a read-only connection can
 // otherwise create a new WAL, obscuring the distinction between close and write.
+describe("T3 watcher", { ...options, concurrency: true }, () => {
 for (const mode of ["wal", "delete"]) {
-  test("T3 watcher stays quiet between SQLite writes in " + mode + " mode", options, async t => {
+  test("T3 watcher stays quiet between SQLite writes in " + mode + " mode", async t => {
     const { DatabaseSync } = await import("node:sqlite")
     const dir = mkdtempSync(join(tmpdir(), "sd-t3-"))
     const data = join(dir, "userdata")
@@ -81,3 +82,4 @@ ShellRoot {
     assert.deepEqual(log.match(/SD_READ \w+/g), ["SD_READ before", "SD_READ after"], log)
   })
 }
+})

@@ -15,6 +15,7 @@ QtObject {
   // Set names for the settings page, "original" included.
   property var sets: []
   property var overrides: Object.create(null)
+  property var roles: ({})
   // Redraws reuse the same paths; separate query strings keep desktop icon
   // reloads from racing an in-flight redraw of the dock's own cache.
   property int desktopRevision: 0
@@ -66,6 +67,7 @@ QtObject {
   property string drawing: ""
   property bool drawAgain: false
   property var drawn: Object.create(null)
+  property var drawnRoles: ({})
 
   function redraw() {
     if (drawProc.running) { lib.drawAgain = true; return }
@@ -77,7 +79,6 @@ QtObject {
   onIconSetChanged: if (ready) redraw()
   Component.onCompleted: {
     ready = true
-    drawnProc.running = true
     redraw()
   }
 
@@ -86,17 +87,27 @@ QtObject {
   }
 
   property Process drawProc: Process {
-    // With no set of its own the dock still draws its glyphs in the desktop's.
-    command: ["timeout", "20", "bash", lib.script, lib.drawing || "own"]
+    // With no set of its own the dock reads desktop drawn names and renders
+    // its own glyphs in one pass.
+    command: ["timeout", "20", "bash", lib.script, lib.drawing || "follow"]
     onStarted: lib.drawn = Object.create(null)
     stdout: StdioCollector {
       id: drawOut
       onStreamFinished: {
         var next = Object.create(null)
+        var palette = {}
+        var desktop = lib.drawing === "" ? Object.create(null) : null
         String(drawOut.text || "").split("\n").forEach(function(line) {
           var tab = line.indexOf("\t")
           if (tab > 0) next[line.slice(0, tab)] = line.slice(tab + 1)
+          else if (tab === 0) {
+            var role = /^\t(icon_[a-z_]+)\t(#[0-9a-f]{6})$/i.exec(line)
+            if (role) palette[role[1]] = role[2]
+          }
+          else if (desktop && line) desktop[line] = true
         })
+        if (desktop) lib.desktopDrawn = desktop
+        lib.drawnRoles = palette
         lib.drawn = next
       }
     }
@@ -104,6 +115,7 @@ QtObject {
       if (lib.drawAgain) { lib.drawAgain = false; lib.redraw(); return }
       if (code !== 0 || lib.drawing !== lib.iconSet) return
       lib.overrideRevision++
+      lib.roles = lib.drawnRoles
       lib.overrides = lib.drawn
     }
   }
@@ -138,14 +150,13 @@ QtObject {
     onTriggered: {
       lib.desktopRevision++
       lib.redraw()
-      if (!drawnProc.running) drawnProc.running = true
     }
   }
   property Timer settle: Timer {
     interval: 1500
     onTriggered: {
       lib.desktopRevision++
-      if (!drawnProc.running) drawnProc.running = true
+      if (!lib.iconSet && !drawnProc.running) drawnProc.running = true
     }
   }
 }

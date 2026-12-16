@@ -86,9 +86,10 @@ def run(launch):
     if (sys.stdin.buffer.readline(16) != b"open\n" or stamp != version(filename)
             or versions != [version(path) for path in paths]):
         return False
-    # The opened app may outlive the short-lived Quickshell pipe.
+    # The opened app may outlive the short-lived Quickshell pipes.
     with open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), sys.stdout.fileno())
+        os.dup2(sink.fileno(), sys.stderr.fileno())
     return app.launch(files, None)
 
 

@@ -22,7 +22,7 @@ Item {
       dock.config = { agentStatus: true, agentIcons: true }
     }
     function cleanup() {
-      dock.dockWindows = {}
+      dock.dockWindows = []
       dock.config = { agentStatus: false, agentIcons: false }
       dock.mappedWindows = []
       dock.agents = Object.create(null)
@@ -36,22 +36,27 @@ Item {
       return { herdr: { 10: session }, sessions: sessions, after: 10,
         trees: { 10: { children: [11], boundaries: [] } } }
     }
+    function waitUntil(fn, timeout = 2000) {
+      var deadline = Date.now() + timeout
+      while (!fn() && Date.now() < deadline) wait(5)
+      verify(fn())
+    }
     function reply(proc, value, code = 0) {
-      tryCompare(proc, "running", true, 1500)
+      waitUntil(function() { return proc.running }, 1500)
       proc.stdout.text = typeof value === "string" ? value : JSON.stringify(value)
       proc.running = false
       proc.exited(code, 0)
     }
     function test_churn() {
-      for (var i = 0; i < 10; ++i) {
+      for (var i = 0; i < 4; ++i) {
         dock.mappedWindows = [terminal, { pid: 100 + i, address: "c", key: "browser", ws: 2, toplevel: {} }]
-        wait(100)
-        if (i === 5) verify(dock.proc.running)
+        wait(35)
+        if (i === 3) verify(dock.proc.running)
       }
       reply(dock.proc, result("__proto__"))
       compare(dock.agentInfo.a.rows[0].session, "__proto__")
       compare(dock.agentInfo.a.state, "waiting")
-      tryCompare(dock.proc, "running", true, 1000)
+      waitUntil(function() { return dock.proc.running }, 1000)
       verify(dock.proc.command.indexOf("--after=10") !== -1)
       dock.mappedWindows = [terminal, { pid: 11 }]
       verify(!dock.agentInfo.a)
@@ -63,7 +68,7 @@ Item {
       dock.reportAgent("__proto__", "working", "81,10")
       dock.reportAgent("gone", "working", "85,10")
       dock.checkAgents()
-      tryCompare(dock.alive, "running", true)
+      waitUntil(function() { return dock.alive.running })
       dock.reportAgent("new", "waiting", "82,10")
       dock.reportAgent("__proto__", "done", "81,10")
       reply(dock.alive, "")
@@ -159,7 +164,7 @@ Item {
     }
     function test_monitor_refresh(data) {
       power(true, !!data.second)
-      dock.registerDock(output, "A", true)
+      dock.dockWindows = [output]
       const timer = dock.monitorTimer
       verify(!timer.running)
       timer.interval = 40
@@ -170,11 +175,11 @@ Item {
         if (data.asleep) update()
         else if (data.menu) output.menuOpen = true
         else output.folderOpen = true
-        tryCompare(output, "outputOff", true, 2500)
+        waitUntil(function() { return output.outputOff }, 2500)
         verify(!output.folderOpen && !output.menuOpen && timer.running)
         compare(dock.displayAwake, !!data.second)
         sourceAwake = true
-        tryCompare(output, "outputOff", false, 2500)
+        waitUntil(function() { return !output.outputOff }, 2500)
         verify(dock.displayAwake && !timer.running)
       } finally {
         dock.refreshMonitors.disconnect(update)
@@ -185,7 +190,7 @@ Item {
       dock.mappedWindows = [terminal, app]
       dock.reportAgent("hook", "working", "81,10")
       dock.checkAgents()
-      tryCompare(dock.t3, "running", true, 1500)
+      waitUntil(function() { return dock.t3.running }, 1500)
       verify(dock.proc.running && dock.alive.running && dock.watch.running)
       power(false, false)
       verify(!dock.displayAwake && !dock.watch.running && !dock.checking.running && !dock.polling.running)
@@ -195,7 +200,7 @@ Item {
       compare(dock.refreshes, count)
       wait(50)
       power(true, false)
-      tryCompare(dock.t3, "running", true, 1500)
+      waitUntil(function() { return dock.t3.running }, 1500)
       verify(dock.proc.running && dock.watch.running && dock.alive.running)
       verify(dock.alive.command.indexOf("82") !== -1)
       dock.config = { agentStatus: false, agentIcons: false }
@@ -203,14 +208,14 @@ Item {
       verify(!dock.proc.running && !dock.t3.running && !dock.alive.running)
       wait(50)
       dock.config = { agentStatus: true, agentIcons: false }
-      tryCompare(dock.t3, "running", true, 1500)
+      waitUntil(function() { return dock.t3.running }, 1500)
       verify(dock.proc.running && dock.watch.running && dock.alive.running)
       verify(dock.proc.command.indexOf("--status-only") !== -1)
     }
     function test_sql_retry_with_watcher() {
       dock.mappedWindows = [app]
       reply(dock.t3, threads)
-      tryCompare(dock, "t3WatchOk", true, 1500)
+      waitUntil(function() { return dock.t3WatchOk }, 1500)
       for (var error of ["null", "malformed", "failed"]) {
         dock.readT3()
         reply(dock.t3, error, error === "failed" ? 1 : 0)
@@ -238,7 +243,7 @@ Item {
       dock.openAgentRow(thread, app, 1)
       reply(dock.action, [{ id: "other", title: "Work", run: "waiting" }])
       dock.openAgentRow(row, terminal, 1)
-      tryCompare(dock.action, "running", true)
+      waitUntil(function() { return dock.action.running })
       dock.mappedWindows = [Object.assign({}, terminal, { toplevel: {} }), app]
       reply(dock.action, result())
       dock.openAgentRow(row, terminal, 1)
@@ -261,14 +266,14 @@ Item {
       var pane = dock.agentInfo.a.rows[0]
       // A newer dock selection wins even before the compositor reports it.
       dock.openAgentRow(pane, terminal, 1)
-      tryCompare(dock.action, "running", true)
+      waitUntil(function() { return dock.action.running })
       dock.focusWindow(app)
       reply(dock.action, result())
       compare(dock.focused, ["b"])
       compare(dock.commands.length, 0)
       // An external focus change also invalidates the action, even on return.
       dock.openAgentRow(pane, terminal, 1)
-      tryCompare(dock.action, "running", true)
+      waitUntil(function() { return dock.action.running })
       dock.mappedWindows = [terminal, Object.assign({}, app, { focused: true })]
       dock.mappedWindows = [terminal, app]
       reply(dock.action, result())

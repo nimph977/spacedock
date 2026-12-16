@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 
 // A file's picture on the dock and in folder popups: its thumbnail from
 // the desktop or Spacedock cache, else a drawing of its kind, both as in
@@ -10,7 +9,7 @@ Item {
   required property var entry
   property var dock: null
   property alias sourceSize: image.sourceSize
-  property alias cache: image.cache
+  property bool cache: true
   // On the dock itself, drawn on lighter paper.
   property bool raised: false
 
@@ -18,6 +17,7 @@ Item {
   property bool thumbFailed: false
   onThumbnailChanged: thumbFailed = false
   readonly property bool useThumb: thumbnail !== "" && !thumbFailed
+  readonly property real cornerRadius: (dock ? dock.artRadius : 0) * width / 128
 
   Image {
     id: image
@@ -29,32 +29,24 @@ Item {
     sourceSize.width: 128
     sourceSize.height: 128
     fillMode: Image.PreserveAspectFit
-    // Disk thumbnails decode off the GUI thread; inline SVG cards decode
-    // synchronously so a palette update never flashes the stack blank.
+    // Disk thumbnails skip Qt's global pixmap cache and decode off-thread;
+    // inline SVG kind icons stay shared in cache so 120 identical cells
+    // rasterize the SVG once instead of per delegate.
+    cache: thumb.cache || !thumb.useThumb
     asynchronous: thumb.useThumb
     smooth: true
     mipmap: true
-    // Only a thumbnail is masked, with the theme's corners; drawn art has its own.
-    readonly property real radius: (thumb.dock ? thumb.dock.artRadius : 0) * width / 128
-    layer.enabled: radius > 0 && thumb.useThumb && status === Image.Ready
-    layer.effect: MultiEffect {
-      maskEnabled: true
-      maskSource: roundMask
-      maskThresholdMin: 0.5
-      maskSpreadAtMin: 1
-    }
   }
 
-  Item {
-    id: roundMask
-    anchors.fill: parent
-    visible: false
-    layer.enabled: image.layer.enabled
-    Rectangle {
-      anchors.centerIn: parent
-      width: image.paintedWidth
-      height: image.paintedHeight
-      radius: image.radius
+  // Only a bitmap thumbnail needs rounded masking; drawn SVGs already round themselves.
+  Loader {
+    // Software rendering cannot run the mask shader. Keep the image visible.
+    readonly property bool wanted: thumb.cornerRadius > 0 && thumb.useThumb && image.status === Image.Ready
+      && GraphicsInfo.api !== GraphicsInfo.Software
+    function load() {
+      setSource(Qt.resolvedUrl("RoundedMask.qml"), { target: image, cornerRadius: Qt.binding(function() { return thumb.cornerRadius }) })
     }
+    onWantedChanged: if (wanted) load(); else setSource("")
+    Component.onCompleted: if (wanted && !source.toString()) load()
   }
 }

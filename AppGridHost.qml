@@ -44,8 +44,16 @@ Item {
     }
     // An app dragged out of the grid is pinned where it is dropped on a dock.
     function moveExternalDrag(screen, x, y) { host.dock.gridDragMove(screen, x, y) }
-    function endExternalDrag() { host.dock.gridDragEnd() }
-    function dropExternalDrag(screen, x, y, key) { host.dock.dropFromGrid(screen, x, y, key) }
+    // AppGrid closes its fullscreen overlay only after these calls return.
+    // A dock error must never leave the launcher holding input.
+    function endExternalDrag() {
+      try { host.dock.gridDragEnd() }
+      catch (error) { console.warn("[spacedock] Grid drag cleanup failed", error) }
+    }
+    function dropExternalDrag(screen, x, y, key) {
+      try { host.dock.dropFromGrid(screen, x, y, key) }
+      catch (error) { console.warn("[spacedock] Grid drop failed", error) }
+    }
   }
 
   function loadFailed(what) {
