@@ -118,20 +118,20 @@ function normalizeConfig(raw) {
       icon: typeof f.icon === "string" && /^[a-z0-9-]+$/.test(f.icon) ? f.icon : "folder"
     }, folderOptions(f))
   })
-  function choice(v, list) { return list.indexOf(v) >= 0 ? v : list[0] }
+  function choice(v, list, def) { return list.indexOf(v) >= 0 ? v : def || list[0] }
   function number(v, lo, hi, def) {
     return typeof v === "number" && isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def
   }
   return {
     // Appearance: the dock's background and corners.
     background: choice(c.background, ["theme", "bar", "black", "accent", "none"]),
-    opacity: number(c.opacity, 0, 100, 100),
-    blur: c.blur === true,
-    shadow: c.shadow === true,
-    border: c.background !== "none" && c.border !== false,
+    opacity: number(c.opacity, 0, 100, 36),
+    blur: c.blur == null || c.blur === true,
+    shadow: c.shadow == null || c.shadow === true,
+    border: c.background !== "none" && c.border === true,
     corners: choice(c.corners, ["theme", "rounded", "square"]),
     radius: number(c.radius, 0, 32, 12),
-    density: choice(c.density, DENSITIES),
+    density: choice(c.density, DENSITIES, "compact"),
     // Icons.
     iconSize: number(c.iconSize, 24, 64, 36),
     iconSet: typeof c.iconSet === "string" && /^[a-z0-9_][a-z0-9._+-]*$/.test(c.iconSet) ? c.iconSet : "",
@@ -143,7 +143,7 @@ function normalizeConfig(raw) {
     autohide: choice(c.autohide, ["off", "smart", "always"]),
     // The button at the dock's start: "menu" (Omarchy menu), "grid"
     // (Omarchy's app launcher) or "hidden".
-    menuButton: choice(c.menuButton, ["menu", "grid", "hidden"]),
+    menuButton: choice(c.menuButton, ["menu", "grid", "hidden"], "grid"),
     shelf: c.shelf !== false,
     shelfCollapse: c.shelfCollapse !== false,
     collapse: c.collapse !== false,
@@ -159,7 +159,7 @@ function normalizeConfig(raw) {
     layoutIcons: c.layoutIcons === true,
     // The tailnet's machines, as a group at the dock's end.
     tailnet: c.tailnet !== false,
-    tailnetFold: choice(c.tailnetFold, TAILNET_FOLDS),
+    tailnetFold: choice(c.tailnetFold, TAILNET_FOLDS, "folded"),
     // Plugged-in drives, as folders after the folders; one set of folder
     // options for them all.
     drives: c.drives !== false,

@@ -185,8 +185,9 @@ Read about the [workspace model](docs/concept.md) and
   or if there are more than 4,096 entries including directory contents,
   or folders nested more than 32 levels deep.
 - **Tailnet.** While Tailscale runs, its online machines sit at the dock's
-  end (folded into the Tailscale mark when there are more than three, or as
-  set). Drop files or folders on one to send them with Taildrop. Choose
+  end, folded into the Tailscale mark (or open, or folded only above three,
+  as set). Without Tailscale, or while it is stopped or logged out, nothing
+  shows. Drop files or folders on one to send them with Taildrop. Choose
   the original file or folder when the selection is a symbolic link.
   Allow space for temporary copies and folder ZIP archives. The dock
   rechecks the device identity, DNS name and file sharing permission
@@ -195,10 +196,10 @@ Read about the [workspace model](docs/concept.md) and
   The desktop file chooser accepts individual files, including names with
   line breaks. To send a folder, drag it directly to the device.
   Each machine shows its OS on a screen in the theme’s accent color.
-- **Appearance.** In **Settings → Appearance → Spacing**, choose **Compact**
-  to bring apps closer together. **Extra compact** also trims the space
-  around each icon and along all four edges, making the dock narrower
-  and shorter at the same icon size. **Relaxed** is the default.
+- **Appearance.** In **Settings → Appearance → Spacing**, **Compact** (the
+  default) keeps apps close together and **Relaxed** spreads them out.
+  **Extra compact** also trims the space around each icon and along all
+  four edges, making the dock narrower and shorter at the same icon size.
   Omarchy keeps Hyprland's blur off unless one of its glassy toggles is on,
   so with **Blur** on Spacedock turns on the same glass Omarchy's dock and
   bar use. A session that renders on the CPU stays without blur.
@@ -281,7 +282,7 @@ also detects in-place edits to `.desktop` files directly inside the XDG
                 "sort": "added", "view": "auto", "display": "stack" }],
   "autohide": "smart",
   "background": "theme", "opacity": 85, "blur": true, "shadow": false,
-  "corners": "theme", "density": "relaxed",
+  "corners": "theme", "density": "compact",
   "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid",
   "motion": "theme"
 }
@@ -297,13 +298,17 @@ triangle floats. A folder's `icon` is `folder`,
 `modified`, `created`, `name` or `kind`, its `view` `auto`, `fan`, `grid` or
 `list`, its `display` `folder` or `stack`. `drives: false` hides plugged-in
 drives; `driveFolder` holds their `sort`, `view` and `display`. `tailnet: false` hides the
-tailnet's machines; `tailnetFold` is `auto` (fold above three), `open` or
-`folded`. `trash: false` hides the basket and stops watching Trash.
+tailnet's machines; `tailnetFold` is `folded` (the default), `auto` (fold
+above three) or `open`. `trash: false` hides the basket and stops watching Trash.
 `trashCount: true` adds a badge to a full basket. Spacedock uses GIO and
 GVfs from the standard Omarchy installation. If the system Trash is
 unavailable, the basket stays hidden. A failed drop never falls back to
 permanent deletion.
 Everything else has a row in the settings.
+
+Without a file, the dock starts compact with the theme's background at 36%
+opacity, blur and a shadow, no border, the app grid as its first button,
+Downloads, Trash, drives and the tailnet folded into one icon.
 
 ### Workspaces after monitor sleep
 

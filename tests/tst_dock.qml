@@ -19,9 +19,12 @@ Item {
 
   QtObject {
     id: fake
+    // The geometry below was measured on this appearance, not the shipped one.
+    readonly property var look: ({ density: "relaxed", opacity: 100, blur: false, shadow: false, border: true, menuButton: "menu" })
+    function normalize(raw) { return Model.normalizeConfig(Object.assign({}, look, raw)) }
     readonly property var defaults: ({ collapse: false, shelfCollapse: false, tailnetFold: "open",
       folders: [{path:"/one"}, {path:"/two"}, {path:"/three"}], trash: true, trashCount: true })
-    property var config: Model.normalizeConfig(defaults)
+    property var config: fake.normalize(defaults)
     readonly property var initialPins: ({ shelf:["x","y","z"], "1":["a","b","c","d","e"], "2":["j","k","l"], "12":["m","n"] })
     property var pins: initialPins
     property int activeWs: 1
@@ -114,7 +117,7 @@ Item {
       w.centring = 1
       w.openItems = []
       w.hotKey = ""
-      fake.config = Model.normalizeConfig(fake.defaults)
+      fake.config = fake.normalize(fake.defaults)
       fake.pins = fake.initialPins
       fake.activeWs = 1
       fake.windows = [{ key: "w", ws: 1 }]
@@ -142,7 +145,7 @@ Item {
 
     function test_blurTracksCard() {
       function configure(overrides) {
-        fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults,
+        fake.config = fake.normalize(Object.assign({}, fake.defaults,
           { background: "theme", opacity: 36, blur: true }, overrides))
       }
       function checkCard() {
@@ -177,7 +180,7 @@ Item {
     function test_shadowTracksCard() {
       var shadow = findChild(w, "dockShadow")
       verify(!shadow.active)
-      fake.config = Model.normalizeConfig({shadow: true})
+      fake.config = fake.normalize({shadow: true})
       waitUntil(function() { return !!shadow.item })
       compare(shadow.width, body.width)
       compare(shadow.item.radius, body.radius)
@@ -185,7 +188,7 @@ Item {
       compare(shadow.item, null)
       fake.fill = "black"
       verify(shadow.active)
-      fake.config = Model.normalizeConfig({shadow: "false"})
+      fake.config = fake.normalize({shadow: "false"})
       verify(!shadow.active)
     }
 
@@ -323,7 +326,7 @@ Item {
               {tag:"ordinary file", file:true}, {tag:"changed", changed:true}, {tag:"cancel", cancel:true}]
     }
     function test_pinFolder(data) {
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {
         folders: data.empty ? [] : fake.defaults.folders, density: data.density
       }))
       checkGeometry()
@@ -372,7 +375,7 @@ Item {
       var group = child(w, i => i instanceof TailnetGroup)
       dragTo(data.folder ? child(w, i => i instanceof FolderIcon && i.path === "/two") : device(group, 1))
       if (data.folder)
-        fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {folders:[{path:"/one"}, {path:"/other"}, {path:"/three"}]}))
+        fake.config = fake.normalize(Object.assign({}, fake.defaults, {folders:[{path:"/one"}, {path:"/other"}, {path:"/three"}]}))
       else fake.tailnet = {devices: [fake.peers[0], fake.peers[2], fake.peers[1], fake.peers[3]]}
       wait(80)
       file.Drag.cancel()
@@ -400,7 +403,7 @@ Item {
 
     function test_taildrop(data) {
       w.width = data.width
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {tailnetFold: "folded"}))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {tailnetFold: "folded"}))
       checkGeometry()
       fake.animates = data.motion
       var group = child(w, item => item instanceof TailnetGroup)
@@ -431,7 +434,7 @@ Item {
     }
 
     function test_taildropAuto(data) {
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, { tailnetFold:"auto" }))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, { tailnetFold:"auto" }))
       checkGeometry()
       var group = child(w, item => item instanceof TailnetGroup)
       verify(group.collapsed)
@@ -483,7 +486,7 @@ Item {
     function test_unfoldApps_data() { return [{tag: "shelf", key: "x", ws: -1}, {tag: "workspace", key: "l", ws: 2}] }
     function test_unfoldApps(data) {
       w.width = 800
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {collapse: true, shelfCollapse: true}))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {collapse: true, shelfCollapse: true}))
       checkGeometry()
       var group = child(w, item => item.dropKey === (data.ws < 0 ? "shelf" : String(data.ws)))
       verify(group.collapsed)
@@ -499,12 +502,12 @@ Item {
 
     function test_removedTarget_data() {
       return [{ tag: "app", match: i => i instanceof AppIcon && i.key === "w", remove: () => fake.windows = [] },
-              { tag: "folder", match: i => i instanceof FolderIcon && !i.drive, remove: () => fake.config = Model.normalizeConfig({folders: [], autohide: "always"}) },
+              { tag: "folder", match: i => i instanceof FolderIcon && !i.drive, remove: () => fake.config = fake.normalize({folders: [], autohide: "always"}) },
               { tag: "drive", match: i => i instanceof FolderIcon && i.drive, remove: () => fake.driveFolders = [] },
               { tag: "peer", match: i => i.modelData && i.modelData.id === "peer-A", remove: () => fake.tailnet = {devices: []} }]
     }
     function test_removedTarget(data) {
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {autohide: "always"}))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {autohide: "always"}))
       w.revealed = true
       checkGeometry()
       wait(30)
@@ -653,7 +656,7 @@ Item {
     }
 
     function test_foldedArtwork() {
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {collapse:true, shelfCollapse:true}))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {collapse:true, shelfCollapse:true}))
       fake.pins = {"2":["a","b","c","d","e"], shelf:["u","v","x","y","z"]}
       fake.shelf = Model.shelfItems(fake.pins, [], 1)
       checkGeometry()
@@ -677,7 +680,7 @@ Item {
       return [{tag:"workspace", key:"2"}, {tag:"shelf", key:"shelf"}]
     }
     function test_frozenStack(data) {
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, { collapse:true, shelfCollapse:true }))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, { collapse:true, shelfCollapse:true }))
       fake.pins = {"1":["a"], "2":["j","k"], shelf:["x","y"]}
       fake.shelf = Model.shelfItems(fake.pins, [], 1)
       w.width = w.fit.width
@@ -738,7 +741,7 @@ Item {
     }
     function test_animationWidth(data) {
       w.width = 820
-      fake.config = Model.normalizeConfig({ collapse:true, shelf:false, menuButton:"hidden", tailnet:false, trash:false, folders:[] })
+      fake.config = fake.normalize({ collapse:true, shelf:false, menuButton:"hidden", tailnet:false, trash:false, folders:[] })
       fake.windows = []
       fake.driveFolders = []
       var first = Array.from({length: 11}, (_, i) => "pin" + i)
@@ -865,7 +868,7 @@ Item {
     }
 
     function test_clippedMenuRow(data) {
-      fake.config = Model.normalizeConfig({ folders:[{path:"/one"}] })
+      fake.config = fake.normalize({ folders:[{path:"/one"}] })
       fake.driveFolders = []
       fake.tailnet = {devices:[]}
       fake.pins = {"1":["a","b","c"]}
@@ -970,7 +973,7 @@ Item {
       compare(row.Accessible.name, "one")
       var pressed = row.value
       var folders = [{path:"/two"}, {path:"/one"}, {path:"/three"}]
-      fake.config = Model.normalizeConfig(Object.assign({}, fake.defaults, {folders: folders}))
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {folders: folders}))
       wait(30)
       compare(row.Accessible.name, "two")
       w.overflowAction(row.modelData, true, pressed)
@@ -987,7 +990,7 @@ Item {
       remove()
       compare(fake.lastAction, "removed/two")
       fake.lastAction = ""
-      fake.config = Model.normalizeConfig(fake.defaults)
+      fake.config = fake.normalize(fake.defaults)
       remove()
       compare(fake.lastAction, "")
     }
@@ -1000,7 +1003,7 @@ Item {
       var first = {path:"/one", name:"By Name", sort:"name", view:"list"}
       var second = data.same ? first : {path:"/one", name:data.label ? first.name : "Recent", sort:"added", view:"fan"}
       var other = {path:"/two"}
-      fake.config = Model.normalizeConfig({folders:[first, second, other]})
+      fake.config = fake.normalize({folders:[first, second, other]})
       overflowRow("folder")
       var popup = findChild(w, "spacedockOverflow")
       var list = child(popup, i => i instanceof ListView)
@@ -1010,7 +1013,7 @@ Item {
       var entry = list.currentItem.modelData
       var previous = popup.rowKeys
       if (data.reorder) {
-        fake.config = Model.normalizeConfig({folders:data.same ? [other, first, second] : [second, first, other]})
+        fake.config = fake.normalize({folders:data.same ? [other, first, second] : [second, first, other]})
         list.currentItem.activate(true)
         verify(w.overflowOpen)
       } else {
@@ -1121,7 +1124,7 @@ Item {
     function test_appearance(data) {
       var relaxed = w.fit.width, height = w.dockHeight
       var flags = Object.assign({}, fake.defaults, { background:"none", density:data.density })
-      fake.config = Model.normalizeConfig(flags)
+      fake.config = fake.normalize(flags)
       checkGeometry()
       verify(w.fit.width < relaxed && w.dockHeight < height)
       compare(w.iconGap, 0)
@@ -1148,7 +1151,7 @@ Item {
       fake.activeWs = 2
       compare(w.blurRegion.card, w.workspaceDrag.sections.itemAt(1).highlight)
       compare(sec.ink, fake.ink)
-      fake.config = Model.normalizeConfig(Object.assign({}, flags, {border:true}))
+      fake.config = fake.normalize(Object.assign({}, flags, {border:true}))
       compare(body.border.width, 0)
       compare(w.blurRegion.card.border.width, 0)
       for (var width of [840, 480, 200, 80, 32, 1800]) {
@@ -1163,7 +1166,7 @@ Item {
           compare(w.blurRegion.height, card.height)
         }
       }
-      fake.config = Model.normalizeConfig(fake.defaults)
+      fake.config = fake.normalize(fake.defaults)
       checkGeometry()
       verify(body.border.width > 0)
       compare(w.blurRegion, null)
@@ -1221,7 +1224,7 @@ Item {
       checkGeometry()
       verify(!w.fit.overflow)
       w.openItems = []
-      fake.config = Model.normalizeConfig({ collapse: true, shelfCollapse: true, folders: [] })
+      fake.config = fake.normalize({ collapse: true, shelfCollapse: true, folders: [] })
       checkGeometry()
       var target = w.workspaceDrag.sections.itemAt(1)
       verify(target.collapsed)
@@ -1252,7 +1255,7 @@ Item {
       w.width = 32
       checkGeometry()
       compare(w.fit.ids.length, 0)
-      fake.config = Model.normalizeConfig({ iconSize: 64, folders: [], menuButton: "hidden", shelf: false,
+      fake.config = fake.normalize({ iconSize: 64, folders: [], menuButton: "hidden", shelf: false,
         trash: false, tailnet: false })
       fake.shelf = []
       fake.driveFolders = []
@@ -1266,7 +1269,7 @@ Item {
       try {
         w.screenHeight = 960
         w.width = 540
-        fake.config = Model.normalizeConfig({iconSize:50, folders:[{path:"/one"}]})
+        fake.config = fake.normalize({iconSize:50, folders:[{path:"/one"}]})
         fake.pins = {}
         fake.shelf = []
         fake.windows = []
@@ -1404,7 +1407,7 @@ Item {
     }
 
     function test_autoHeight() {
-      fake.config = Model.normalizeConfig({iconSize:64, folders:[{path:"/one"}], trash:false, menuButton:"hidden", shelf:false})
+      fake.config = fake.normalize({iconSize:64, folders:[{path:"/one"}], trash:false, menuButton:"hidden", shelf:false})
       fake.pins = {}
       fake.shelf = []
       fake.driveFolders = []
@@ -1441,7 +1444,7 @@ Item {
       var monitor = {name:"test", x:0, y:0, width:1920, height:1080, scale:1, activeWorkspace:{id:1}}
       var other = Object.assign({}, monitor, {name:"other", x:1920, activeWorkspace:{id:11}})
       Hyprland.monitors = {values:[monitor, other]}
-      fake.config = Model.normalizeConfig({autohide:"smart"})
+      fake.config = fake.normalize({autohide:"smart"})
       var parent = {wayland:{appId:"app"}, workspace:{id:1}, monitor:monitor, lastIpcObject:{at:[0,0], size:[1024,500]}}
       var dialog = {wayland:{appId:"app", parent:parent.wayland}, workspace:{id:1}, monitor:monitor,
                     lastIpcObject:{at:[200,790], size:[540,280]}}
