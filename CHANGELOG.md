@@ -6,6 +6,13 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-16
+
+### Changed
+
+- A fresh install hides the dock while a window reaches under it
+  (smart auto-hide). A saved **Auto-hide** choice still wins.
+
 ## [0.12.0] - 2026-12-16
 
 Follow Omarchy 4.6's workspaces per monitor and keep the dock blurred.

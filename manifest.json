@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "author": "priard",
   "license": "MIT",
   "description": "A Quickshell dock for Omarchy. Group apps by Hyprland workspace, move windows and pins together, and browse folders and drives from the dock.",
