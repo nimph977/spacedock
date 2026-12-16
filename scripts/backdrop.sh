@@ -7,15 +7,20 @@
 set -u
 w=$1 h=$2
 [[ $w =~ ^[0-9]+$ && $h =~ ^[0-9]+$ ]] || exit 1
-bg=$(readlink -f "$HOME/.local/state/omarchy/current/background") || exit 0
+bg_link="$HOME/.local/state/omarchy/current/background"
+[[ -e $bg_link ]] || exit 0
+bg=$(readlink -f "$bg_link") || exit 0
 [[ -f $bg ]] || exit 0
 case ${bg,,} in *.mp4|*.webm|*.mkv|*.mov|*.avi) exit 0 ;; esac
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/spacedock/backdrop"
 key="$bg $(stat -c %Y "$bg") ${w}x$h"
-if [[ -f $cache ]] && [[ $(head -n1 "$cache") == "$key" ]]; then
-  tail -n +2 "$cache"
-  exit 0
+if [[ -f $cache ]]; then
+  { IFS= read -r cached_key; IFS= read -r cached_tone; } < "$cache"
+  if [[ $cached_key == "$key" ]]; then
+    printf '%s\n' "$cached_tone"
+    exit 0
+  fi
 fi
 
 tone=$(magick "$bg[0]" -thumbnail "$((w / 8))x$((h / 8))^" -gravity center -extent "$((w / 8))x$((h / 8))" \

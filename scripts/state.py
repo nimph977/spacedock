@@ -4,19 +4,17 @@ A single journal under the directory lock covers the settings and at most
 ten layouts. Never replay a rotation: Lua claims a one-use ticket and
 records the outcome even if hyprctl or the settings worker disappears.
 """
-import contextlib
+try:
+    from _sha2 import sha256 as _sha256
+except ImportError:
+    from hashlib import sha256 as _sha256
+import _stat
 import fcntl
-import hashlib
 import json
 import math
 import os
-import re
-import secrets
-import stat
-import subprocess
 import sys
 import time
-from pathlib import Path
 
 JOURNAL = ".spacedock-pending"
 RECEIPT = ".spacedock-last-save"
@@ -27,6 +25,16 @@ LIMIT = 256 * 1024
 LAYOUT_LIMIT = 16384
 JOURNAL_LIMIT = 2 * LIMIT + LAYOUT_LIMIT  # Two pin maps plus the transaction.
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+_HEX = frozenset("0123456789abcdef")
+_REQ_CHARS = _HEX | frozenset("-")
+
+
+def _home():
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def _token():
+    return os.urandom(16).hex()
 
 
 class PendingMove(BlockingIOError):
@@ -38,12 +46,12 @@ def require(condition):
         raise ValueError("Unexpected or changed state")
 
 
-def directory(stack, root, *parts):
+def directory(fds, root, *parts):
     fd = os.open(root, DIRECTORY)
-    stack.callback(os.close, fd)
+    fds.append(fd)
     for part in parts:
         fd = os.open(part, DIRECTORY, dir_fd=fd)
-        stack.callback(os.close, fd)
+        fds.append(fd)
     st = os.fstat(fd)
     require(st.st_uid == os.getuid() and not st.st_mode & 0o022)
     return fd
@@ -54,30 +62,44 @@ def read(fd, name, limit):
         src = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
         return None
-    with os.fdopen(src, "rb") as stream:
+    try:
         st = os.fstat(src)
-        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+        require(_stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
                 and st.st_nlink == 1 and st.st_size <= limit)
-        data = stream.read(limit + 1)
+        chunks = []
+        remaining = limit + 1
+        while remaining > 0:
+            chunk = os.read(src, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
         require(len(data) == st.st_size and os.fstat(src).st_ctime_ns == st.st_ctime_ns)
         return st.st_ino, st.st_mtime_ns, data
+    finally:
+        os.close(src)
 
 
 def revision(snapshot):
     if snapshot is None:
         return "missing"
     inode, mtime, data = snapshot
-    return f"{inode}-{mtime}-{hashlib.sha256(data).hexdigest()}"
+    return f"{inode}-{mtime}-{_sha256(data).hexdigest()}"
 
 
 def write(fd, name, data):
     dst = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
     try:
-        with os.fdopen(dst, "wb") as stream:
-            stream.write(data)
-            stream.flush()
+        try:
+            view = memoryview(data)
+            written = 0
+            while written < len(view):
+                written += os.write(dst, view[written:])
             os.fsync(dst)
             st = os.fstat(dst)
+        finally:
+            os.close(dst)
         return revision((st.st_ino, st.st_mtime_ns, data))
     except Exception:
         remove(fd, name)
@@ -85,8 +107,10 @@ def write(fd, name, data):
 
 
 def remove(fd, name):
-    with contextlib.suppress(FileNotFoundError):
+    try:
         os.unlink(name, dir_fd=fd)
+    except FileNotFoundError:
+        pass
 
 
 def swap(fd, name, staged, old, new):
@@ -137,6 +161,7 @@ def checked(value):
 def layout(snapshot, number):
     if snapshot is None:
         return None
+    import re
     field = rf'workspace\s*=\s*"{number}"\s*,\s*mode' if number else "default"
     match = re.fullmatch(r'\s*o\.workspace_mode\(\{\s*' + field
                          + r'\s*=\s*"(dwindle|scrolling|floating)"\s*\}\)\s*',
@@ -152,30 +177,39 @@ def check_ids(ids):
 
 
 def check_request_id(value):
-    require(isinstance(value, str) and re.fullmatch("[0-9a-f-]{1,64}", value))
+    require(isinstance(value, str) and 1 <= len(value) <= 64 and set(value) <= _REQ_CHARS)
+
+
+def check_hex(value):
+    require(isinstance(value, str) and len(value) == 32 and set(value) <= _HEX)
+
+
+def encode_config(data):
+    return (json.dumps(checked(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
 
 def state_root():
-    return os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return os.environ.get("XDG_STATE_HOME") or _home() + "/.local/state"
 
 
-def check_guests(stack, ids):
+def check_guests(fds, ids):
     try:
-        monitors = directory(stack, state_root(), "omarchy", "monitors")
+        monitors = directory(fds, state_root(), "omarchy", "monitors")
     except FileNotFoundError:
         return
     guests = read(monitors, "workspaces-merged", LAYOUT_LIMIT)
     if guests:
+        import re
         for line in guests[2].splitlines():
             guest = re.fullmatch(rb"(\d+)\t(\d+)\t.+", line)
             require(guest and not set(ids).intersection(map(int, guest.groups())))
 
 
-def locations(stack, fd, ids):
+def locations(fds, fd, ids):
     files = {CONFIG: (fd, LIMIT)}
     if ids:
         try:
-            layouts = directory(stack, state_root(), "omarchy", "workspace-layouts")
+            layouts = directory(fds, state_root(), "omarchy", "workspace-layouts")
         except FileNotFoundError:
             layouts = None
         for number in [*ids, "default"]:
@@ -194,8 +228,9 @@ def modes_of(files, ids):
 
 def command(ids, modes, default, token, *, sync=False):
     # No user-supplied Lua. Only validated ids, modes and a random hex ticket.
-    path = str(Path(__file__).with_name("reorder.lua"))
-    script = '"' + ''.join(f'\\{b:03d}' for b in os.fsencode(path)) + '"'
+    base = __file__.rsplit("/", 1)[0] if "/" in __file__ else "."
+    path = base + "/reorder.lua"
+    script = '"' + ''.join(f'\\{b:03d}' for b in path.encode("utf-8", "surrogateescape")) + '"'
     values = ",".join(f'[{i}]="{mode}"' for i, mode in modes.items() if mode)
     fallback = f'"{default}"' if default else "nil"
     ticket = f'"{token}",true' if sync else f'"{token}"'
@@ -203,15 +238,27 @@ def command(ids, modes, default, token, *, sync=False):
             + "{" + ",".join(map(str, ids)) + "},{" + values + "}," + fallback + "," + ticket + ")")
 
 
+def _try_dispatch(lua):
+    import subprocess
+    try:
+        dispatch(lua)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+
+
 def dispatch(lua):
-    with subprocess.Popen(["/usr/bin/hyprctl", "repl", lua], stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as proc:
-        try:
-            proc.wait(timeout=2)
-            require(proc.returncode == 0 and proc.stdout.read(64).strip() == b"spacedock-ok")
-        finally:
-            if proc.poll() is None:
-                proc.kill()
+    import subprocess
+    try:
+        with subprocess.Popen(["/usr/bin/hyprctl", "repl", lua], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as proc:
+            try:
+                proc.wait(timeout=2)
+                require(proc.returncode == 0 and proc.stdout.read(64).strip() == b"spacedock-ok")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    except subprocess.SubprocessError as error:
+        raise OSError(str(error)) from error
 
 
 def stage(fd, files, before, updates, ids, token, save_id=None, move_id=None):
@@ -235,7 +282,7 @@ def stage(fd, files, before, updates, ids, token, save_id=None, move_id=None):
         for dest in {dest for dest, _ in created}:
             os.fsync(dest)
         job = dict(ids=ids, token=token, entries=entries,
-                   session=None if save_id else os.getenv("HYPRLAND_INSTANCE_SIGNATURE"))
+                   session=None if save_id else os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
         if save_id:
             job["saveId"] = save_id
         if move_id:
@@ -290,7 +337,7 @@ def record_move(fd, recent, job, success):
     recent[job["moveId"]] = [job["ids"], success]
     if len(recent) > MOVE_HISTORY:
         del recent[next(iter(recent))]
-    tmp = ".spacedock-" + secrets.token_hex(16) + ".moves"
+    tmp = ".spacedock-" + _token() + ".moves"
     publish(fd, MOVES, tmp, json.dumps(recent).encode())
     os.fsync(fd)
 
@@ -366,9 +413,9 @@ def reconcile_pins(fd, pair, committed):
         data.pop("pins", None)
     else:
         data["pins"] = target
-    merged = (json.dumps(checked(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    merged = encode_config(data)
     require(len(merged) <= LIMIT)
-    tmp = ".spacedock-" + secrets.token_hex(16) + ".merge"
+    tmp = ".spacedock-" + _token() + ".merge"
     old = revision(snapshot)
     new = write(fd, tmp, merged)
     swap(fd, CONFIG, tmp, old, new)
@@ -386,7 +433,7 @@ def revoke(fd, prefix, job):
     # Either we remove .ready or Lua claims it. Once claimed, wait for
     # the compositor's result unless that instance has gone away.
     remove(fd, prefix + ".ready")
-    session = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
+    session = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     restarted = session and job["session"] and session != job["session"]
     if os.access(prefix + ".running", os.F_OK, dir_fd=fd, follow_symlinks=False):
         if not restarted:
@@ -396,9 +443,9 @@ def revoke(fd, prefix, job):
     return restarted
 
 
-def current_layouts(stack, fd, ids):
+def current_layouts(fds, fd, ids):
     # Reopen the directory too. Another writer need not hold our lock.
-    files = locations(stack, fd, ids)
+    files = locations(fds, fd, ids)
     del files[CONFIG]
     return snapshots(files)
 
@@ -410,12 +457,12 @@ def layout_version(current):
                     for s in current.values())
 
 
-def sync_layouts(stack, fd, job):
+def sync_layouts(fds, fd, job):
     ids = job["ids"]
 
     def snapshot():
         try:
-            current = current_layouts(stack, fd, ids)
+            current = current_layouts(fds, fd, ids)
             return current, modes_of(current, ids)
         except (ValueError, OSError) as error:
             # An editor may still be writing a layout. The workspace ids
@@ -439,22 +486,22 @@ def sync_layouts(stack, fd, job):
 
     # Persist the final move outcome before issuing a separately revocable
     # ticket. A retry must never restore files, merge pins or move ids again.
-    job.update(sync=secrets.token_hex(16), session=os.getenv("HYPRLAND_INSTANCE_SIGNATURE"))
+    job.update(sync=_token(), session=os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
     publish_journal(fd, job)
     os.fsync(fd)
     prefix = ".spacedock-" + job["sync"] + ".sync"
     current, modes = previous or snapshot()
     lua = command(ids, *modes, job["sync"], sync=True)
     write(fd, prefix + ".ready", layout_version(current))
-    with contextlib.suppress(ValueError, OSError, subprocess.SubprocessError):
-        dispatch(lua)
+    _try_dispatch(lua)
     if not confirmed(prefix):
         raise PendingMove(job["token"])
 
 
-def settle_files(stack, fd, job, prefix):
+def settle_files(fds, fd, job, prefix):
+    import re
     ids, entries = job["ids"], job["entries"]
-    files = locations(stack, fd, ids)
+    files = locations(fds, fd, ids)
     require(isinstance(entries, dict) and files.keys() == entries.keys())
     for name, pair in entries.items():
         require(isinstance(pair, list) and len(pair) == 2
@@ -485,21 +532,22 @@ def settle_files(stack, fd, job, prefix):
     if restarted or (not committed and job.get("published", changed)) or read(fd, prefix + ".repair", 0):
         return success, True
     try:
-        current = current_layouts(stack, fd, ids)
+        current = current_layouts(fds, fd, ids)
     except (ValueError, OSError):
         # Checkpoint the outcome even if a concurrent edit is unreadable.
         return success, True
     return success, any(revision(value) != entries[name][int(committed)] for name, value in current.items())
 
 
-def settle(stack, fd, job):
+def settle(fds, fd, job):
     """Also runs on the next request if the worker died at any step."""
     token, ids = job["token"], job["ids"]
-    require(isinstance(token, str) and re.fullmatch("[0-9a-f]{32}", token))
+    check_hex(token)
     if ids != []:
         check_ids(ids)
     if "sync" in job:
-        require(ids and type(job["moved"]) is bool and re.fullmatch("[0-9a-f]{32}", job["sync"]))
+        require(ids and type(job["moved"]) is bool)
+        check_hex(job["sync"])
     recent = {}
     move_id = job.get("moveId")
     if move_id is not None:
@@ -516,11 +564,11 @@ def settle(stack, fd, job):
         if "sync" in job:
             success, refresh = job["moved"], True
         else:
-            success, refresh = settle_files(stack, fd, job, prefix)
+            success, refresh = settle_files(fds, fd, job, prefix)
             if refresh:
                 job = dict(ids=ids, token=token, moved=success, moveId=move_id)
         if refresh:
-            sync_layouts(stack, fd, job)
+            sync_layouts(fds, fd, job)
         if move_id:
             record_move(fd, recent, job, success)
     if not ids and success and job.get("saveId"):
@@ -538,8 +586,9 @@ def settle(stack, fd, job):
 
 
 def process(request):
-    with contextlib.ExitStack() as stack:
-        fd = directory(stack, Path.home(), ".config", "omarchy")
+    fds = []
+    try:
+        fd = directory(fds, _home(), ".config", "omarchy")
         for attempt in range(6):
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -552,7 +601,7 @@ def process(request):
         recovered = False
         if pending:
             prior = json.loads(pending[2])
-            recovered = settle(stack, fd, prior) and prior["token"] == request.get("ticket")
+            recovered = settle(fds, fd, prior) and prior["token"] == request.get("ticket")
 
         op = request["op"]
         require(op in ("read", "move", "save"))
@@ -564,8 +613,8 @@ def process(request):
             require(move_id not in move_receipts(fd))
         if op == "move":
             check_ids(ids)
-            check_guests(stack, ids)
-        files = locations(stack, fd, ids)
+            check_guests(fds, ids)
+        files = locations(fds, fd, ids)
         before = snapshots(files)
         current = before[CONFIG]
         raw = checked(json.loads(current[2].decode("utf-8"))) if current else {}
@@ -592,7 +641,7 @@ def process(request):
             try:
                 last = json.loads(receipt[2]) if receipt else {}
                 writer = last["saveId"]
-                confirmed = (isinstance(writer, str) and re.fullmatch("[0-9a-f-]{1,64}", writer)
+                confirmed = (isinstance(writer, str) and 1 <= len(writer) <= 64 and set(writer) <= _REQ_CHARS
                              and (save_id is None or writer == save_id) and last["entries"][CONFIG][1] == rev)
             except (KeyError, IndexError, TypeError, ValueError):
                 confirmed = False
@@ -604,7 +653,7 @@ def process(request):
         changes = request["changes"]
         require(isinstance(changes, dict))
         updates = {}
-        token = secrets.token_hex(16)
+        token = _token()
         if ids:
             modes, default = modes_of(before, ids)
             for offset, src in enumerate(ids):
@@ -614,11 +663,11 @@ def process(request):
                     updates[f"{dst}.lua"] = text.encode() if modes[src] else None
         if changes:
             raw.update(changes)
-            updates[CONFIG] = (json.dumps(checked(raw), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+            updates[CONFIG] = encode_config(raw)
         job = stage(fd, files, before, updates, ids, token, save_id, move_id)
         try:
             install(files, job)
-            installed = snapshots(locations(stack, fd, ids))
+            installed = snapshots(locations(fds, fd, ids))
             require(all(revision(installed[name]) == pair[1] for name, pair in job["entries"].items()))
             if ids:
                 # An editor may still hold the old inode after the exchange.
@@ -629,14 +678,13 @@ def process(request):
                         require(revision(read(dest, tmp, limit)) == old)
                 write(fd, ".spacedock-" + token + ".ready", b"")
                 # The ticket, not the client exit status, decides the outcome.
-                with contextlib.suppress(ValueError, OSError, subprocess.SubprocessError):
-                    dispatch(command(ids, modes, default, token))
+                _try_dispatch(command(ids, modes, default, token))
             else:
                 write(fd, ".spacedock-" + token + ".ok", b"")
         except Exception:
-            settle(stack, fd, job)
+            settle(fds, fd, job)
             raise
-        require(settle(stack, fd, job))
+        require(settle(fds, fd, job))
         if ids:
             current = read(fd, CONFIG, LIMIT)
             result = dict(revision=revision(current), value=checked(json.loads(current[2])) if current else {})
@@ -647,6 +695,9 @@ def process(request):
         if save_id:
             result["saveId"] = save_id
         return result
+    finally:
+        for open_fd in reversed(fds):
+            os.close(open_fd)
 
 
 if __name__ == "__main__":
@@ -657,8 +708,8 @@ if __name__ == "__main__":
         print(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
     except PendingMove as pending:
         print(json.dumps({"waiting": str(pending)}))
-        sys.exit(os.EX_TEMPFAIL)
+        sys.exit(75)
     except BlockingIOError:
-        sys.exit(os.EX_TEMPFAIL)
-    except (ValueError, KeyError, TypeError, RecursionError, OSError, subprocess.SubprocessError):
+        sys.exit(75)
+    except (ValueError, KeyError, TypeError, RecursionError, OSError):
         sys.exit(1)

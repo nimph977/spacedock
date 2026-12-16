@@ -2,7 +2,6 @@
 """Pair mounted devices with mount IDs, and check the open target of a drop."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 
@@ -37,9 +36,9 @@ def verify(fd, target, dev, disk, sequence, mount_id):
     # validation the copy also stages and publishes through that descriptor.
     if not (sequence.isdecimal() and int(sequence) > 0 and mount_id.isdecimal()):
         return False
-    info = Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
-    if not any(row.split() == ["mnt_id:", mount_id] for row in info):
-        return False
+    with open(f"/proc/self/fdinfo/{fd}") as f:
+        if not any(row.split() == ["mnt_id:", mount_id] for row in f):
+            return False
     devices = discover()
     by_path = {row["path"]: row for row in devices}
     if len(devices) != len(by_path):

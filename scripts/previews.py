@@ -3,21 +3,29 @@
 
 import hashlib
 import os
-import re
 import stat
 import struct
 import sys
 import time
-from urllib.parse import quote
 
 CACHE = os.environ.get("XDG_CACHE_HOME", "")
 if not os.path.isabs(CACHE):
     CACHE = os.path.expanduser("~/.cache")
 THUMBS = os.path.join(CACHE, "spacedock", "thumbs")
+THUMB_TIERS = ("large", "normal", "x-large", "xx-large")
 PNG = b"\x89PNG\r\n\x1a\n"
 MIB = 1024 * 1024
 LIMITS = {"image": 32 * MIB, "video": 512 * MIB, "text": 8 * MIB}
 DAY = 86400
+_quote = None
+
+
+def _uri_quote(path):
+    global _quote
+    if _quote is None:
+        from urllib.parse import quote
+        _quote = quote
+    return _quote(path, safe="/!$&'()*+,=:@")
 
 
 def version(path, st):
@@ -81,14 +89,16 @@ def valid_png(path, source=None, uri=None):
     return False
 
 
-def cached_thumbnail(path, st, key):
-    if valid_png(os.path.join(THUMBS, key + ".png")):
+def cached_thumbnail(path, st, key, tiers=THUMB_TIERS, check_local=True):
+    if check_local and valid_png(os.path.join(THUMBS, key + ".png")):
         return "local" if os.access(path, os.R_OK) else ""
+    if not tiers:
+        return ""
     # GIO's escaped local file URI. A matching filename alone says nothing
     # about the source's freshness or whether the PNG still belongs to it.
-    uri = ("file://" + quote(path, safe="/!$&'()*+,=:@")).encode()
+    uri = ("file://" + _uri_quote(path)).encode()
     name = hashlib.md5(uri, usedforsecurity=False).hexdigest() + ".png"
-    for size in ("large", "normal", "x-large", "xx-large"):
+    for size in tiers:
         relative = size + "/" + name
         if valid_png(os.path.join(CACHE, "thumbnails", relative), st, uri):
             return relative if os.access(path, os.R_OK) else ""
@@ -111,6 +121,7 @@ def prepare_cache():
             return
         with open(".pruned", "ab", opener=safe_open) as stamp:
             os.utime(stamp.fileno())
+        import re
         with os.scandir(".") as entries:
             for entry in entries:
                 if time.time() - now > 0.1:

@@ -4,7 +4,6 @@
 from contextlib import contextmanager
 import ctypes
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,11 @@ import secrets
 import signal
 import stat
 import sys
+
+try:
+    from _sha2 import sha256 as _sha256
+except ImportError:
+    from hashlib import sha256 as _sha256
 
 from gi.repository import Gio, GLib
 
@@ -170,7 +174,7 @@ def snapshot(trash, count):
         listing.close(None)
     if len(items) != count:
         raise Changed
-    digest = hashlib.sha256()
+    digest = _sha256()
     for path in sorted(items):
         digest.update(json.dumps([str(path), items[path]], ensure_ascii=True).encode("ascii"))
     return digest.hexdigest(), items
@@ -281,7 +285,7 @@ def volume_id(base, check=None):
 def journal_name(root):
     if root == Path(GLib.get_user_data_dir()) / "Trash":
         return PENDING
-    return "trash-pending-" + hashlib.sha256(os.fsencode(root)).hexdigest() + ".json"
+    return "trash-pending-" + _sha256(os.fsencode(root)).hexdigest() + ".json"
 
 
 def phases(root):
@@ -334,6 +338,18 @@ def restore(parent, node, device, check, top=False):
     return location
 
 
+def _require_entry(parent, name, identity):
+    actual = lookup(parent, name)
+    if actual is None or actual[:2] != identity:
+        raise Changed
+    return actual
+
+
+def _require_backup(info, name, backup):
+    if read(info, name, MAX_INFO)[1] != backup:
+        raise Changed
+
+
 def repair(state, record):
     # Never resume data removal. Only a recorded successful unlink/rmdir
     # authorizes cleanup of the restore record. Missing names alone do not.
@@ -353,9 +369,9 @@ def repair(state, record):
             if tokens != [volume_id(base)] or [x[1] for x in ids] != [x[1] for x in current_ids]:
                 raise Changed
         elif record != journal_name(root) or ids != [list(x) for x in current_ids]:
-            # Older records lack both a stable ID and a deletion receipt.
             raise Changed
         device = current_ids[0][0]
+        identity = (device, expected[1])
         meta = (device, *meta[1:])
         current = lookup(info, original)
         free = lookup(files, name) is None
@@ -377,12 +393,9 @@ def repair(state, record):
             prepared = lookup(info, destination) is not None
             if location is None:
                 if lookup(files, recovered) is not None:
-                    location = recovered  # Interrupted after the collision rename.
+                    location = recovered
                 elif record.endswith(".claimed") and staged_meta is None and not prepared:
-                    # The item may have left Trash or been unlinked. Keep
-                    # the journal and leave all Trash metadata untouched.
-                    archive = f"trash-unresolved-{reserved[-32:]}.json"
-                    claim(state, record, record_version, archive, check)
+                    claim(state, record, record_version, f"trash-unresolved-{reserved[-32:]}.json", check)
                     os.fsync(state)
                     return
                 else:
@@ -390,12 +403,10 @@ def repair(state, record):
             elif location == name:
                 if current is None:
                     publish(info, original, backup, check)
-                elif read(info, original, MAX_INFO)[1] != backup:
-                    raise Changed
+                else:
+                    _require_backup(info, original, backup)
             elif staged_meta is not None:
-                # Another recovery attempt may have completed the pair.
-                if read(info, staged, MAX_INFO)[1] != backup:
-                    raise Changed
+                _require_backup(info, staged, backup)
             elif (not prepared and free and
                   (current in (None, meta) or
                    (stat.S_ISREG(current[2]) and read(info, original, MAX_INFO)[1] == backup))):
@@ -405,9 +416,6 @@ def repair(state, record):
                 rename(files, reserved, name)
                 location = name
             else:
-                # GVfs reads metadata when it first sees a name in files/.
-                # Prepare a fresh pair in that order. Both names can be
-                # derived again if recovery itself is interrupted.
                 if lookup(files, recovered) is not None:
                     raise Changed
                 if not prepared:
@@ -415,18 +423,11 @@ def repair(state, record):
                         claim(info, original, meta, destination, check)
                     else:
                         publish(info, destination, backup, check)
-                if read(info, destination, MAX_INFO)[1] != backup:
-                    raise Changed
-                actual = lookup(files, reserved)
-                if actual is None or actual[:2] != (device, expected[1]):
-                    raise Changed
-                claim(files, reserved, actual, recovered, check)
+                _require_backup(info, destination, backup)
+                claim(files, reserved, _require_entry(files, reserved, identity), recovered, check)
                 location = recovered
-            actual = lookup(files, location)
-            if actual is None or actual[:2] != (device, expected[1]):
-                raise Changed
-            if read(info, location + ".trashinfo", MAX_INFO)[1] != backup:
-                raise Changed
+            _require_entry(files, location, identity)
+            _require_backup(info, location + ".trashinfo", backup)
         check()
     os.unlink(record, dir_fd=state)
 
