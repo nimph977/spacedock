@@ -217,8 +217,8 @@ Read about the [workspace model](docs/concept.md) and
   custom icons and the desktop theme. If an SVG fails to load, the dock
   keeps the last working icon set. It checks SVG files with the Qt
   image decoder before replacing the cache.
-- **Auto-hide**: always, or smart (only while a window reaches under the
-  dock); the bottom edge brings it back. Smart auto-hide is also a switch in
+- **Auto-hide**: smart (the default: only while a window reaches under the
+  dock), always or off; the bottom edge brings it back. Smart auto-hide is also a switch in
   the apps button's right-click menu. A scratchpad hides the dock on
   its own monitor.
 - **Previews.** Rest the pointer on another workspace to see it live; click
@@ -307,8 +307,9 @@ permanent deletion.
 Everything else has a row in the settings.
 
 Without a file, the dock starts compact with the theme's background at 36%
-opacity, blur and a shadow, no border, the app grid as its first button,
-Downloads, Trash, drives and the tailnet folded into one icon. A folder that
+opacity, blur and a shadow, no border and smart auto-hide. It has the app
+grid as its first button, Downloads, Trash, drives and the tailnet folded
+into one icon. A folder that
 does not exist yet keeps its icon and fills in once it is created.
 
 ### Workspaces after monitor sleep

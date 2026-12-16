@@ -20,7 +20,7 @@ Item {
   QtObject {
     id: fake
     // The geometry below was measured on this appearance, not the shipped one.
-    readonly property var look: ({ density: "relaxed", opacity: 100, blur: false, shadow: false, border: true, menuButton: "menu" })
+    readonly property var look: ({ density: "relaxed", opacity: 100, blur: false, shadow: false, border: true, menuButton: "menu", autohide: "off" })
     function normalize(raw) { return Model.normalizeConfig(Object.assign({}, look, raw)) }
     readonly property var defaults: ({ collapse: false, shelfCollapse: false, tailnetFold: "open",
       folders: [{path:"/one"}, {path:"/two"}, {path:"/three"}], trash: true, trashCount: true })

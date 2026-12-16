@@ -140,7 +140,7 @@ function normalizeConfig(raw) {
     // Animations: "theme" follows Omarchy's toggle, "reduced" shortens them.
     motion: choice(c.motion, ["theme", "reduced", "off"]),
     // Behaviour: "smart" hides while a window reaches under the dock.
-    autohide: choice(c.autohide, ["off", "smart", "always"]),
+    autohide: choice(c.autohide, ["off", "smart", "always"], "smart"),
     // The button at the dock's start: "menu" (Omarchy menu), "grid"
     // (Omarchy's app launcher) or "hidden".
     menuButton: choice(c.menuButton, ["menu", "grid", "hidden"], "grid"),
