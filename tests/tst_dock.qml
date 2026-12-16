@@ -523,6 +523,25 @@ Item {
       waitUntil(function() { return !w.shown && !w.revealed }, 1000)
     }
 
+    // Sliding along the bottom edge under a revealed dock must not let it
+    // hide and come straight back.
+    function test_edgeHoldsRevealedDock() {
+      fake.config = fake.normalize(Object.assign({}, fake.defaults, {autohide: "always"}))
+      mouseMove(w.contentItem, 5, 5)
+      waitUntil(function() { return !w.shown })
+      mouseMove(w.contentItem, 20, w.height - 1)
+      waitUntil(function() { return w.revealed && w.shown })
+      for (var x = 40; x <= 400; x += 40) {
+        mouseMove(w.contentItem, x, w.height - 1)
+        wait(40)
+        verify(w.shown && w.revealed)
+      }
+      wait(200)
+      verify(w.shown)
+      mouseMove(w.contentItem, 5, 5)
+      waitUntil(function() { return !w.shown && !w.revealed }, 1000)
+    }
+
     function test_scratchpad() {
       var folder = child(w, i => i instanceof FolderIcon && !i.drive)
       w.toggleFolder(folder)

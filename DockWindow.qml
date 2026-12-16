@@ -113,6 +113,10 @@ PanelWindow {
       height: pinZone.visible ? pinZone.height : 0
     }
     Region { item: !window.obscured && window.dragging ? window.contentItem : null }
+    // A dock that hides keeps its edge while out: a pointer sliding along
+    // the screen's bottom holds it up instead of dropping it and calling it
+    // straight back.
+    Region { item: !window.obscured && window.shown && window.covered ? revealStrip : null }
   }
 
   // Give Wayland the exact card to blur, leaving the transparent area
@@ -250,7 +254,7 @@ PanelWindow {
   readonly property bool shown: !window.obscured && (!window.covered || window.revealed || window.busy)
 
   function updateHide() {
-    if (window.revealed && !window.busy) hideTimer.restart()
+    if (window.revealed && !window.busy && !edgeHover.hovered) hideTimer.restart()
     else hideTimer.stop()
   }
   onBusyChanged: updateHide()
@@ -270,7 +274,11 @@ PanelWindow {
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
     height: 3
     HoverHandler {
-      onHoveredChanged: if (hovered) revealTimer.restart(); else revealTimer.stop()
+      id: edgeHover
+      onHoveredChanged: {
+        if (hovered) revealTimer.restart(); else revealTimer.stop()
+        window.updateHide()
+      }
     }
     // A drag of files brings a hidden dock up too.
     DropArea {

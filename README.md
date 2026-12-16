@@ -218,8 +218,9 @@ Read about the [workspace model](docs/concept.md) and
   keeps the last working icon set. It checks SVG files with the Qt
   image decoder before replacing the cache.
 - **Auto-hide**: smart (the default: only while a window reaches under the
-  dock), always or off; the bottom edge brings it back. Smart auto-hide is also a switch in
-  the apps button's right-click menu. A scratchpad hides the dock on
+  dock), always or off; the bottom edge brings it back, and the dock stays
+  out while the pointer rests on that edge. Smart auto-hide is also a
+  switch in the apps button's right-click menu. A scratchpad hides the dock on
   its own monitor.
 - **Previews.** Rest the pointer on another workspace to see it live; click
   a window to jump to it. Up to four visible windows stream live. The
