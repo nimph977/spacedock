@@ -12,7 +12,8 @@ ShellRoot {
     id: mock
     readonly property bool portrait: Quickshell.env("TEST_MODE") === "540x960"
     property var config: Model.normalizeConfig({ iconSize: portrait ? 50 : undefined, folders: [], trash: false, tailnet: false, drives: false })
-    property var sections: []
+    readonly property var monitorBlocks: ({})
+    function sectionsFor(block, monitorName, monitorWs) { return [] }
     property var windows: []
     property var shelf: []
     property var driveFolders: []
