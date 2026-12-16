@@ -725,6 +725,55 @@ test("one watch follows parent replacements and retargeted links and refreshes b
   if (log) assert.match(log, /ALIAS_OK/)
 })
 
+test("a folder missing when the dock starts fills in once it is created", async t => {
+  if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
+  const fx = fixture(t)
+  const { home, dir, env } = fx
+  env.FIXTURE = dir
+  for (const file of ["Model.js", "FolderListing.qml", "FolderWatch.qml", "scripts"])
+    symlinkSync(join(root, file), join(home, file))
+  const log = await offscreen(t, fx, `import QtQuick
+import Quickshell
+import Quickshell.Io
+ShellRoot {
+  id: root
+  readonly property string home: Quickshell.env("FIXTURE")
+  readonly property bool fsWatchOk: watch.ready
+  readonly property var unwatchedDirs: watch.missing
+  property bool displayAwake: true
+  signal folderDirty(string dir)
+  function thumbCommand() { return null }
+  function watchRestoredFolder(dir) { if (watch.ready && watch.missing.includes(dir)) watch.restart(dir) }
+  FolderListing { id: downloads; dock: root; path: root.home + "/Downloads"; sort: "name"; limit: 3 }
+  FolderWatch {
+    id: watch
+    stateDir: root.home
+    layoutDir: ""
+    directories: [stateDir, downloads.path]
+    onInstalled: function(dir, replaced) { if (replaced) root.folderDirty(dir) }
+    onChanged: function(full) { root.folderDirty(full.slice(0, full.lastIndexOf("/"))) }
+  }
+  Process { id: writer; workingDirectory: root.home }
+  Timer {
+    property int step: 0
+    interval: 30
+    repeat: true
+    running: true
+    onTriggered: {
+      if (!watch.ready || writer.running) return
+      if (step === 0 && watch.missing.includes(downloads.path) && downloads.result && downloads.result.failed) {
+        writer.exec(["bash", "-ec", "mkdir Downloads; touch Downloads/file.pdf"])
+      } else if (step === 1 && downloads.entries.map(e => e.name).join() === "file.pdf") {
+        console.log("CREATED_OK")
+        Qt.quit()
+      } else return
+      step++
+    }
+  }
+}`)
+  if (log) assert.match(log, /CREATED_OK/)
+})
+
 test("restarting a lost watch reconciles launcher and layout edits made only during the gap", async t => {
   if (!existsSync("/usr/bin/inotifywait")) return t.skip("requires inotifywait")
   const fx = fixture(t)

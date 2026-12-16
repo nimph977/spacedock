@@ -308,7 +308,8 @@ Everything else has a row in the settings.
 
 Without a file, the dock starts compact with the theme's background at 36%
 opacity, blur and a shadow, no border, the app grid as its first button,
-Downloads, Trash, drives and the tailnet folded into one icon.
+Downloads, Trash, drives and the tailnet folded into one icon. A folder that
+does not exist yet keeps its icon and fills in once it is created.
 
 ### Workspaces after monitor sleep
 
