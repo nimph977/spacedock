@@ -78,6 +78,9 @@ Read about the [workspace model](docs/concept.md) and
 - **Sections.** Each workspace with pinned apps or windows (and the one in
   front) gets a section: its label, the apps pinned to it, then the apps
   running there unpinned. A dot per window; the focused one is a bar.
+  Omarchy gives every monitor its own block of ten workspaces, so the dock
+  on each monitor shows that block, numbered 1–10 as on the bar and as
+  Super + number counts them.
 - **Pinned to a workspace.** Clicking an app in a section brings its window
   forward (again: the next one), or goes to that workspace and starts it there.
 - **Workspace as a set.** Clicking the label of a workspace where nothing runs
@@ -283,7 +286,7 @@ also detects in-place edits to `.desktop` files directly inside the XDG
 
 Pins are desktop ids. `shelf: false` hides the shelf (its pins are kept),
 `collapse: false` shows every section open; `defaultSpaces: false` drops
-empty workspaces 1–5. `layoutIcons: true` marks each workspace's layout
+the monitor's empty workspaces 1–5. `layoutIcons: true` marks each workspace's layout
 under its number, as Omarchy's bar does: a square tiles, a circle scrolls, a
 triangle floats. A folder's `icon` is `folder`,
 `folder-download`, `folder-documents`, `folder-pictures`, `folder-music` or

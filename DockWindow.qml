@@ -19,6 +19,9 @@ PanelWindow {
   readonly property var monitor: screen
     ? Hyprland.monitors.values.find(function(m) { return m && m.name === window.screen.name }) || null : null
   readonly property int monitorWs: monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+  // This monitor's block of Omarchy's workspaces and its sections.
+  readonly property int block: Model.monitorBlock(dock.monitorBlocks, screen ? screen.name : "", monitorWs)
+  readonly property var sections: dock.sectionsFor(block, screen ? screen.name : "", monitorWs)
   // A fullscreen window on this screen hides the dock.
   readonly property bool fullscreen: {
     var list = Hyprland.toplevels.values
@@ -279,7 +282,7 @@ PanelWindow {
   // ---- model --------------------------------------------------------------
 
   readonly property var sectionsById: {
-    var map = {}, list = dock.sections
+    var map = {}, list = window.sections
     for (var i = 0; i < list.length; i++) map[String(list[i].id)] = list[i]
     return map
   }
@@ -322,15 +325,15 @@ PanelWindow {
       for (var k = 0; k < sectionRepeater.count; k++) sectionRepeater.itemAt(k).heldSection = null
       window.syncSections()
     }
-    function onSectionsChanged() {
-      window.checkMenuOwner()
-      if (workspaceDrag.held && window.dock.sections.map(function(s) { return s.id }).join() !== window.dragIds)
-        workspaceDrag.cancel()
-    }
     function onShelfChanged() { window.checkMenuOwner(); window.syncShelf() }
     function onWindowsChanged() { window.checkMenuWindows() }
     function onTailnetChanged() { window.checkMenuOwner() }
     function onDriveFoldersChanged() { window.syncDrives() }
+  }
+  onSectionsChanged: {
+    window.checkMenuOwner()
+    if (workspaceDrag.held && window.sections.map(function(s) { return s.id }).join() !== window.dragIds)
+      workspaceDrag.cancel()
   }
   Component.onCompleted: {
     syncShelf()
@@ -442,10 +445,10 @@ PanelWindow {
       available: window.width || (screen ? screen.width : 0),
       size: requestedSize, scale: Style.fontScale, md: spacing.inset, sm: gap, xs: Style.spacing.xs, compact: spacing.compact,
       hot: opened.includes(window.hotKey) ? window.hotKey : "",
-      sections: dock.sections.map(function(s) {
+      sections: window.sections.map(function(s) {
         var key = String(s.id), n = s.items.length
         var g = group(key, n, c.collapse && !s.active && (n > 1 || c.collapseSingle))
-        g.digits = digits.advanceWidth(key) / 100
+        g.digits = digits.advanceWidth(String(Model.spaceSlot(s.id))) / 100
         g.active = s.active
         g.running = s.running
         g.pins = s.items.filter(function(i) { return i.pinned }).length
@@ -479,7 +482,7 @@ PanelWindow {
   }
   onFitSignatureChanged: updateFit()
   onFitFrozenChanged: {
-    if (fitFrozen) dragIds = dock.sections.map(function(s) { return s.id }).join()
+    if (fitFrozen) dragIds = window.sections.map(function(s) { return s.id }).join()
     else {
       springKey = ""
       updateFit()
@@ -796,7 +799,7 @@ PanelWindow {
       row.ws = ws
       row.focused = current.focused
       entries[i + 1] = Object.assign({}, entries[i + 1], {
-        text: ws ? window.dock.t("menu.shelfWindow", ws, row.title) : row.title, checked: row.focused
+        text: ws ? window.dock.t("menu.shelfWindow", Model.spaceSlot(ws), row.title) : row.title, checked: row.focused
       })
     })
     if (entries) window.menuEntries = entries
@@ -824,7 +827,7 @@ PanelWindow {
         window.menuEntries = window.menuEntries[0].back ? window.submenuEntries(entries, entries.length - 1) : entries
       }
     } else {
-      var section = d.sections.find(function(s) { return s.id === window.menuWs })
+      var section = window.sections.find(function(s) { return s.id === window.menuWs })
       var items = window.menuWs < 0 ? d.shelf : section && section.items
       if (!items || !items.some(function(i) { return i.key === owner.key })) window.closeMenu()
     }
@@ -841,7 +844,7 @@ PanelWindow {
       choices.forEach(function(row, i) {
         if (!row.title) row.title = d.t("menu.window", i + 1)
         out.push({
-          text: row.ws ? d.t("menu.shelfWindow", row.ws, row.title) : row.title,
+          text: row.ws ? d.t("menu.shelfWindow", Model.spaceSlot(row.ws), row.title) : row.title,
           checked: row.focused,
           run: function() {
             // The overlay closes the menu before invoking its action.
@@ -864,7 +867,7 @@ PanelWindow {
       out.push({ header: "" })
     }
     if (Model.isSpaceId(ws) && pinned !== String(ws))
-      out.push({ text: d.t("menu.pinHere", String(ws)), run: function() { d.pin(item.key, String(ws)) } })
+      out.push({ text: d.t("menu.pinHere", String(Model.spaceSlot(ws))), run: function() { d.pin(item.key, String(ws)) } })
     if (d.config.shelf && pinned !== "shelf")
       out.push({ text: d.t("menu.pinShelf"), run: function() { d.pin(item.key, "shelf") } })
     if (pinned)

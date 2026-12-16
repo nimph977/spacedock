@@ -125,6 +125,32 @@ test("sections: pinned and running workspaces plus the active one, in order", ()
   assert.deepEqual(s[0].items.map(i => [i.key, i.pinned]), [["zen", false], ["foot", false]])
 })
 
+test("sections: each monitor shows its own Omarchy block of ten", () => {
+  const blocks = M.parseMonitorBlocks("0\t\teDP-1\n1\teDP-1\tApple Panel 45c\n2\tDP-3\tDell U2720Q\nbroken\n")
+  assert.deepEqual(blocks, { "eDP-1": 1, "DP-3": 2 })
+  assert.equal(M.monitorBlock(blocks, "eDP-1", 3), 1)
+  // Before Omarchy writes the file, the shown workspace names the block.
+  assert.equal(M.monitorBlock({}, "HDMI-A-1", 13), 1)
+  assert.equal(M.monitorBlock({}, "HDMI-A-1", -1), 0)
+  assert.deepEqual([1, 10, 11, 13, 20, 21].map(M.spaceSlot), [1, 10, 1, 3, 10, 1])
+  assert.deepEqual([1, 10, 11, 20, 21].map(M.spaceBlock), [0, 0, 1, 1, 2])
+
+  const pins = { shelf: ["zen"], "2": ["mail"], "14": ["chat"], "23": ["notes"] }
+  const windows = [
+    Object.assign(win("zen", 12), { output: "eDP-1" }),
+    Object.assign(win("foot", 13), { output: "eDP-1" }),
+    Object.assign(win("mail", 21), { output: "DP-3" }),
+    // A workspace of an unplugged monitor, visiting this one.
+    Object.assign(win("chat", 35), { output: "eDP-1" })
+  ]
+  const laptop = M.buildSections(pins, windows, 13, 5, { block: 1, monitor: "eDP-1" })
+  assert.deepEqual(laptop.map(x => x.id), [11, 12, 13, 14, 15, 35])
+  assert.equal(laptop[2].active, true)
+  const desk = M.buildSections(pins, windows, 21, 5, { block: 2, monitor: "DP-3" })
+  assert.deepEqual(desk.map(x => x.id), [21, 22, 23, 24, 25])
+  assert.equal(desk[0].active, true)
+})
+
 test("shelf items know their windows anywhere and here", () => {
   const items = M.shelfItems({ shelf: ["zen"] }, [win("zen", 1), win("zen", 4)], 4)
   assert.equal(items[0].windows.length, 2)

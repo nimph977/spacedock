@@ -224,7 +224,7 @@ Item {
         x: parent.width / 2 - (tight.x + tight.width / 2)
         y: parent.height / 2 - (baselineOffset + tight.y + tight.height / 2)
         textFormat: Text.PlainText
-        text: sec.ws
+        text: Model.spaceSlot(sec.ws)
         font.pixelSize: sec.dockWindow.fit.font
         font.bold: sec.active
         color: sec.agentState === "waiting" || sec.urgent ? sec.ink.warning : sec.active ? sec.ink.accent : sec.ink.text

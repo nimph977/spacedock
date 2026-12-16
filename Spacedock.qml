@@ -81,6 +81,7 @@ Item {
         key: root.windowKey(w.appId),
         ws: t.workspace.id,
         monitor: t.monitor,
+        output: t.monitor ? t.monitor.name : "",
         address: address,
         focused: !!w.activated,
         pid: ipc.pid || 0,
@@ -106,7 +107,21 @@ Item {
     return out
   }
 
-  readonly property var sections: Model.buildSections(root.shownPins, root.windows, root.activeWs, root.config.defaultSpaces ? 5 : 0)
+  // Each monitor's dock shows its own block of Omarchy's workspaces,
+  // numbered 1-10 as the bar and Super + number count them.
+  property var monitorBlocks: ({})
+  FileView {
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitors/workspaces"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.monitorBlocks = Model.parseMonitorBlocks(text())
+    onLoadFailed: root.monitorBlocks = ({})
+  }
+  function sectionsFor(block, monitorName, monitorWs) {
+    return Model.buildSections(root.shownPins, root.windows, monitorWs, root.config.defaultSpaces ? 5 : 0,
+      { block: block, monitor: monitorName })
+  }
   readonly property var shelf: root.config.shelf ? Model.shelfItems(root.shownPins, root.windows, root.activeWs) : []
 
   // ---- whole workspaces --------------------------------------------------
@@ -168,7 +183,13 @@ Item {
   // the unified filesystem watcher sees.
   property var layouts: ({})
   readonly property string layoutDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/workspace-layouts"
-  readonly property string layoutIds: root.config.layoutIcons ? root.sections.map(function(s) { return s.id }).join(" ") : ""
+  readonly property string layoutIds: {
+    if (!root.config.layoutIcons) return ""
+    var ids = {}
+    for (const win of root.dockWindows)
+      if (win) win.sections.forEach(function(s) { ids[s.id] = true })
+    return Object.keys(ids).join(" ")
+  }
   onLayoutIdsChanged: layoutRead.restart()
 
   Timer {

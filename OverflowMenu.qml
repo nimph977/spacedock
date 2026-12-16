@@ -59,14 +59,14 @@ Rectangle {
   border.color: Commons.Color.menu.border
 
   function label(e, item) {
-    if (e.kind === "workspace") return dock.t("overflow.workspace", e.key)
+    if (e.kind === "workspace") return dock.t("overflow.workspace", String(Model.spaceSlot(e.key)))
     if (e.kind === "button") return dock.t("overflow.apps")
     if (e.kind === "trash") return dock.t("trash.open")
     if (!item) return ""
     if (e.kind === "app") {
       var shelf = e.key === "shelf"
       var name = dock.nameFor(item.key)
-      return shelf ? dock.t("overflow.shelf", name) : dock.t("overflow.app", e.key, name)
+      return shelf ? dock.t("overflow.shelf", name) : dock.t("overflow.app", String(Model.spaceSlot(e.key)), name)
     }
     if (e.kind === "device") return item.name || item.dns
     return item.name || dock.expandPath(item.path)

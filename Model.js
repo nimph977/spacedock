@@ -264,20 +264,57 @@ function workspaceGap(widths, spacing, from, dx) {
   return { to: to, offset: offset * step }
 }
 
+// Omarchy gives every monitor its own block of ten workspaces: the first
+// monitor it met has 1-10, the next 11-20, and so on. Super + 3 and the bar
+// both speak of the third workspace of the monitor's block.
+var SLOTS = 10
+function spaceBlock(id) {
+  return Math.floor((Number(id) - 1) / SLOTS)
+}
+function spaceSlot(id) {
+  return (Number(id) - 1) % SLOTS + 1
+}
+
+// Omarchy's monitors/workspaces file, "block\tconnector\tidentity" per line,
+// as connector -> block for the monitors plugged in now.
+function parseMonitorBlocks(text) {
+  var out = {}
+  String(text || "").split("\n").forEach(function(line) {
+    var m = /^(\d+)\t([^\t]+)\t.+$/.exec(line)
+    if (m) out[m[2]] = Number(m[1])
+  })
+  return out
+}
+
+// Until Omarchy has written its file, the workspace a monitor shows is in
+// its own block, as the bar decides.
+function monitorBlock(blocks, name, activeWs) {
+  if (blocks && name && typeof blocks[name] === "number") return blocks[name]
+  return activeWs >= 1 ? spaceBlock(activeWs) : 0
+}
+
 // Workspaces that get a section: those with pins or windows, the active one
-// and the first `base` (Omarchy's default ones), in number order.
-function spaceIds(pins, windows, activeWs, base) {
+// and the first `base` (Omarchy's default ones), in number order. With a
+// place ({ block, monitor }) only the monitor's own block counts, and the
+// workspaces of an unplugged monitor visiting this one, as the bar lists them.
+function spaceIds(pins, windows, activeWs, base, place) {
   var ids = {}
-  for (var i = 1; i <= (base || 0); i++) ids[i] = true
-  for (var t in pins) if (t !== SHELF) ids[t] = true
-  windows.forEach(function(w) { if (w.ws >= 1) ids[w.ws] = true })
+  var start = place ? place.block * SLOTS : 0
+  var own = function(id) { return !place || spaceBlock(id) === place.block }
+  for (var i = 1; i <= (base || 0); i++) ids[start + i] = true
+  for (var t in pins) if (t !== SHELF && own(t)) ids[t] = true
+  windows.forEach(function(w) {
+    if (w.ws >= 1 && (own(w.ws) || (place.monitor && w.output === place.monitor))) ids[w.ws] = true
+  })
   if (activeWs >= 1) ids[activeWs] = true
-  return Object.keys(ids).map(Number).sort(function(a, b) { return a - b })
+  return Object.keys(ids).map(Number).sort(function(a, b) {
+    return own(a) === own(b) ? a - b : own(a) ? -1 : 1
+  })
 }
 
 // A section: its pins first, in pin order, then apps running there unpinned,
 // in window order. Each item carries its windows on that workspace.
-function buildSections(pins, windows, activeWs, base) {
+function buildSections(pins, windows, activeWs, base, place) {
   var byWs = {}
   for (var i = 0; i < windows.length; i++) {
     var w = windows[i]
@@ -289,7 +326,7 @@ function buildSections(pins, windows, activeWs, base) {
     if (kw) kw.push(w)
     else bucket.byKey[w.key] = [w]
   }
-  var ids = spaceIds(pins, windows, activeWs, base)
+  var ids = spaceIds(pins, windows, activeWs, base, place)
   var out = new Array(ids.length)
   for (var s = 0; s < ids.length; s++) {
     var id = ids[s]
@@ -1560,6 +1597,7 @@ if (typeof module !== "undefined") module.exports = {
   pinFolderPath: pinFolderPath, hasBackground: hasBackground,
   SHELF: SHELF, normalizeConfig: normalizeConfig, motionDuration: motionDuration, parseLayouts: parseLayouts, layoutMark: layoutMark, layoutColor: layoutColor, pinTarget: pinTarget, placePin: placePin,
   workspacePath: workspacePath, rotateSlots: rotateSlots, workspaceGap: workspaceGap,
+  SLOTS: SLOTS, spaceBlock: spaceBlock, spaceSlot: spaceSlot, parseMonitorBlocks: parseMonitorBlocks, monitorBlock: monitorBlock,
   spaceIds: spaceIds, buildSections: buildSections, shelfItems: shelfItems, nextWindow: nextWindow,
   windowChoices: windowChoices, updateAttention: updateAttention, windowUrgency: windowUrgency,
   monitorArea: monitorArea, coversBottom: coversBottom, outputAwake: outputAwake, scratchpadOpen: scratchpadOpen,

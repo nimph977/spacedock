@@ -27,6 +27,9 @@ Item {
     property int activeWs: 1
     property var windows: [{ key: "w", ws: 1 }]
     property var sections: Model.buildSections(pins, windows, activeWs, 5)
+    // One screen, whose sections the fixtures set directly.
+    property var monitorBlocks: ({})
+    function sectionsFor(block, monitorName, monitorWs) { return sections }
     property var shelf: Model.shelfItems(pins, [], 1)
     readonly property var peers: ["A","B","C","D"].map(function(name) {
       return {id: "peer-" + name, name: name, dns: name + ".test", canSend: true}
@@ -1070,8 +1073,8 @@ Item {
       verify(w.menuEntries === rows)
       fake.windows = [Object.assign({}, second, {focused: false}), Object.assign({}, first, {ws: 105, focused: true})]
       verify(w.menuOpen)
-      compare(w.menuEntries[1].text, "[105] First")
-      verify(!!child(w, i => i instanceof Text && i.text === "[105] First"))
+      compare(w.menuEntries[1].text, "[5] First")
+      verify(!!child(w, i => i instanceof Text && i.text === "[5] First"))
       compare(w.menuEntries[1].checked, true)
       compare(w.menuEntries[2].text, "[2] Second")
       compare(w.menuEntries[2].checked, false)
