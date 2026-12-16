@@ -1,18 +1,74 @@
+![Spacedock on Omarchy, with the active workspace open between folded app stacks and pinned folders](docs/screenshots/spacedock.png)
+
 # Spacedock
 
-Spacedock is a workspace dock for [Omarchy](https://omarchy.org).
-It groups running and pinned apps by Hyprland workspace. The active
-workspace stays open while the others fold into stacks. Drag a workspace
-number to move its windows, pins and layout together, or drag an app
-to move it on its own.
+Spacedock is a [Quickshell](https://quickshell.org/) plugin for
+[Omarchy](https://omarchy.org) that groups apps by [Hyprland](https://hypr.land/)
+workspace. Drag a workspace number to move its windows, pins and layout together.
+Keep everyday apps on the shelf and browse your folders without leaving the dock.
 
-[Install or update](#install) · [Settings](#config) · [Release notes](CHANGELOG.md)
+[Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Configuration](#config) · [Changelog](CHANGELOG.md) · [@priard on X](https://x.com/priard)
 
-![Spacedock: the shelf, workspace 2 open, the others folded, folders](docs/screenshots/dock.png)
+## Install
 
-Hover over a folded workspace to see its apps.
+On Omarchy, add and enable the plugin in one step.
 
-![Workspace 4 opened on hover, with an app name above the icon](docs/screenshots/hover-open.png)
+```sh
+omarchy plugin add https://github.com/priard/spacedock.git --enable
+```
+
+Right-click the apps button or an empty part of the dock to open **Settings**.
+You can also open the panel from a terminal.
+
+```sh
+omarchy-shell spacedock settings
+```
+
+To update an existing installation, run
+
+```sh
+omarchy plugin update priard.spacedock
+```
+
+If two docks appear, turn off **Settings → Behavior → Omarchy dock**.
+
+Your settings carry over. Spacedock follows Omarchy's display language.
+English and Polish are available.
+
+## Screenshots
+
+**Switch workspaces.** The active workspace stays open. Hover over a folded
+stack to reveal its apps, then click the window you want.
+
+![Workspace 4 expands to reveal two apps, with the pointer over Thunderbird](docs/screenshots/hover-open.webp)
+
+**Pin a folder.** Drag a directory from Files and release it on **+ Pin folder**
+to add a shortcut. Dropping it on an existing folder copies it there.
+
+![The Pin folder target above the folder shortcuts](docs/screenshots/pin-folder.webp)
+
+**Preview a file.** Open a folder, point to a file and press **Space** for
+Quick Look. Press **Space** again to return to the grid.
+
+![Quick Look displays Liftoff.png beside the contents of the Orion folder](docs/screenshots/quick-look.webp)
+
+<details>
+<summary><strong>See the folder fan and appearance settings</strong></summary>
+
+Choose a fan for a few recent files, a grid for thumbnails or a list for long filenames.
+
+![A fan of five files above the Launch folder](docs/screenshots/folder-fan.webp)
+
+Under **Appearance → Spacing**, choose **Relaxed**, **Compact** or **Extra compact**.
+The last option also reduces the padding around the dock without shrinking the icons.
+
+![Appearance settings with Compact spacing selected](docs/screenshots/appearance.webp)
+
+</details>
+
+The screenshots show Spacedock with the Fuchsblau theme, Omarchy's Papercraft
+icons and a few local icon overrides. The spaceport illustration was created
+for Spacedock. The windows and files are examples.
 
 Read about the [workspace model](docs/concept.md) and
 [ideas for future versions](docs/ideas.md).
@@ -41,6 +97,8 @@ Read about the [workspace model](docs/concept.md) and
   windows across workspaces with their numbers.
 - **Collapse.** Sections other than the one in front fold into a small stack
   and open out when you rest the pointer on them or go to the workspace.
+  Folded sections and the shelf show up to three full-opacity icons.
+  Running apps come first on the shelf.
 - **Screen fit.** As space runs out, gaps shrink, inactive groups fold and
   icons get smaller. The dock prioritizes workspace numbers and the active
   and hovered sections. Open **»** for the remaining items. During a drag
@@ -54,10 +112,14 @@ Read about the [workspace model](docs/concept.md) and
   a folded section or shelf opens while you hold it over it, and the icons
   part to make room where it will land. Run `omarchy-shell spacedock apps`
   to toggle the app grid even with the button hidden.
-- **Folders** show their contents as macOS's dock does: a fan of the newest
-  files, a grid or a list; right-click to sort them (date added, modified,
-  created, name, kind) and to show the folder as its icon or as a stack of
-  its newest files. Click a subfolder to step into it; the path on top,
+- **Pin a folder.** Drag one local directory from Files onto the dock, then
+  release it on **+ Pin folder** above the folder row. This adds a shortcut
+  even when the row is empty. Dropping on an existing folder copies the
+  directory into it. The pin target stays hidden for existing shortcuts.
+- **Folders.** Choose a fan of recent files, a grid or a list.
+  Right-click to sort by date added, modified, created, name or kind.
+  Show the folder as an icon or a stack of its newest files.
+  Click a subfolder to step into it. The path on top,
   Backspace, Alt+Left or the mouse's back button lead back. Drag a file out
   onto an app's window, a folder or an app on the dock.
   If a fan would extend off the screen, the dock uses a scrollable grid.
@@ -130,13 +192,20 @@ Read about the [workspace model](docs/concept.md) and
   The desktop file chooser accepts individual files, including names with
   line breaks. To send a folder, drag it directly to the device.
   Each machine shows its OS on a screen in the theme’s accent color.
-- **Appearance.** Choose the background, opacity, blur, border and corners.
-  **Settings → Appearance → Dock shadow** adds a soft shadow under the
-  dock independently of blur. It defaults to off. Hiding the background
-  or setting opacity to zero hides the shadow and its switch, and keeps
-  your choice for when the background returns.
+- **Appearance.** In **Settings → Appearance → Spacing**, choose **Compact**
+  to bring apps closer together. **Extra compact** also trims the space
+  around each icon and along all four edges, making the dock narrower
+  and shorter at the same icon size. **Relaxed** is the default.
+  With **Background → None** or zero opacity, only the active workspace
+  has a tinted highlight with local blur where the compositor supports it.
+  Choosing **None** turns off the dock border and hides its switch.
+  Restoring the background brings back the previous opacity, blur and
+  shadow settings. The border stays off until you turn it on again.
+  Corners also control the workspace highlight and the running indicators.
 - **Icons.** Adjust icon size, hover effects and attention cues. Choose a
   set just for the dock or follow Omarchy's selection under Look → Icons.
+  Folders and Trash use Omarchy's app icon palette, with a contrasting
+  outline when the main colour blends into the wallpaper.
   Papercraft gives Spotify dark waves in the dock while preserving
   custom icons and the desktop theme. If an SVG fails to load, the dock
   keeps the last working icon set. It checks SVG files with the Qt
@@ -159,19 +228,7 @@ Read about the [workspace model](docs/concept.md) and
   `omarchy-shell spacedock settings`): pages for appearance, icons,
   behavior, workspaces, the shelf, folders, Extras and About. Extras groups
   Trash, tailnet machines and removable drives with their options.
-- **Your language**: follows Omarchy's display language (English, Polish).
-
-![The settings panel in Polish](docs/screenshots/settings-pl.png)
-
-![A folder as a fan of its newest files](docs/screenshots/folder-fan.png)
-
-![A folder as a grid](docs/screenshots/folder-grid.png)
-
-![Quick Look over a folder's grid](docs/screenshots/quick-look.png)
-
-![A live preview of workspace 5 above its section](docs/screenshots/preview.png)
-
-![Agent badges: waiting on workspace 2, working in Thunderbird](docs/screenshots/agent-badges.png)
+  **About** shows the installed version, source code and a link to [@priard on X](https://x.com/priard).
 
 ## Config
 
@@ -218,7 +275,7 @@ also detects in-place edits to `.desktop` files directly inside the XDG
                 "sort": "added", "view": "auto", "display": "stack" }],
   "autohide": "smart",
   "background": "theme", "opacity": 85, "blur": true, "shadow": false,
-  "corners": "theme",
+  "corners": "theme", "density": "relaxed",
   "iconSize": 36, "hover": "lift", "attention": "bounce", "menuButton": "grid",
   "motion": "theme"
 }
@@ -230,7 +287,7 @@ empty workspaces 1–5. `layoutIcons: true` marks each workspace's layout
 under its number, as Omarchy's bar does: a square tiles, a circle scrolls, a
 triangle floats. A folder's `icon` is `folder`,
 `folder-download`, `folder-documents`, `folder-pictures`, `folder-music` or
-`folder-videos`, drawn in the theme's accent; its `sort` is `added`,
+`folder-videos`. Its `sort` is `added`,
 `modified`, `created`, `name` or `kind`, its `view` `auto`, `fan`, `grid` or
 `list`, its `display` `folder` or `stack`. `drives: false` hides plugged-in
 drives; `driveFolder` holds their `sort`, `view` and `display`. `tailnet: false` hides the
@@ -241,24 +298,6 @@ GVfs from the standard Omarchy installation. If the system Trash is
 unavailable, the basket stays hidden. A failed drop never falls back to
 permanent deletion.
 Everything else has a row in the settings.
-
-## Install
-
-To enable Spacedock for the first time, run
-
-```sh
-omarchy plugin enable priard.spacedock
-```
-
-To update an existing Git-managed installation, run
-
-```sh
-omarchy plugin update priard.spacedock
-```
-
-Version 0.10.1 uses your existing settings. If a folder shortcut
-contains a `..` path component, replace it with the intended absolute
-path to show the shortcut again.
 
 ### Workspaces after monitor sleep
 
