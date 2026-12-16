@@ -5,7 +5,7 @@
   "version": "0.13.0",
   "author": "priard",
   "license": "MIT",
-  "description": "A Quickshell dock for Omarchy. Group apps by Hyprland workspace, move windows and pins together, and browse folders and drives from the dock.",
+  "description": "A dock that groups apps by Hyprland workspace. Drag a workspace to move its windows, pinned apps and layout together.",
   "kinds": [
     "overlay"
   ],

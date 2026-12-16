@@ -7,7 +7,7 @@ Spacedock is a [Quickshell](https://quickshell.org/) plugin for
 workspace. Drag a workspace number to move its windows, pins and layout together.
 Keep everyday apps on the shelf and browse your folders without leaving the dock.
 
-[Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Configuration](#config) · [Changelog](CHANGELOG.md) · [@priard on X](https://x.com/priard)
+[Install](#install) · [Remove](#remove) · [Dependencies](#dependencies) · [Screenshots](#screenshots) · [Features](#features) · [Configuration](#config) · [Changelog](CHANGELOG.md) · [@priard on X](https://x.com/priard)
 
 ## Install
 
@@ -34,6 +34,41 @@ If two docks appear, turn off **Settings → Behavior → Omarchy dock**.
 
 Your settings carry over. Spacedock follows Omarchy's display language.
 English and Polish are available.
+
+## Remove
+
+If you turned off Omarchy's dock in Spacedock, turn it back on under
+**Settings → Behavior → Omarchy dock** first. Then run
+
+```sh
+omarchy plugin remove priard.spacedock
+```
+
+Omarchy asks for confirmation before deleting the plugin directory.
+Your pins and preferences stay in `~/.config/omarchy/spacedock.json`.
+To keep the plugin installed but stop it, use `omarchy plugin disable priard.spacedock`.
+
+## Dependencies
+
+Spacedock runs inside Omarchy's Quickshell session on Hyprland. Its local
+helpers use Bash, Python 3, PyGObject (`python-gobject`) and GIO. It uses
+Omarchy's CLI, `hyprctl`, `uwsm-app` and `xdg-open` to manage workspaces,
+launch apps and open files.
+
+The following tools support individual features.
+
+- **Folders** use `inotifywait` for live updates. Image and video thumbnails
+  use `vipsthumbnail` and `ffmpegthumbnailer` when a cached thumbnail is
+  unavailable. **Trash** uses GIO and GVfs.
+- **Appearance** uses ImageMagick for wallpaper contrast. Spacedock
+  checks icon sets with librsvg and Qt's `qml6`.
+- **Removable drives** use `lsblk` and `findmnt` from util-linux.
+  Eject uses `udisksctl` and `notify-send`.
+- **Tailnet** is optional. It uses the local Tailscale service and CLI,
+  `curl`, `jq` and `bsdtar`. Folio opens SFTP locations, `wl-copy` copies
+  addresses and the desktop portal provides the file picker.
+- **[Agent badges](#agent-badges)** can read local herdr sessions and
+  T3 Code's SQLite database. Neither app is required to use the dock.
 
 ## Screenshots
 
