@@ -6,6 +6,29 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
+Follow Omarchy 4.6's workspaces per monitor and keep the dock blurred.
+A fresh install now starts with a compact, see-through dock. Settings
+you have saved carry over.
+
+### Changed
+
+- A fresh install starts compact, with the theme's background at 36%
+  opacity, blur and a shadow, no border, the app grid as the first button
+  and tailnet machines folded into one icon. Each of these is a setting,
+  and a saved choice wins.
+
+### Fixed
+
+- The dock on each monitor shows that monitor's own block of Omarchy's
+  workspaces, numbered 1–10 as on the bar. Before, a laptop whose block
+  was 11–20 showed empty workspaces 1–5 next to 12 and 13.
+- Blur works again with Omarchy's own dock turned off. Omarchy 4.6 only
+  turns Hyprland's blur on for its glassy dock, bar or windows, so with
+  **Blur** on Spacedock now asks for the same glass, also after Hyprland
+  reloads its config.
+
 ## [0.11.0] - 2026-12-16
 
 Pin folders from Files and choose how much space the dock takes up.
