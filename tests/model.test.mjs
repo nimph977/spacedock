@@ -153,6 +153,13 @@ test("sections: each monitor shows its own Omarchy block of ten", () => {
   assert.equal(desk[0].active, true)
 })
 
+test("Omarchy's dock pins become the shelf in their order, once each", () => {
+  assert.deepEqual(M.omarchyPins("folio\ngoogle-chrome.desktop\n\n foot \nfolio\nX\nbad id\n../x\n"),
+    ["folio", "google-chrome", "foot", "X"])
+  assert.deepEqual(M.omarchyPins(""), [])
+  assert.deepEqual(M.omarchyPins(undefined), [])
+})
+
 test("shelf items know their windows anywhere and here", () => {
   const items = M.shelfItems({ shelf: ["zen"] }, [win("zen", 1), win("zen", 4)], 4)
   assert.equal(items[0].windows.length, 2)

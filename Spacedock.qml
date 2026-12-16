@@ -1446,6 +1446,23 @@ Item {
     onExited: root.refreshOmarchyDock()
   }
 
+  // The first time the plugin runs, before any settings file exists, the
+  // shelf starts with the apps pinned to Omarchy's dock, in its order.
+  readonly property bool firstRun: settings.loaded && settings.revision === "missing"
+  onFirstRunChanged: if (firstRun && !shelfImport.running) shelfImport.running = true
+  Process {
+    id: shelfImport
+    command: ["omarchy", "dock", "pinned"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var ids = Model.omarchyPins(this.text)
+        // Anything saved meanwhile, a pin included, wins over the import.
+        if (ids.length && root.firstRun && !settings.value.pins)
+          settings.change({ pins: { shelf: ids } })
+      }
+    }
+  }
+
   function addFolder(path, fromDrop) {
     if (!fromDrop) path = String(path || "").trim()
     if (!path) return false

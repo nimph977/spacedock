@@ -1333,6 +1333,17 @@ function agentSpinnerSvg(color) {
 
 // Omarchy's dock visibility modes that show it. Turning it back on restores
 // the saved one; anything else read from the config falls back to Omarchy's default.
+// `omarchy dock pinned`: one desktop id per line, in dock order. The shelf
+// takes them once, without ".desktop", each only the first time it appears.
+function omarchyPins(text) {
+  var out = []
+  String(text || "").split("\n").forEach(function(line) {
+    var id = line.trim().replace(/\.desktop$/, "")
+    if (id && /^[^\s/]+$/.test(id) && out.indexOf(id) < 0) out.push(id)
+  })
+  return out
+}
+
 var omarchyDockModes = ["always", "first-app", "hidden"]
 
 function omarchyDockMode(on, saved) {
@@ -1591,7 +1602,7 @@ if (typeof module !== "undefined") module.exports = {
   driveArt: driveArt, parseDrives: parseDrives, DRIVE_ICON: DRIVE_ICON,
   deviceArt: deviceArt, TAILNET_FOLDS: TAILNET_FOLDS, tailnetFolded: tailnetFolded, parseTailnet: parseTailnet, currentPeer: currentPeer, osGlyph: osGlyph,
   contrast: contrast, over: over, readable: readable, parseCss: parseCss, fitPalette: fitPalette, fitSolidPalette: fitSolidPalette, dockIconPalette: dockIconPalette, blurIgnoreAlpha: blurIgnoreAlpha,
-  omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode,
+  omarchyDockModes: omarchyDockModes, omarchyDockMode: omarchyDockMode, omarchyPins: omarchyPins,
   pinMove: pinMove, trackPinMoves: trackPinMoves,
   isSpaceId: isSpaceId, canVisit: canVisit, liveWindows: liveWindows, folderList: folderList, editFolder: editFolder, validFolderPath: validFolderPath,
   pinFolderPath: pinFolderPath, hasBackground: hasBackground,

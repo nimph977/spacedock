@@ -92,6 +92,8 @@ Read about the [workspace model](docs/concept.md) and
   outside the workspace row to cancel.
 - **Shelf.** Apps that open on whatever workspace is in front. It folds into
   a stack like the other sections and opens on hover (or stays open).
+  The first time Spacedock runs, before it has saved any settings, the
+  shelf starts with the apps pinned to Omarchy's dock, in the same order.
 - **Drag** an app onto a section to pin it there. Its windows follow from
   the original workspace once the pin is saved. Drag it onto the shelf to
   pin it there or off the dock to unpin it. Right-click to pin, unpin or
