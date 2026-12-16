@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "priard.spacedock",
   "name": "Spacedock",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "author": "priard",
   "license": "MIT",
-  "description": "Group apps by Hyprland workspace. Move windows, pins and layouts together, switch windows and browse folders from the dock.",
+  "description": "A Quickshell dock for Omarchy. Group apps by Hyprland workspace, move windows and pins together, and browse folders from the dock.",
   "kinds": [
     "overlay"
   ],

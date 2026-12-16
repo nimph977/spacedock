@@ -6,6 +6,57 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
+Pin folders from Files and choose how much space the dock takes up.
+This release also improves contrast on busy wallpapers and reduces the
+time it takes to list large folders. Existing settings carry over.
+
+### Added
+
+- **About** describes the Quickshell plugin and links to
+  [@priard on X](https://x.com/priard) next to the source code.
+- Drag a local directory from Files to **+ Pin folder** above the dock to
+  add a shortcut. Dropping on an existing folder still copies into it.
+- **Appearance → Spacing** offers **Compact** for closer icons and
+  **Extra compact** for a narrower, shorter dock with less padding
+  around the same size icons. The default remains **Relaxed**.
+
+### Changed
+
+- With the background hidden, more of the blurred wallpaper shows
+  through the active workspace. Its indicators adjust for contrast.
+  Choosing **None** removes the dock and workspace outlines and hides
+  the border switch. Appearance explains which corners still change.
+- Folded workspaces and the shelf show up to three larger, fully opaque
+  icons, with more of each icon visible.
+- Folders and Trash follow Omarchy's app icon colours even on bright
+  wallpaper. Their outlines adapt to the surface underneath.
+- An app that opens on a workspace grows into its row, and one that
+  closes shrinks away, while the dock widens or narrows with it instead
+  of jumping.
+
+### Performance
+
+- Load popups, settings, Trash, Taildrop, icon stacks and thumbnail masks
+  on demand to reduce startup work and memory use.
+- Start reading a folder while its popup opens. Sort entries in two stages,
+  check the thumbnail cache with fewer filesystem calls and reuse a single
+  helper to locate and verify watched folders.
+- Reduce work when matching app icons and checking agent status.
+
+### Fixed
+
+- Image thumbnails stay visible when Qt uses software rendering.
+- Restoring the dock background now restores blur across the whole dock
+  when **Appearance → Blur** is on. The rounded corners follow the dock
+  as it moves and resizes.
+- Dropping an app from Omarchy's launcher after a monitor disconnect or
+  wake-up no longer leaves the dragged icon blocking clicks across the desktop.
+- Clicking Trash now opens the default file manager reliably (including
+  apps such as Flea that exit on a closed stdout/stderr pipe) by
+  detaching standard streams to `/dev/null` before launching.
+
 ## [0.10.1] - 2026-12-15
 
 This release fixes drops that could reach the wrong target, improves
