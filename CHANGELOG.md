@@ -6,6 +6,11 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Wallpaper sampling now limits image size, memory use and processing time.
+  If a sample exceeds these limits, the dock uses the theme background for contrast.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

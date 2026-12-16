@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -37,6 +37,51 @@ test("QML passes dynamic arguments as data and never builds code at runtime", ()
       assert.ok(literal.test(tail.trimStart()) && /^[,\]]/.test(rest), file + ": " + tail.slice(0, 100))
     }
   }
+})
+
+test("wallpaper limits and a stalled decoder leave the theme fallback and cache intact", t => {
+  const dir = mkdtempSync(join(tmpdir(), "sd-backdrop-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const current = join(dir, ".local/state/omarchy/current")
+  const cache = join(dir, "spacedock/backdrop")
+  mkdirSync(current, { recursive: true })
+  const image = join(current, "background")
+  function sample() {
+    const result = spawnSync("bash", ["scripts/backdrop.sh", "128", "128"], {
+      cwd: root, env: { HOME: dir, XDG_CACHE_HOME: dir, PATH: dir + ":/usr/bin" },
+      encoding: "utf8", timeout: 6500
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout
+  }
+  function wallpaper(width) {
+    writeFileSync(image, "P6\n" + width + " 16\n255\n")
+    writeFileSync(image, Buffer.alloc(width * 16 * 3, 80), { flag: "a" })
+  }
+  wallpaper(16)
+  assert.equal(sample(), "80 80 80\n")
+  const previous = readFileSync(cache, "utf8")
+  wallpaper(8193)
+  assert.equal(sample(), "")
+  assert.equal(readFileSync(cache, "utf8"), previous)
+
+  // Even valid-looking output must be discarded if the decoder hangs and ignores TERM.
+  writeFileSync(join(dir, "magick"), `#!/bin/bash
+trap '' TERM
+printf '1 2 3'
+touch "$HOME/started"
+exec sleep 10
+`, { mode: 0o700 })
+  // Skip oversized files before even starting the decoder.
+  truncateSync(image, 64 * 1024 * 1024 + 1)
+  assert.equal(sample(), "")
+  assert.ok(!readdirSync(dir).includes("started"))
+
+  wallpaper(32)
+  assert.equal(sample(), "")
+  assert.ok(readdirSync(dir).includes("started"))
+  assert.equal(readFileSync(cache, "utf8"), previous)
 })
 
 const svg = fill => '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="' + fill + '"/></svg>'
