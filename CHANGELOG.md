@@ -6,6 +6,18 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- The first time Spacedock runs, the shelf starts with the apps pinned to
+  Omarchy's dock, in the same order. Existing settings are left alone.
+
+### Fixed
+
+- Sliding the pointer along the screen's bottom edge under a revealed
+  dock no longer makes it jump down and back up.
+
 ## [0.12.1] - 2026-12-16
 
 ### Changed
