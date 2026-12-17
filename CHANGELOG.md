@@ -6,6 +6,8 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-17
+
 ### Changed
 
 - The dock sits 5 px above the bottom of the screen by default. Changing icon
