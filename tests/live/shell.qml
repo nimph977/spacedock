@@ -86,7 +86,7 @@ ShellRoot {
         if (step === 0) {
           if (panel.width !== (mock.portrait ? 540 : 1280) || panel.height !== panel.implicitHeight) return
           check(entryPoint.status === Component.Ready, "Entry point unavailable")
-          check(panel.shown && panel.bodyX > 0 && panel.dockTopFromBottom === panel.dockHeight + panel.gap, "Dock misplaced")
+          check(panel.shown && panel.bodyX > 0 && panel.dockTopFromBottom === panel.dockHeight + panel.bottomGap, "Dock misplaced")
           check(!overlay && !panel.overlayWanted, "Overlay allocated at startup")
           panel.openSettingsMenu(anchor)
         } else if (step === 1) {

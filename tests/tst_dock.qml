@@ -54,6 +54,8 @@ Item {
     property color workspaceFill: "#ccaaaaaa"
     property var iconPalette: ({ background:"black", accent:"blue" })
     property color fill: "black"
+    property color wallpaperTone: "#ded3c0"
+    readonly property var backdrop: Model.over(fill, wallpaperTone)
     readonly property bool blurWanted: config.blur && Model.hasBackground(config)
     property int radius: 8
     property bool animates: false
@@ -155,7 +157,8 @@ Item {
         compare(w.blurRegion.y, body.y)
         compare(w.blurRegion.width, body.width)
         compare(w.blurRegion.height, body.height)
-        compare(w.blurRegion.radius, Math.min(body.radius, body.width / 2, body.height / 2))
+        // Only the rendered alpha should cut the corners of a filled dock.
+        compare(w.blurRegion.radius, 0)
       }
       configure({})
       checkCard()
@@ -165,6 +168,7 @@ Item {
       compare(w.blurRegion, null)
       configure({background:"none"})
       compare(w.blurRegion.card, w.activeHighlight)
+      compare(w.blurRegion.radius, w.activeHighlight.radius)
       configure({background:"accent", density:"compact"})
       checkCard()
       configure({background:"accent", density:"dense"})
@@ -180,10 +184,35 @@ Item {
     function test_shadowTracksCard() {
       var shadow = findChild(w, "dockShadow")
       verify(!shadow.active)
-      fake.config = fake.normalize({shadow: true})
+      const glass = {shadow:true, blur:true, opacity:36, border:false}
+      fake.config = fake.normalize(glass)
+      fake.fill = Qt.rgba(0.98, 0.99, 1, fake.config.opacity / 100)
       waitUntil(function() { return !!shadow.item })
-      compare(shadow.width, body.width)
-      compare(shadow.item.radius, body.radius)
+      const cutoff = Model.blurIgnoreAlpha(body.color.a)
+      verify(body.color.a > cutoff)
+      for (const density of ["relaxed", "compact", "dense"]) {
+        fake.config = fake.normalize(Object.assign({}, glass, {density}))
+        checkGeometry()
+        compare(w.dockTopFromBottom, body.height + 5)
+        compare(w.exclusiveZone, w.dockTopFromBottom)
+        compare(shadow.width, body.width)
+        compare(shadow.item.radius, body.radius)
+        verify(body.radius > 0 && !body.antialiasing)
+        compare(w.blurRegion.radius, 0)
+        const rings = shadow.item.children.filter(item => item instanceof Rectangle)
+        compare(rings.length, 4)
+        for (const ring of rings) {
+          verify(!ring.border.pixelAligned)
+          verify(ring.border.color.a < cutoff)
+        }
+      }
+      fake.config = fake.normalize(Object.assign({}, glass, {border:true}))
+      verify(body.antialiasing)
+      fake.config = fake.normalize(Object.assign({}, glass, {blur:false}))
+      verify(body.antialiasing)
+      fake.config = fake.normalize(glass)
+      fake.fill = Qt.rgba(0, 0, 0, 0.36)
+      verify(body.antialiasing)
       fake.fill = "transparent"
       compare(shadow.item, null)
       fake.fill = "black"
@@ -536,6 +565,9 @@ Item {
         wait(40)
         verify(w.shown && w.revealed)
       }
+      wait(200)
+      verify(w.shown)
+      mouseMove(w.contentItem, Math.round(w.width / 2), w.height - w.bottomGap + 1)
       wait(200)
       verify(w.shown)
       mouseMove(w.contentItem, 5, 5)
@@ -1151,7 +1183,7 @@ Item {
       compare(w.slotSize, data.pitch)
       compare(w.fit.gap, data.gap)
       compare(body.height, data.pitch + 2 * data.gap)
-      compare(w.exclusiveZone, body.height + data.gap)
+      compare(w.exclusiveZone, body.height + w.bottomGap)
       var app = child(w, i => i instanceof AppIcon && i.key === "w")
       var art = child(app, i => i instanceof SmoothIcon)
       var mark = child(app, i => i.bar !== undefined)

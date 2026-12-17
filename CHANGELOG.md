@@ -6,8 +6,15 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The dock sits 5 px above the bottom of the screen by default. Changing icon
+  spacing keeps the same bottom margin and shadow width.
+
 ### Fixed
 
+- Softened the dock shadow and removed the bright speckles and dark rim
+  around translucent docks on light backgrounds at fractional display scales.
 - Wallpaper sampling now limits image size, memory use and processing time.
   If a sample exceeds these limits, the dock uses the theme background for contrast.
 

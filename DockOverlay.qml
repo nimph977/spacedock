@@ -23,7 +23,7 @@ PanelWindow {
   readonly property bool wantsKeyboard: !dockWindow.obscured && (dockWindow.folderOpen || dockWindow.menuOpen)
   WlrLayershell.keyboardFocus: wantsKeyboard ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
   anchors { bottom: true; left: true; right: true }
-  implicitHeight: dockWindow.dockHeight + dockWindow.gap + dockWindow.popupRoom
+  implicitHeight: dockWindow.dockExtent + dockWindow.popupRoom
   exclusionMode: ExclusionMode.Ignore
 
   readonly property real dockTopY: overlay.height - dockWindow.dockTopFromBottom

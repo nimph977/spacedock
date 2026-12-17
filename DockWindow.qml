@@ -65,6 +65,10 @@ PanelWindow {
   // Between apps in a row, so their icons do not run together.
   readonly property int iconGap: fit.iconGap
   readonly property int dockHeight: Math.max(slotSize, heldHeight) + gap * 2
+  // Density controls the space inside the dock. Its distance from the
+  // screen edge stays the same as the icons expand and contract.
+  readonly property int bottomGap: Math.max(4, Style.spacing.md - 1)
+  readonly property int dockExtent: dockHeight + bottomGap
   readonly property int previewHeight: Math.round(200 * Style.fontScale)
   // Room above the dock for the name tooltip and bounce hop (popups live in
   // the lazy DockOverlay window so this permanent surface stays small).
@@ -100,9 +104,9 @@ PanelWindow {
   WlrLayershell.layer: WlrLayer.Top
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
   anchors { bottom: true; left: true; right: true }
-  implicitHeight: dockHeight + gap + tipRoom
+  implicitHeight: dockExtent + tipRoom
   exclusionMode: ExclusionMode.Normal
-  exclusiveZone: window.obscured || dock.config.autohide !== "off" ? 0 : dockHeight + gap
+  exclusiveZone: window.obscured || dock.config.autohide !== "off" ? 0 : dockExtent
 
   mask: Region {
     item: window.obscured ? null : window.shown ? body : revealStrip
@@ -119,8 +123,7 @@ PanelWindow {
     Region { item: !window.obscured && window.shown && window.covered ? revealStrip : null }
   }
 
-  // Give Wayland the exact card to blur, leaving the transparent area
-  // around the dock and the space reserved for tooltips untouched.
+  // Keep blur local to the card, away from the tooltip area.
   readonly property Item activeHighlight: {
     if (!window.bare || !window.shown || workspaceDrag.source) return null
     for (var i = 0; i < sectionRepeater.count; i++) {
@@ -133,11 +136,13 @@ PanelWindow {
     : window.dock.blurWanted && body.visible ? dockBlur : null
   Region {
     id: dockBlur
+    // Let Hyprland's ignore_alpha follow Qt's rounded corners. A second
+    // curve in whole Wayland pixels cuts bright steps into the fill at
+    // fractional scales. The shadow alone stays below the alpha cutoff.
     x: body.x
     y: body.y
     width: body.width
     height: body.height
-    radius: Math.min(body.radius, width / 2, height / 2)
   }
   Region {
     id: highlightBlur
@@ -173,7 +178,7 @@ PanelWindow {
       const ipc = t.lastIpcObject
       if (ipc && !ipc.hidden && ipc.mapped !== false) clients.push(ipc)
     }
-    return Model.coversBottom(clients, area, dockHeight + gap * 2)
+    return Model.coversBottom(clients, area, dockExtent + gap)
   }
   property bool revealed: false
   // One persistent DropArea owns the gesture. A delegate can vanish without
@@ -272,7 +277,8 @@ PanelWindow {
   Item {
     id: revealStrip
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-    height: 3
+    // Keep the revealed dock open while crossing its bottom margin.
+    height: window.shown && window.covered ? window.bottomGap : 3
     HoverHandler {
       id: edgeHover
       onHoveredChanged: {
@@ -1080,16 +1086,18 @@ PanelWindow {
   // Follow the card without extending its input region or rendering its
   // contents into a texture. Keep the shadow inside the bottom margin.
   Loader {
+    id: dockShadow
     objectName: "dockShadow"
     anchors.fill: body
     active: body.visible && window.dock.config.shadow && body.color.a > 0
     sourceComponent: Item {
       id: halo
       readonly property real radius: body.radius
+      readonly property int spread: Math.min(window.bottomGap, Math.max(1, Style.spacing.sm))
       // Only draw outside the card. A filled shadow beneath translucent
       // backgrounds would darken the entire strip, even at its centre.
       Repeater {
-        model: window.gap
+        model: halo.spread
         delegate: Rectangle {
           required property int index
           anchors.fill: parent
@@ -1097,8 +1105,11 @@ PanelWindow {
           color: "transparent"
           radius: halo.radius + index + 1
           border.width: 1
-          border.color: Qt.rgba(0, 0, 0, Math.min(0.24, body.color.a * 0.45)
-                                * Math.pow(1 - index / window.gap, 2))
+          // Rounding each stroke to device pixels makes neighbouring
+          // strokes overlap on fractional scales.
+          border.pixelAligned: false
+          border.color: Qt.rgba(0, 0, 0, Math.min(0.14, body.color.a * 0.3)
+                                * Math.pow(1 - index / halo.spread, 2))
         }
       }
     }
@@ -1110,13 +1121,19 @@ PanelWindow {
     readonly property real anchoredX: window.anchorItem && window.anchorItem.parent && window.anchorItem.visible
       ? window.anchorAt - window.stripX(window.anchorItem) : centredX
     x: Math.max(0, Math.min(window.width - width, Math.round(anchoredX + (centredX - anchoredX) * window.centring)))
-    y: window.shown ? window.height - height - window.gap : window.height + 2
+    y: window.shown ? window.height - window.dockExtent : window.height + 2
     width: strip.width + window.fit.gap * 2
     height: window.dockHeight
     radius: dock.radius
     color: window.dock.fill
     border.width: dock.config.border ? Math.max(1, Style.normalBorderWidth) : 0
     border.color: window.bare ? Util.alpha(dock.ink.text, 0.6) : Style.normalBorderColor
+    // On low-contrast glass, a partly filled pixel mixed with the shadow
+    // can trigger full blur, leaving a dark outline. Let the shadow smooth
+    // that edge. Keep Qt's smoothing on distinct fills and borders.
+    antialiasing: radius > 0 && (!dockShadow.active || !window.dock.blurWanted
+      || border.width > 0 || color.a > 0.5
+      || Model.contrast(window.dock.backdrop, window.dock.wallpaperTone) > 1.3)
     opacity: window.obscured ? 0 : 1
     visible: !window.obscured && (window.shown || y < window.height)
 
