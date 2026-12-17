@@ -6,6 +6,11 @@ All notable changes to Spacedock. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking an app in the dock raises its window above other floating windows
+  on the workspace instead of only focusing it.
+
 ## [0.13.1] - 2026-12-17
 
 ### Changed

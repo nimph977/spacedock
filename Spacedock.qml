@@ -841,6 +841,7 @@ Item {
     root.pendingAgentAction = null
     if (!/^0x[0-9a-f]+$/i.test(w.address)) { w.toplevel.activate(); return }
     Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + w.address + "\" })")
+    Hyprland.dispatch("hl.dsp.window.alter_zorder({ mode = \"top\", window = \"address:" + w.address + "\" })")
   }
 
   // An app in a section: its window there, else it starts there.
